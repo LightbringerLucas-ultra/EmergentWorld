@@ -1,0 +1,33 @@
+{
+  "name": "emergentworld",
+  "version": "0.1.0",
+  "description": "",
+  "scripts": {
+    "test": "vitest run src",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && node portable.mjs",
+    "preview": "vite preview",
+    "bench": "tsx bench.ts",
+    "e2e": "playwright test"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "dependencies": {
+    "lucide-react": "1.87.0",
+    "phaser": "3.90.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "4.1.12"
+  },
+  "private": true
+}
