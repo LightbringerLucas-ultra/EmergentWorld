@@ -59,7 +59,16 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
             history = world.history.length
           for (let i = 0; i < n; i++) {
             step(world)
-            if (command.until === 'era' && world.towns.some((t, j) => t.era > eras[j])) break
+            if (command.until === 'era' && world.towns.some((t, j) => t.era > (eras[j] ?? (eras[j] = t.era))))
+              break
+            if (command.until === 'frontier' && world.towns.length > eras.length) break
+            if (command.until === 'move' && world.moves.at(-1)?.tick === world.tick) break
+            if (command.until === 'nation' || command.until === 'split') {
+              const kinds =
+                command.until === 'split' ? ['分裂'] : ['建国', '扩张', '分裂', '迁都', '废城', '复居']
+              if (world.history.slice(history).some((e) => e.tick === world!.tick && kinds.includes(e.kind)))
+                break
+            }
             if (command.until === 'milestone' && world.history.length > history) break
             if (n >= 80 && i % 40 === 0) progress(Math.floor((i * 100) / n))
           }

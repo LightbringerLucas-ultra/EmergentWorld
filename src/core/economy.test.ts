@@ -2,12 +2,38 @@ import { describe, expect, it } from 'vitest'
 import { create, step } from './index'
 import { defaults } from './rules'
 import type { Emit, Labor } from './types'
-import { checkEco, develop, discoveries, gift, goods, produce, requirements, trade } from './economy'
+import { checkEco, develop, discoveries, gift, goods, initEco, produce, requirements, trade } from './economy'
+import { initPolity } from './polity'
 
 const idle: Labor = { 采集: 0, 生产: 0, 贸易: 0, 研究: 0, 守护: 0 }
 const silent: Emit = () => 0
 
 describe('regional economy', () => {
+  it('does not mint founders’ money and scales creditor eligibility as new cities join', () => {
+    const w = create()
+    for (let i = 4; i < 8; i++) {
+      const t = { ...w.towns[0], id: i }
+      t.eco = initEco(w, t)
+      t.polity = initPolity(w, t)
+      expect(t.eco.cash).toBe(0)
+      w.towns.push(t)
+    }
+    for (const t of w.towns) {
+      t.eco.cash = t.id < 2 ? 0 : 160
+      t.food = t.need = t.pop
+    }
+    const buyer = w.towns[0],
+      seller = w.towns[7]
+    buyer.food = 0
+    seller.food = 2 * seller.pop + 10
+    seller.eco.shipping = 10
+    buyer.polity.relations[7] = seller.polity.relations[0] = 35
+    buyer.polity.contacts[7] = seller.polity.contacts[0] = 3
+    trade(w, silent)
+    expect(buyer.eco.loan?.bank).toBe(7)
+    expect(buyer.food).toBe(10)
+    expect(w.towns.reduce((n, t) => n + t.eco.cash, 0)).toBe(960)
+  })
   it.each([true, false])('progresses without interventions, magic=%s', (magic) => {
     const w = create('AURORA-01', { ...defaults, magic })
     const phases = new Set([0])

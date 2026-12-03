@@ -125,7 +125,7 @@ describe('文明世界与历史回放', () => {
   it('无居民和物资的聚落不会按年份升级，可以移民恢复', () => {
     const w = create(),
       t = w.towns[0]
-    while (t.pop) intervene(w, { town: 0, power: '疫病' })
+    for (const v of w.towns) while (v.pop) intervene(w, { town: v.id, power: '疫病' })
     go(w, 160)
     expect([t.pop, t.era, t.machines]).toEqual([0, 0, 0])
     intervene(w, { town: 0, power: '迁入' })

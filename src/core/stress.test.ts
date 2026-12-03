@@ -1,3 +1,4 @@
+import { stride } from './types'
 import { describe, it, expect, vi } from 'vitest'
 import { create, intervene, replay, step, type World, type Action } from './index'
 import { defaults, encode, maxTick } from './rules'
@@ -20,7 +21,7 @@ function invariant(w: World) {
     for (const p of t.people.alive) {
       if (ids.has(p.id) || p.health <= 0 || p.age >= p.life || (p.helper && !local.has(p.helper)))
         throw Error('名册矛盾 #' + p.id)
-      if (!w.towns[p.clan % 4].people.clans[p.clan]) throw Error('无法追溯家系 #' + p.clan)
+      if (!w.towns[p.clan % stride].people.clans[p.clan]) throw Error('无法追溯家系 #' + p.clan)
       ids.add(p.id)
     }
   }

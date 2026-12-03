@@ -16,7 +16,7 @@ function draw(c: C, p: Person, back: boolean) {
   const elf = p.species === '森灵',
     child = p.age < 64
   const hair = p.age > 240 ? '#bbb7aa' : elf ? '#6c9558' : trims[p.id % 5]
-  const skin = skins[Math.floor(p.id / 4) % 4]
+  const skin = skins[Math.floor(p.id / 32) % 4]
   const hue = child ? '#ea8d85' : pigment[p.job]
   const glyph = back
     ? [
@@ -89,7 +89,7 @@ function draw(c: C, p: Person, back: boolean) {
 function key(p: Person) {
   return [
     p.id % 5,
-    Math.floor(p.id / 4) % 4,
+    Math.floor(p.id / 32) % 4,
     p.species,
     p.sex,
     p.age < 64 ? 0 : p.age > 240 ? 2 : 1,

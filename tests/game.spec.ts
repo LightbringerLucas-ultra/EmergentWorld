@@ -58,8 +58,8 @@ test('条件快进、外交、音效与地图干预', async ({ page: p }) => {
   await button(p, '下一突破').click()
   await expect(p.getByTestId('tick')).toHaveText('9')
   await expect(p.locator('.detail')).toContainText('农业')
-  await button(p, '大陆全图').first().click()
-  await expect(button(p, '外交图层')).toBeVisible()
+  await button(p, '外交').click()
+  await expect(button(p, '外交')).toHaveAttribute('aria-pressed', 'true')
   await p
     .locator('canvas')
     .first()

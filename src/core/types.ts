@@ -2,7 +2,29 @@ import type { Town as Base, Terrain } from './legacy'
 import type { Economy } from './economy'
 import type { People } from './people'
 import type { Polity } from './polity'
+export const stride = 32
+export const maxTowns = 16
+export interface Move {
+  from: number
+  to: number
+  tick: number
+  count: number
+  id: number
+  found: boolean
+  route?: number[]
+  cohort?: { id: number; name: string; age: number; clan: number }[]
+  lead?: number
+  leaderName?: string
+  reason?: string
+}
 export interface Town extends Base {
+  expedition: number
+  origin: number
+  founded: number
+  settlers: number
+  arrivals: number
+  departures: number
+  lastMove: number
   effort?: number
   era: number // 0..4
   eco: Economy
@@ -51,6 +73,8 @@ export type Setup = {
   pace?: 1 | 20 | 80
 }
 export interface Log {
+  borders?: [nation: number, pop: number, era: number][]
+  altered?: [cell: number, before: number][]
   id: number
   tick: number
   town: number
@@ -60,7 +84,8 @@ export interface Log {
   parents: number[]
 }
 export interface World {
-  version: 2
+  version: 3
+  moves: Move[]
   seed: string
   tick: number
   rng: number

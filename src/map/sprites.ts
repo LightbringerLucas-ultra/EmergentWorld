@@ -1,4 +1,4 @@
-import { type C, pen, surface, rng, colors } from './draw'
+import { type C, pen, surface, rng, colors, darken } from './draw'
 
 import { building } from './building'
 
@@ -9,8 +9,8 @@ export function village(id: number, stage: number, era: number) {
     outline = '#443440',
     wall = '#ffe4a8'
   const light = colors[id],
-    roof = ['#d58339', '#c95142', '#8654ad', '#327eac'][id]
-  const dark = ['#89412d', '#75273c', '#533473', '#244672'][id]
+    roof = ['#d58339', '#c95142', '#8654ad', '#327eac'][id] ?? darken(light, 0.3)
+  const dark = ['#89412d', '#75273c', '#533473', '#244672'][id] ?? darken(light, 0.56)
   const { o, p, r } = pen(c)
   o(shadow, 4, 2, 36, 15)
   o('#b39156', 0, 0, 36, 16)

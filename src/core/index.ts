@@ -1,3 +1,6 @@
+import { maxTowns } from './types'
+import { succession } from './nations'
+import { migrate } from './migration'
 import { encounter } from './encounter'
 import { hash } from './random'
 import { continent, siteAt } from './continent'
@@ -20,8 +23,7 @@ export function subscribe(w: World, fn: Listener) {
 function flush(w: World, start: number) {
   const set = listeners.get(w)
   if (set?.size)
-    for (const e of w.events.filter((e) => e.id >= start))
-      for (const fn of [...set]) fn({ ...e, parents: [...e.parents] })
+    for (const e of w.events.filter((e) => e.id >= start)) for (const fn of [...set]) fn(structuredClone(e))
   if (w.events.length > 160) w.events.splice(0, w.events.length - 160)
 }
 function recorder(w: World): Emit {
@@ -30,7 +32,13 @@ function recorder(w: World): Emit {
     const parents = [
       ...new Set([...links, t.polity.founder].filter((i) => Number.isInteger(i) && i >= 0 && i < id)),
     ]
-    const e = { id, tick: w.tick, town: t.id, kind, text, cause, parents }
+    const e: Log = { id, tick: w.tick, town: t.id, kind, text, cause, parents }
+    if (
+      permanent &&
+      ((kind === '建村' && t.id === 3) ||
+        ['建国', '扩张', '迁都', '分裂', '亡国', '废城', '复居'].includes(kind))
+    )
+      e.borders = w.towns.map((v) => [v.polity.nation, v.pop, v.era])
     if (permanent) {
       const keep = (key: number) => {
         if (w.sources[key]) return
@@ -68,7 +76,8 @@ export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
   check(['混居', '分居', '人类', '森灵'].includes(species) && [1, 20, 80].includes(pace))
   const w: World = {
     seed,
-    version: 2,
+    version: 3,
+    moves: [],
     tick: 0,
     rng: hash(seed),
     nextId: 0,
@@ -89,6 +98,13 @@ export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
     const t = {
       id,
       name: names[id],
+      expedition: 0,
+      origin: -1,
+      founded: 0,
+      settlers: start / 4,
+      departures: 0,
+      arrivals: 0,
+      lastMove: -1000,
       ...siteAt(w.map, id),
       pop: start / 4,
       food: start / 2,
@@ -134,7 +150,9 @@ export function step(w: World) {
   const food = w.towns.map((t) => t.food)
   for (const t of w.towns) produce(w, t, labor(w, t), emit)
   trade(w, emit)
-  for (const t of w.towns) {
+  const offset = w.towns.length > 4 ? w.tick % w.towns.length : 0
+  for (let i = 0; i < w.towns.length; i++) {
+    const t = w.towns[(i + offset) % w.towns.length]
     const pop = t.pop
     const balance = t.food - t.need
     const shortage = Math.max(0, -balance),
@@ -181,19 +199,24 @@ export function step(w: World) {
     t.blessing = Math.max(0, t.blessing - 1)
   }
   politics(w, emit)
+  if (w.tick % 4 === 0) migrate(w, emit)
   if (w.tick % 20 === 0) sample(w)
   flush(w, begin)
 }
 
 export function intervene(w: World, action: Action) {
   const { town, power, person, job, x, y, species } = action
-  check(Number.isInteger(town) && town >= 0 && town < 4 && Object.hasOwn(costs, power), '未知的干预指令')
+  check(
+    Number.isInteger(town) && town >= 0 && town < w.towns.length && Object.hasOwn(costs, power),
+    '未知的干预指令',
+  )
   check(w.actions.length < maxActions, '已到达一万次干预上限')
   const t = w.towns[town]
   const cost = w.setup.faith ? costs[power] : 0
   check(w.devotion >= cost, '神力不足，推进到来年春季可恢复')
   const a: Action = { town, power }
   const prior = t.pop
+  const altered: [number, number][] = []
   let note = ''
   switch (power) {
     case '赐粮': {
@@ -246,6 +269,7 @@ export function intervene(w: World, action: Action) {
               ? [3, 4, 5].includes(old)
               : !w.towns.some((v) => v.x === i && v.y === j)
           if ((cx - i) ** 2 + (cy - j) ** 2 <= 16 && editable && old !== target) {
+            altered.push([idx, old])
             map.tiles[idx] = target
             changed++
           }
@@ -290,17 +314,19 @@ export function intervene(w: World, action: Action) {
     true,
     [w.catalysts[town]],
   )
+  if (altered.length) w.history.at(-1)!.altered = altered
+  if (power === '疫病' || power === '迁入') succession(w, recorder(w))
   flush(w, start)
 }
 
 /** Only called with a separate snapshot obtained from our own IndexedDB, never JSON uploads. */
 export function resumeLocal(data: unknown, w: World): World | undefined {
-  if (w.version !== 2 || JSON.stringify(encode(w)) !== JSON.stringify(data)) return undefined
+  if (w.version !== 3 || JSON.stringify(encode(w)) !== JSON.stringify(data)) return undefined
   return w
 }
 export function replay(data: unknown, target?: number, progress?: (n: number) => void): World {
   const f = data as RecordFile
-  check(f?.version === 2, '版本不兼容。阶段 1 的存档请用阶段 1 试玩版打开。')
+  check(f?.version === 3, '存档规则版本不兼容，请用生成它的 1.0 或阶段 1 游戏打开。')
   check(typeof f.seed === 'string' && f.setup && Number.isInteger(f.tick) && f.tick >= 0 && f.tick <= maxTick)
   if (target === undefined) {
     check(
@@ -312,7 +338,8 @@ export function replay(data: unknown, target?: number, progress?: (n: number) =>
     )
     check(
       Array.isArray(f.summary) &&
-        f.summary.length === 4 &&
+        f.summary.length >= 4 &&
+        f.summary.length <= maxTowns &&
         f.summary.every(
           (s) =>
             s &&
@@ -345,7 +372,8 @@ export function replay(data: unknown, target?: number, progress?: (n: number) =>
   if (target === undefined) {
     const result = encode(w)
     check(
-      result.digest === f.digest &&
+      result.summary.length === f.summary.length &&
+        result.digest === f.digest &&
         JSON.stringify(result.check) === JSON.stringify(f.check) &&
         result.summary.every((s, i) =>
           Object.entries(s).every(([key, v]) => f.summary[i][key as keyof typeof s] === v),

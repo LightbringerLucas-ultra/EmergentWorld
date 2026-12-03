@@ -19,7 +19,24 @@ export const costs: Record<Power, number> = {
   切磋: 0,
   指派: 0,
 }
-export const names = ['云汀', '望舒', '青岚', '鹿鸣']
+export const names = [
+  '云汀',
+  '望舒',
+  '青岚',
+  '鹿鸣',
+  '栖霞',
+  '松风',
+  '临渊',
+  '竹溪',
+  '星野',
+  '迟川',
+  '白露',
+  '扶桑',
+  '清晖',
+  '墨泉',
+  '枫桥',
+  '沧浪',
+]
 export const maxTick = 40000
 export const maxActions = 10000
 export const brushes: Power[] = ['植林', '开垦', '造陆', '造山', '水域']
@@ -48,6 +65,11 @@ export function parseOrder(text: string): Action {
 }
 export function summary(w: World) {
   return w.towns.map((t) => ({
+    id: t.id,
+    x: t.x,
+    y: t.y,
+    founded: t.founded,
+    nation: t.polity.nation,
     pop: t.pop,
     food: t.food,
     era: t.era,

@@ -35,9 +35,9 @@ import {
 import { run } from './client'
 import * as db from './storage'
 import { mount } from './map'
-import { eras, type World, type Action } from './core/types'
+import { eras, maxTowns, type World, type Action } from './core/types'
 import { defaults, maxTick } from './core/rules'
-import { sections, type Section, SetupPanel, Politics, Archive, Lab, Miracles } from './Observatory'
+import { sections, type Section, SetupPanel, Archive, Lab, Miracles } from './Observatory'
 import { EconomyPanel } from './EconomyPanel'
 import { PeoplePanel } from './PeoplePanel'
 import { Village } from './Village'
@@ -47,7 +47,19 @@ import type { Command } from './protocol'
 import { Sprite } from './sprites'
 import './style.css'
 
-const colors = ['#ffc76c', '#ff8b79', '#c5a1ff', '#79d8fc']
+import { colors } from './palette'
+import { Frontier, MapLayers, countries, type Layer } from './Frontier'
+import { unionName } from './core/names'
+import { territory } from './core/territory'
+import { Crown, Route } from 'lucide-react'
+import { useMemo } from 'react'
+type Until = 'frontier' | 'move' | 'nation' | 'split'
+const seeking: Record<Until, string> = {
+  frontier: '下一聚落',
+  move: '下次迁徙',
+  nation: '国界变动',
+  split: '下次分裂',
+}
 const terrain = ['深海', '浅海', '沙滩', '草原', '森林', '丘陵', '山地', '雪峰', '河流']
 const seasons = ['春', '夏', '秋', '冬']
 const year = (tick: number) => Math.floor(tick / 4) + 1
@@ -58,7 +70,9 @@ const randomSeed = () =>
 type Modal = 'new' | 'files' | 'help' | Exclude<Section, 'village'> | null
 function App() {
   const [setup, setSetup] = useState(defaults)
-  const [layer, setLayer] = useState(false)
+  const [layer, setLayer] = useState<Layer>('territory')
+  const [eventType, setEventType] = useState<Until>('frontier')
+  const [politicalPage, openPage] = useState<'atlas' | 'moves'>('atlas')
   const [village, setVillage] = useState(false)
   const [person, setPerson] = useState<number>()
   const [progress, setProgress] = useState<number>()
@@ -147,8 +161,11 @@ function App() {
     }
   }, [!!world])
   useEffect(() => {
-    if (world) view.current?.update(world, selected, tile)
-  }, [world, selected, tile])
+    if (world) {
+      view.current?.update(world, selected, tile)
+      view.current?.layers(layer)
+    }
+  }, [world, selected, tile, layer])
   useEffect(() => {
     if (modal) dialog.current?.showModal()
   }, [modal])
@@ -194,11 +211,50 @@ function App() {
       document.removeEventListener('visibilitychange', hide)
     }
   }, [modal, world])
+  const owner = useMemo(
+    () => (world && tile ? world.towns[territory(world)[tile[1] * world.map.width + tile[0]]] : undefined),
+    [tile, world],
+  )
   if (!world) return <div className="loading">{msg || '正在生成大陆…'}</div>
   const { tick, towns } = world
   const town = selected === null ? null : towns[selected]
   const total = (field: 'pop' | 'food') => towns.reduce((sum, t) => sum + t[field], 0)
-  const current = town ?? towns[0]
+  const current = town ?? owner ?? towns[0]
+  const showCountry = (page: 'atlas' | 'moves') => {
+    openPage(page)
+    open('polity')
+  }
+  const focus = (id: number, mode: Layer, move?: number) => {
+    show(null)
+    setVillage(false)
+    pick(id)
+    setLayer(mode)
+    view.current?.layers(mode)
+    view.current?.focus(id, move)
+  }
+  const seek = (until: Until) => {
+    play(false)
+    void act(async () => {
+      const w = await run({ type: 'advance', count: Math.min(4000, maxTick - tick), until })
+      setWorld(w)
+      setVillage(false)
+      const kinds = {
+        frontier: ['拓殖'],
+        move: ['迁徙', '拓殖'],
+        nation: ['扩张', '分裂', '建国', '迁都', '废城', '复居'],
+        split: ['分裂'],
+      }[until]
+      const evt = w.events.find((e) => e.tick === w.tick && kinds.includes(e.kind))
+      const move = w.moves.at(-1)
+      if (evt || (until === 'move' && move?.tick === w.tick)) {
+        const id = until === 'frontier' ? w.towns.length - 1 : until === 'move' && move ? move.to : evt!.town
+        pick(id)
+        setLayer(until === 'move' || until === 'frontier' ? 'migration' : 'territory')
+        view.current?.reset()
+        tell(date(w.tick) + '　' + (evt?.text ?? w.towns[id].name + '迎来居民'))
+      } else tell('本次未发生该事件，停在 ' + date(w.tick))
+    })
+  }
   const canAdvance = towns.some((t) => t.pop && t.era < 4)
   const forward = () => {
     play(false)
@@ -209,7 +265,8 @@ function App() {
         until: canAdvance ? 'era' : 'milestone',
       })
       setWorld(w)
-      const pioneer = w.towns.find((t) => t.era > towns[t.id].era)
+      const change = w.events.find((e) => e.tick === w.tick && e.kind === '科技' && e.text.includes('进入'))
+      const pioneer = change ? w.towns[change.town] : undefined
       if (pioneer) {
         pick(pioneer.id)
         tell(date(w.tick) + '　' + pioneer.name + '进入' + eras[pioneer.era])
@@ -227,7 +284,7 @@ function App() {
       const w = await run({ type: 'act', action })
       setWorld(w)
       select(action.town)
-      tell(w.events.at(-1)!.cause)
+      tell(w.events.find((e) => e.id === w.catalysts[action.town])!.cause)
     })
   }
   const enter = () => {
@@ -334,7 +391,8 @@ function App() {
                         else enter()
                       } else {
                         if (k === 'people') setPerson(undefined)
-                        open(k)
+                        if (k === 'polity') showCountry('atlas')
+                        else open(k)
                       }
                     }}
                   >
@@ -357,28 +415,7 @@ function App() {
                 />
               ) : (
                 <>
-                  <div className="layers">
-                    <button
-                      aria-pressed={layer}
-                      title="切换外交图层"
-                      onClick={() => {
-                        view.current?.diplomacy(!layer)
-                        setLayer(!layer)
-                      }}
-                    >
-                      <MapIcon />
-                      {layer ? '外交图层' : '大陆全图'}
-                      <ChevronRight />
-                    </button>
-                    {layer && (
-                      <div>
-                        <span>联邦</span>
-                        <span>同盟</span>
-                        <span>禁运</span>
-                        <span>往来</span>
-                      </div>
-                    )}
-                  </div>
+                  <MapLayers mode={layer} change={setLayer} />
                   <div className="compass">
                     N
                     <svg viewBox="0 0 40 44">
@@ -407,7 +444,8 @@ function App() {
                   {tile && (
                     <button className="tile" title="在这里施展神迹" onClick={() => open('miracles')}>
                       <MapPin />
-                      {terrain[world.map.tiles[tile[1] * world.map.width + tile[0]]]} ({tile.join(', ')})
+                      {terrain[world.map.tiles[tile[1] * world.map.width + tile[0]]]} ({tile.join(', ')}) ·{' '}
+                      {owner ? unionName(world, owner) : '无主'}
                       <Sparkles />
                     </button>
                   )}
@@ -492,16 +530,44 @@ function App() {
               {(
                 [
                   ['people', '总人口', total('pop')],
-                  ['house', '聚落', towns.length],
+                  ['house', '聚落', towns.filter((t) => t.pop > 0).length],
+                  ['nation', '国家', countries(world).length],
                   ['grain', '粮食储备', total('food')],
                 ] as const
               ).map(([k, label, n]) => (
                 <div key={k}>
-                  <Sprite kind={k} color="#df8152" />
+                  {k === 'nation' ? <Crown className="crownIcon" /> : <Sprite kind={k} color="#df8152" />}
                   <strong>{n.toLocaleString()}</strong>
                   <small>{label}</small>
                 </div>
               ))}
+            </div>
+            <div className="seek">
+              <button className="plain" onClick={() => showCountry('moves')}>
+                <Route />
+                迁徙记录
+              </button>
+              <div className="spacer" />
+              <button
+                className="seekButton"
+                title="按条件推演并暂停，最多推进 1,000 年"
+                disabled={busy || tick >= maxTick || (eventType === 'frontier' && towns.length >= maxTowns)}
+                onClick={() => seek(eventType)}
+              >
+                <FastForward />
+                {eventType === 'frontier' && towns.length >= maxTowns ? '城址已满' : seeking[eventType]}
+              </button>
+              <select
+                aria-label="快进目标"
+                value={eventType}
+                onChange={(e) => setEventType(e.target.value as Until)}
+              >
+                {Object.entries(seeking).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
             </div>
           </section>
           <section className="panel">
@@ -524,25 +590,47 @@ function App() {
               )}
             </h2>
             {!town ? (
-              towns.map((t) => (
-                <button className="row" key={t.id} onClick={() => pick(t.id)}>
-                  <Flag color={colors[t.id]} fill={colors[t.id]} />
-                  <b>
-                    {t.name}
-                    <em style={{ color: ['#e7d1ad', '#9be8ab', '#ccb0fe', '#f4ba82', '#80deef'][t.era] }}>
-                      {eras[t.era]}
-                    </em>
-                  </b>
-                  <span>{t.pop}</span>
-                  <span>{t.food}</span>
-                  <ChevronRight />
-                </button>
-              ))
+              <div className="townscroll">
+                {towns.map((t) => (
+                  <button
+                    title={t.pop ? unionName(world, t) : '空城'}
+                    className="row"
+                    key={t.id}
+                    onClick={() => pick(t.id)}
+                  >
+                    {t.pop && t.polity.nation === t.id ? (
+                      <Crown color={colors[t.id]} fill={colors[t.id]} />
+                    ) : (
+                      <Flag
+                        color={t.pop ? colors[t.polity.nation] : '#8fa2a7'}
+                        fill={t.pop ? colors[t.polity.nation] : '#8fa2a7'}
+                      />
+                    )}
+                    <b>
+                      {t.name}
+                      <em style={{ color: ['#e7d1ad', '#9be8ab', '#ccb0fe', '#f4ba82', '#80deef'][t.era] }}>
+                        {t.pop ? eras[t.era] : '空城'}
+                      </em>
+                    </b>
+                    <span>{t.pop}</span>
+                    <span>{t.food}</span>
+                    <ChevronRight />
+                  </button>
+                ))}
+              </div>
             ) : (
               <div className="detail">
-                <b style={{ color: colors[town.id] }}>{town.name}</b> · {eras[town.era]}{' '}
+                <b style={{ color: colors[town.polity.nation] }}>{town.name}</b> · {eras[town.era]}{' '}
                 <button className="plain townlink" onClick={() => (village ? setVillage(false) : enter())}>
                   {village ? '大陆全图' : '进入小镇'}
+                  <ChevronRight />
+                </button>
+                <button className="plain allegiance" onClick={() => showCountry('atlas')}>
+                  {town.pop
+                    ? unionName(world, town) +
+                      ' · ' +
+                      (town.id === town.polity.nation ? '首都' : '忠诚 ' + town.polity.loyalty)
+                    : '空城'}
                   <ChevronRight />
                 </button>
                 <p>
@@ -553,9 +641,11 @@ function App() {
                   {town.site} · 肥力 {town.fertility}% · 机械 {town.machines}
                 </p>
                 <p>
-                  {tick
-                    ? town.weather + ' · 产粮 ' + town.harvest + ' · 需求 ' + town.need
-                    : '初始聚落，尚未结算'}
+                  {town.founded === tick && town.origin >= 0
+                    ? '从' + towns[town.origin].name + '迁来 ' + town.settlers + ' 人'
+                    : tick
+                      ? town.weather + ' · 产粮 ' + town.harvest + ' · 需求 ' + town.need
+                      : '初始聚落，尚未结算'}
                 </p>
               </div>
             )}
@@ -626,10 +716,19 @@ function App() {
             </button>
           </h2>
           {['people', 'economy', 'polity', 'miracles'].includes(modal) && (
-            <div className="tabs">
+            <div
+              className="tabs townTabs"
+              ref={(el) => {
+                if (el && el.scrollWidth > el.clientWidth) {
+                  const btn = el.querySelector<HTMLElement>('[aria-pressed=true]')
+                  if (btn)
+                    el.scrollLeft = btn.offsetLeft - el.offsetLeft - el.clientWidth / 2 + btn.clientWidth / 2
+                }
+              }}
+            >
               {towns.map((v) => (
                 <button aria-pressed={current === v} key={v.id} onClick={() => pick(v.id)}>
-                  <Flag fill={colors[v.id]} color={colors[v.id]} />
+                  <Flag fill={colors[v.polity.nation]} color={colors[v.polity.nation]} />
                   {v.name}
                 </button>
               ))}
@@ -649,7 +748,19 @@ function App() {
               }}
             />
           )}
-          {modal === 'polity' && <Politics w={world} t={current} inspect={inspect} />}
+          {modal === 'polity' && (
+            <Frontier
+              initial={politicalPage}
+              w={world}
+              t={current}
+              focus={focus}
+              pick={pick}
+              visit={(id, p) => {
+                pick(id)
+                inspect(p)
+              }}
+            />
+          )}
           {modal === 'miracles' && <Miracles w={world} t={current} tile={tile} apply={apply} busy={busy} />}
           {modal === 'time' && (
             <Lab w={world} files={files} busy={busy} advance={advance} rewind={rewind} save={saveNow} />
@@ -756,8 +867,9 @@ function App() {
           {modal === 'help' && (
             <>
               <p>
-                点「下一突破」停在任一聚落迈入新时代的那一季，单次最多推进 1,000
-                年。点击地图上的旗帜或右侧聚落查看收支，点击纪事展开原因。
+                点「下一聚落」可观察建村，旁边下拉可改为「下次分裂」等。城址最多 16
+                个，空城可复居。领地按人口、时代与地形划分。右侧旗帜颜色代表所属国家。点「下一突破」停在任一聚落迈入新时代的那一季，单次最多推进
+                1,000 年。点击地图上的旗帜或右侧聚落查看收支，点击纪事展开原因。
               </p>
               <p>空格开始或暂停，→ 推进一季，Esc 取消选择。十年按钮一次结算 40 季。切换到后台会暂停。</p>
               <p>刷新后回到默认大陆。离开前请手动保存，重要进度请导出 JSON。</p>
@@ -769,7 +881,7 @@ function App() {
                 点击地块后点坐标可改造土地。实验面板支持千年快进、历史分支和存档对照。新世界可设置气候、初始人口、魔法和神力规则。
               </p>
               <small>
-                跨时代沙盒 · v1.0　本机保存快照，JSON 备份按种子与操作回放。阶段 1 的存档请用旧版读取。
+                迁徙与国界 · v1.1　本机保存快照，JSON 备份按种子与操作回放。旧存档需用生成它的旧版读取。
               </small>
             </>
           )}

@@ -1,0 +1,294 @@
+.cohort {
+  padding: 4px 0;
+}
+.cohort summary {
+  font-size: 13px;
+  color: var(--mint);
+}
+.cohort .members {
+  margin: 12px 0;
+}
+.atlasGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 155px;
+  gap: 16px;
+}
+.atlasGrid canvas {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.atlasGrid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: flex-start;
+}
+.atlasGrid button[aria-pressed='true'] {
+  color: var(--mint);
+}
+.preparation {
+  padding: 12px;
+  background: #10202d;
+  border-radius: 9px;
+  color: #b7ead9;
+  font-size: 14px;
+}
+.preparation p {
+  margin: 4px 0 0;
+}
+.preparation progress {
+  margin-left: 14px;
+  max-width: 100%;
+}
+@media (max-width: 620px) {
+  .atlasGrid {
+    grid-template-columns: 1fr;
+  }
+  .atlasGrid > div {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+.mapLayers {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  max-width: calc(100% - 74px);
+}
+.mapLayers > div,
+.mapLayers > small {
+  background: #0c202de8;
+  border: 1px solid #a0b9c455;
+  border-radius: 9px;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  box-shadow: 0 2px 8px #03253b50;
+  flex-wrap: wrap;
+}
+.mapLayers button {
+  height: 32px;
+  font-size: 14px;
+  padding: 0 14px;
+  border-radius: 5px;
+  border: 0;
+  background: transparent;
+  color: #c6dbe4;
+}
+.mapLayers button[aria-pressed='true'] {
+  background: #30605d;
+  color: #a6ffe4;
+}
+.mapLayers button:hover {
+  background: #314951;
+  color: #fff;
+}
+.mapLayers > small {
+  align-items: center;
+  gap: 9px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: #f4e1a9;
+  pointer-events: none;
+}
+.mapLayers span:nth-child(2) {
+  color: #69e6c0;
+}
+.mapLayers span:nth-child(3) {
+  color: #ff817c;
+}
+.mapLayers span:nth-child(4) {
+  color: #cff0ff;
+}
+.crownIcon.lucide {
+  width: 32px;
+  height: 32px;
+  stroke: #fbd490;
+  fill: #b46f32;
+}
+aside .metrics strong {
+  font-size: clamp(16px, 1.37vw, 24px);
+}
+aside .metrics {
+  padding: 12px 0;
+}
+.seek {
+  display: flex;
+  align-items: center;
+  padding: 0 0 12px;
+}
+.seek .seekButton,
+.seek select {
+  background: #21483f;
+  border: 1px solid #417265;
+  color: #91edd0;
+  height: 33px;
+}
+.seekButton {
+  border-radius: 6px 0 0 6px;
+  font-size: 13px;
+  padding: 0 11px;
+}
+.seek select {
+  border-radius: 0 6px 6px 0;
+  width: 27px;
+  padding: 0;
+  font-size: 0;
+  cursor: pointer;
+  text-align: center;
+}
+.seek option {
+  font-size: 14px;
+}
+.townscroll {
+  max-height: clamp(100px, 24vh, 340px);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #446271 transparent;
+}
+.tabs.townTabs {
+  overflow: auto;
+  scrollbar-width: thin;
+  position: relative;
+  padding-bottom: 6px;
+  scrollbar-color: #466575 transparent;
+}
+.tabs.townTabs button {
+  flex: 1 0 85px;
+}
+.allegiance {
+  height: 23px;
+  padding: 0;
+  color: var(--mint);
+}
+.booktabs,
+.realmList,
+.members,
+.realmHeading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.booktabs {
+  border-bottom: 1px solid var(--line);
+  margin: 0 0 18px;
+}
+.booktabs button {
+  height: 40px;
+  background: none;
+  color: var(--muted);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.booktabs button[aria-pressed='true'] {
+  color: var(--mint);
+  box-shadow: inset 0 -2px var(--mint);
+}
+.realmList button,
+.members button {
+  padding: 0 12px;
+  height: 34px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.realmList button[aria-pressed='true'],
+.members button[aria-pressed='true'] {
+  background: #234640;
+  border-color: #5eb096;
+}
+.realmHeading {
+  border-top: 1px solid var(--line);
+  padding: 18px 0;
+  margin-top: 18px;
+  justify-content: space-between;
+}
+.realmHeading b {
+  font-size: 21px;
+}
+.realmHeading small {
+  display: block;
+  margin-top: 5px;
+}
+.frontier h3 {
+  font-size: 15px;
+  margin-bottom: 11px;
+}
+.members svg {
+  width: 14px;
+  color: var(--mint);
+}
+.frontier article {
+  margin-top: 14px;
+  padding: 16px 18px;
+  background: #10212c;
+  border: 1px solid #2b4350;
+  border-radius: 9px;
+}
+.frontier article h3 {
+  margin: 8px 0;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+.frontier article h3 span {
+  margin-left: auto;
+  color: var(--mint);
+}
+.frontier article p {
+  margin: 4px 0;
+}
+.frontier article .plain {
+  color: var(--mint);
+  padding-right: 12px;
+}
+aside .detail {
+  padding: 9px 0;
+}
+aside .detail p {
+  margin: 6px 0 0;
+}
+@media (max-height: 800px) {
+  .seek {
+    padding-bottom: 7px;
+  }
+  .townscroll {
+    max-height: max(90px, 21vh);
+  }
+  aside .metrics {
+    padding: 8px 0;
+  }
+  aside .detail p {
+    margin-top: 3px;
+  }
+  .metrics .sprite,
+  .metrics .crownIcon {
+    width: 25px;
+    height: 25px;
+  }
+}
+@media (max-width: 680px) {
+  .booktabs button {
+    padding: 0 5px;
+  }
+  .mapLayers button {
+    padding: 0 9px;
+  }
+  .mapLayers {
+    top: 8px;
+    left: 8px;
+  }
+  .tile {
+    bottom: 65px;
+    left: 10px;
+  }
+  .townscroll {
+    max-height: 300px;
+  }
+}

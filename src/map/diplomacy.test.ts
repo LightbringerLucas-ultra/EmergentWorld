@@ -9,9 +9,9 @@ it('distinguishes active treaties, trade direction and expired records', () => {
   expect(connection(a, b, 7)).toEqual({ kind: 'contact', direction: -1 })
   a.polity.relations[b.id] = 60
   expect(connection(a, b, 9)).toEqual({ kind: 'allied', direction: 0 })
-  a.polity.partner = b.id
+  a.polity.nation = b.id
   expect(connection(a, b, 7)?.kind).toBe('federal')
-  a.polity.partner = -1
+  a.polity.nation = a.id
   a.polity.relations[b.id] = -51
   expect(connection(a, b, 7)).toEqual({ kind: 'embargo', direction: 0 })
   b.pop = 0

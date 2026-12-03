@@ -17,6 +17,7 @@ import type { World, Town, Job } from './types'
 function setup(limit = 1000) {
   const w = { rng: 36, tick: 0, setup: { limit } } as World
   const t = { pop: 25, name: '试验村', id: 0, era: 0, food: 4000, eco: { stock: { 草药: 0 } } } as Town
+  w.towns = [t]
   t.people = initPeople(w, t)
   return { w, t }
 }
@@ -121,7 +122,8 @@ describe('居民、家系与行动规划', () => {
   it('序列化后逐季恢复，亲属索引不影响随机序列或人物状态', () => {
     const a = setup()
     advance(a.w, a.t, 335)
-    const b = JSON.parse(JSON.stringify(a)) as typeof a
+    const restored = JSON.parse(JSON.stringify(a.w)) as World
+    const b = { w: restored, t: restored.towns[0] }
     advance(a.w, a.t, 42)
     advance(b.w, b.t, 42)
     expect(b).toEqual(a)

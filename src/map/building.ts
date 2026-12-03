@@ -1,4 +1,4 @@
-import { colors, pen, type C } from './draw'
+import { colors, darken, pen, type C } from './draw'
 import { landmark } from './historic'
 import { futuristic } from './neon'
 
@@ -14,7 +14,7 @@ export function building(c: C, x: number, y: number, era: number, id: number, ro
     wood = '#d39556',
     cream = '#ffdda1'
   const stripe = colors[id],
-    shade = ['#a55138', '#9e393e', '#673996', '#315c95'][id]
+    shade = ['#a55138', '#9e393e', '#673996', '#315c95'][id] ?? darken(stripe, 0.56)
   o('#34364752', 5, 0, 30, 6)
   if (era > 0 && landmark(c, x, y, id, era, role)) return
   if (era === 0 && role <= 1) {

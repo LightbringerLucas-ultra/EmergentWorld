@@ -5,7 +5,7 @@ export type Command =
   | { type: 'act'; action: Action }
   | { type: 'create'; seed: string; setup?: Setup }
   | { type: 'restore'; data: unknown; snapshot?: World }
-  | { type: 'advance'; count: number; until?: 'era' | 'milestone' }
+  | { type: 'advance'; count: number; until?: 'era' | 'milestone' | 'frontier' | 'nation' | 'split' | 'move' }
 // Older clients can omit the capability and keep receiving full updates.
 export type Request = { id: number; command: Command; seasonDelta?: boolean }
 export type Reply = { id: number } & (

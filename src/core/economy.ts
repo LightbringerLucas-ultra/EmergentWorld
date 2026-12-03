@@ -252,7 +252,8 @@ export function initEco(w: World, t: Town): Economy {
     inventions: {},
     sails: 0,
     active: 0,
-    cash: 240,
+    // Founders bring their share of the parent treasury. No new money is minted.
+    cash: t.id < 4 ? 240 : 0,
     knowledge: 0,
     gained: 0,
     credit: 70,
@@ -517,20 +518,24 @@ function settle(w: World, t: Town, emit: Emit) {
     e.crisisId = emit(t, '金融危机', t.name + '债务违约，公库告急', e.creditNote, true, links)
   }
 }
-function creditor(w: World, t: Town) {
+function creditor(w: World, t: Town, active: Town[]) {
   const e = t.eco
   if (e.loan || w.tick < e.freeze || e.credit < 55 || w.towns.some((v) => v.eco.loan?.bank === t.id)) return
-  return w.towns
-    .filter(
-      (v) =>
-        v !== t &&
-        v.pop &&
-        v.eco.cash >= 320 &&
-        !v.eco.loan &&
-        t.polity.contacts[v.id] >= 2 &&
-        Math.min(t.polity.relations[v.id], v.polity.relations[t.id]) >= 15,
+  // Require 4/3 of average founding capital per city after expansion.
+  const threshold = Math.ceil(1280 / Math.max(4, active.length))
+  let lender: Town | undefined
+  for (const v of active) {
+    if (
+      v === t ||
+      v.eco.cash < threshold ||
+      v.eco.loan ||
+      t.polity.contacts[v.id] < 2 ||
+      Math.min(t.polity.relations[v.id], v.polity.relations[t.id]) < 15
     )
-    .sort((a, b) => b.eco.cash - a.eco.cash)[0]
+      continue
+    if (!lender || v.eco.cash > lender.eco.cash) lender = v
+  }
+  return lender
 }
 function borrow(w: World, t: Town, bank: Town, g: Good, amount: number, emit: Emit) {
   const e = t.eco,
@@ -553,23 +558,27 @@ function borrow(w: World, t: Town, bank: Town, g: Good, amount: number, emit: Em
 
 export function trade(w: World, emit: Emit): void {
   for (const t of w.towns) settle(w, t, emit)
+  const active = w.towns.filter((t) => t.pop)
+  if (active.length < 2) return
   const wanted = w.towns.map((t) => targets(w, t))
   // Rotate market priority and fill at most one buy order per town per season.
-  for (let i = 0; i < w.towns.length; i++) {
-    const buyer = w.towns[(i + w.tick) % w.towns.length]
+  for (let i = 0; i < active.length; i++) {
+    const buyer = active[(i + w.tick) % active.length]
     const be = buyer.eco
-    if (!buyer.pop) continue
-    const bank = be.cash < 12 ? creditor(w, buyer) : undefined
-    if (!be.cash && !bank) continue
-    const orders = (Object.keys(wanted[buyer.id]) as Good[]).map((k) => ({ k, woven: false }))
+    const orders: { k: Good; woven: boolean }[] = []
+    for (const k of Object.keys(wanted[buyer.id]) as Good[])
+      if (wanted[buyer.id][k]! > quantity(buyer, k)) orders.push({ k, woven: false })
     if (known(be, '文字') && be.cash >= 40 && be.stock.纤维 >= 6 && !be.sails)
       orders.push({ k: '纤维', woven: true })
+    if (!orders.length) continue
+    const bank = be.cash < 12 ? creditor(w, buyer, active) : undefined
+    if (!be.cash && !bank) continue
     market: for (const { k, woven } of orders) {
       const target = woven ? 6 : wanted[buyer.id][k]!
       const short = woven ? 6 : target - quantity(buyer, k)
       if (short <= 0) continue
       let best: { seller: Town; n: number; price: number; spare: number } | undefined
-      for (const seller of w.towns) {
+      for (const seller of active) {
         if (
           seller === buyer ||
           !seller.pop ||

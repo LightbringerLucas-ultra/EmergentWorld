@@ -1,6 +1,8 @@
-import { influence, resettle } from './people'
+import { influence } from './people'
 import { draw } from './random'
-import type { World, Town, Emit } from './types'
+import { maxTowns, type World, type Town, type Emit } from './types'
+import { nations, distance, support, succession } from './nations'
+export { unionName } from './names'
 
 export interface Polity {
   system: string
@@ -16,7 +18,15 @@ export interface Polity {
   zeal: number
   unity: number
   hungry: number
-  partner: number
+  nation: number
+  aligned: number
+  loyalty: number
+  loyaltyNote: string
+  aid: number
+  aidTrust: number
+  truce: number
+  vacant: boolean
+  rifts: number[]
   union: number
   coexist: number
   machineLaw: number
@@ -32,7 +42,7 @@ export interface Polity {
   last: string
   effect: string
 }
-const zeros = () => [0, 0, 0, 0]
+const zeros = () => Array<number>(maxTowns).fill(0)
 const clamp = (n: number, min = 0, max = 100) => Math.min(max, Math.max(min, n))
 export function initPolity(w: World, t: Town): Polity {
   const cult = ['山灵', '河神', '树灵', '日神'][draw(w, 4)]
@@ -50,7 +60,15 @@ export function initPolity(w: World, t: Town): Polity {
     zeal: 35 + draw(w, 31),
     unity: 65,
     hungry: 0,
-    partner: -1,
+    nation: t.id,
+    aligned: w.tick,
+    loyalty: 100,
+    loyaltyNote: '独立城邦，自主外交。',
+    aid: 0,
+    aidTrust: 0,
+    truce: 0,
+    rifts: zeros(),
+    vacant: false,
     union: -1,
     coexist: 0,
     machineLaw: -1,
@@ -121,7 +139,7 @@ function govern(w: World, t: Town, emit: Emit) {
     const neighbors = p.relations.filter((n) => n < -20).length
     if (neighbors >= 2) system = '王国'
     else if (p.unity < 47) system = '长老议会'
-    else if (t.eco.cash >= 480 && trade >= 2) system = '商贸共和国'
+    else if (t.eco.cash * w.towns.filter((v) => v.pop).length >= 1920 && trade >= 2) system = '商贸共和国'
   }
   if (system !== p.system && t.era >= 3 && w.tick - p.eraOfPeace < 96 && !revolution && p.system !== '氏族')
     system = p.system
@@ -194,8 +212,24 @@ function meet(w: World, a: Town, b: Town, emit: Emit) {
     q = b.polity
   const before = p.relations[b.id],
     contact = p.contacts[b.id] - p.prior[b.id]
+  if (p.nation === q.nation) {
+    p.relations[b.id] = q.relations[a.id] = clamp(before + Math.min(3, 1 + contact), 20, 100)
+    if (p.nation === a.id || q.nation === b.id) {
+      a.eco.knowledge += b.era + 1
+      b.eco.knowledge += a.era + 1
+    }
+    return
+  }
+  // Dormant distant contacts do not create new annual negotiations.
+  // Established treaties and tensions still receive an occasional review.
+  const nearby = distance(a, b) <= 48
+  const review = (w.tick / 4 + a.id + b.id) % 8 === 0 && (before !== 0 || p.treaties[b.id] > 0)
+  if (!contact && !nearby && !review && before > -78) return
+  const capitals = w.towns[p.nation].polity.relations[q.nation]
+  const influence = a.id === p.nation && b.id === q.nation ? 0 : capitals >= 60 ? 2 : capitals < -50 ? -2 : 0
   const stress = a.food < a.pop || b.food < b.pop || p.unity < 40 || q.unity < 40
-  const delta = (p.cult === q.cult ? 2 : -1) + Math.min(contact, 5) + (stress ? -7 : 1) + draw(w, 7) - 3
+  const delta =
+    influence + (p.cult === q.cult ? 2 : -1) + Math.min(contact, 5) + (stress ? -7 : 1) + draw(w, 7) - 3
   let bond = clamp(before + delta, -100, 100)
   const note = a.name + '与' + b.name
   const reason =
@@ -203,20 +237,24 @@ function meet(w: World, a: Town, b: Town, emit: Emit) {
     contact +
     ' 次，' +
     (stress ? '粮食或凝聚力不足' : '局势稳定') +
+    '，首都外交影响 ' +
+    influence +
     '，关系从 ' +
     before +
     ' 变为 ' +
     bond +
     '。'
-  const parents = [p.anchor, q.anchor, p.crisis, q.crisis, p.treaties[b.id] - 1]
+  const parents = [p.anchor, q.anchor, p.crisis, q.crisis, p.union, q.union, p.treaties[b.id] - 1]
   function treaty(text: string, why: string) {
     const id = emit(a, '外交', note + text, reason + why, true, parents)
     p.treaties[b.id] = q.treaties[a.id] = id + 1
     p.last = q.last = note + text + '。' + why
   }
   if (bond <= -78) {
-    const sa = strength(a),
-      sb = strength(b)
+    const aidA = support(w, a),
+      aidB = support(w, b)
+    const sa = strength(a) + aidA,
+      sb = strength(b) + aidB
     const [winner, loser] = sa >= sb ? [a, b] : [b, a]
     const tax = Math.floor(loser.eco.cash / 10)
     winner.eco.cash += tax
@@ -230,6 +268,10 @@ function meet(w: World, a: Town, b: Town, emit: Emit) {
         sa +
         ' 对 ' +
         sb +
+        '，其中国内协防 ' +
+        aidA +
+        ' 对 ' +
+        aidB +
         '。' +
         loser.name +
         '支付 ' +
@@ -264,63 +306,8 @@ function meet(w: World, a: Town, b: Town, emit: Emit) {
   }
   p.relations[b.id] = q.relations[a.id] = bond
 }
-export function unionName(w: World, t: Town) {
-  const other = t.polity.partner
-  return other < 0
-    ? t.name + '城邦'
-    : w.towns[Math.min(other, t.id)].name[0] + w.towns[Math.max(other, t.id)].name[0] + '联邦'
-}
-
 function institutions(w: World, t: Town, emit: Emit) {
   const p = t.polity
-  if (p.partner < 0 && t.pop && t.era >= 2) {
-    const ally = w.towns.find(
-      (v) =>
-        v.id !== t.id &&
-        v.polity.partner < 0 &&
-        v.era >= 2 &&
-        v.pop &&
-        p.relations[v.id] >= 88 &&
-        (p.ideal === v.polity.ideal || p.cult === v.polity.cult),
-    )
-    if (ally) {
-      p.partner = ally.id
-      ally.polity.partner = t.id
-      const name = unionName(w, t)
-      p.union = ally.polity.union = emit(
-        t,
-        '建国',
-        t.name + '与' + ally.name + '成立' + name,
-        '两城关系达到 ' + p.relations[ally.id] + '，并共享信仰或价值观。双方继续自治，春季调拨盈余口粮。',
-        true,
-        [p.anchor, ally.polity.anchor, p.treaties[ally.id] - 1],
-      )
-    }
-  }
-  if (p.partner >= 0) {
-    const ally = w.towns[p.partner]
-    if (!t.pop || !ally.pop || p.relations[p.partner] < 42) {
-      emit(t, '分裂', unionName(w, t) + '解体', '成员聚落消亡或外交关系低于 42，联邦粮援终止。', true, [
-        p.union,
-        p.treaties[p.partner] - 1,
-        p.crisis,
-        t.eco.crisisId,
-      ])
-      p.partner = ally.polity.partner = -1
-    } else if (t.food > 2 * t.pop && ally.food < ally.pop) {
-      const n = Math.min(t.food - 2 * t.pop, ally.pop - ally.food)
-      t.food -= n
-      ally.food += n
-      emit(
-        t,
-        '粮援',
-        t.name + '援助' + ally.name + ' ' + n + ' 份粮食',
-        '联邦每春调拨超过两季的余粮，补足盟邦下一季需求。两城转移相同数量。',
-        false,
-        [p.union],
-      )
-    }
-  }
   if (t.era === 4 && t.pop) {
     const votes = (p.ideal === '求知' ? 5 : 1) + (t.eco.active >= 6 ? 3 : -3) + (p.unity >= 70 ? 1 : -5)
     p.coexist = clamp(p.coexist + votes)
@@ -438,49 +425,17 @@ function society(w: World, t: Town, emit: Emit) {
     p.strain = 0
   }
 }
-function emigrate(w: World, t: Town, emit: Emit) {
-  if (t.pop < 12 || t.food >= t.pop || !t.drought) return
-  const dest = w.towns.find(
-    (o) =>
-      o !== t &&
-      o.pop > 0 &&
-      o.pop < w.setup.limit / 4 &&
-      o.food > 2 * o.pop &&
-      t.polity.relations[o.id] >= 0,
-  )
-  if (!dest) return
-  const i = t.people.alive.findIndex(
-    (r) => r.age >= 64 && r.age < 120 && r.traits[4] >= 48 && r.id !== t.polity.leader && r.order <= w.tick,
-  )
-  if (i < 0) return
-  const [r] = t.people.alive.splice(i, 1)
-  dest.people.alive.push(r)
-  t.pop--
-  t.delta--
-  dest.pop++
-  dest.delta++
-  dest.polity.refugees++
-  resettle(t)
-  resettle(dest)
-  r.memories.push([w.tick, '避旱从' + t.name + '移居' + dest.name])
-  r.memories = r.memories.slice(-5)
-  emit(
-    dest,
-    '迁徙',
-    r.name + '迁往' + dest.name,
-    t.name + '旱灾且存粮不足一季，' + dest.name + '有空位和两季余粮。居民 #' + r.id + ' 保留原家系和职业。',
-    true,
-    [t.polity.crisis, w.catalysts[t.id]],
-  )
-}
 export function politics(w: World, emit: Emit) {
-  if (w.tick % 4) return
+  if (w.tick % 4) {
+    if (w.towns.some((t) => !t.pop)) succession(w, emit)
+    return
+  }
   const active = w.towns.filter((t) => t.pop > 0)
   for (const t of active) {
     society(w, t, emit)
     govern(w, t, emit)
   }
-  for (const t of active) emigrate(w, t, emit)
+  nations(w, emit)
   for (const a of active) for (const b of active) if (b.id > a.id) meet(w, a, b, emit)
   for (const t of w.towns) institutions(w, t, emit)
   for (const t of active) t.polity.prior = [...t.polity.contacts]

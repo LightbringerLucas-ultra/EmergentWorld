@@ -1,3 +1,4 @@
+import { stride as idStride } from './core/types'
 import type { World, Town } from './core/types'
 import type { Person, People } from './core/people'
 
@@ -39,6 +40,7 @@ export function seasonStart(w: World) {
 }
 
 type TownDelta = {
+  founded?: Town
   fields: Omit<Town, 'people'>
   stats: Omit<People, 'alive' | 'dead' | 'clans'>
   rows: Int32Array<ArrayBuffer>
@@ -66,7 +68,7 @@ export function packSeason(w: World, start: SeasonDelta['start']): SeasonDelta {
   const { map, actions, towns, history, series, events, sources, ...fields } = w
   const clans: People['clans'][] = towns.map(() => ({}))
   const touch = (key: number) => {
-    const i = key % 4
+    const i = key % idStride
     clans[i][key] = towns[i].people.clans[key]
   }
   const updates = towns.map((t): TownDelta => {
@@ -78,7 +80,7 @@ export function packSeason(w: World, start: SeasonDelta['start']): SeasonDelta {
     let offset = 0
     for (const p of alive) {
       rows[offset] = p.id
-      if (Math.floor(p.id / 4) >= start.next[p.id % 4]) {
+      if (Math.floor(p.id / idStride) >= start.next[p.id % idStride]) {
         newcomers.push(p)
         touch(p.clan)
       } else {
@@ -86,14 +88,23 @@ export function packSeason(w: World, start: SeasonDelta['start']): SeasonDelta {
         for (let i = 0; i < columns.length; i++) rows[offset + 2 + i] = p[columns[i]]
         if (p.memories.at(-1)?.[0] === w.tick) {
           memories[p.id] = p.memories
-          if (towns[p.clan % 4].people.clans[p.clan].firstMaster) touch(p.clan)
+          if (towns[p.clan % idStride].people.clans[p.clan].firstMaster) touch(p.clan)
         }
       }
       offset += stride
     }
     let first = dead.length
     while (first > 0 && dead[first - 1].tick === w.tick) touch(dead[--first].clan)
-    return { fields, stats, rows, newcomers, memories, deaths: dead.slice(first), deadCount: dead.length }
+    return {
+      founded: t.id >= start.next.length ? t : undefined,
+      fields,
+      stats,
+      rows,
+      newcomers,
+      memories,
+      deaths: dead.slice(first),
+      deadCount: dead.length,
+    }
   })
   const entries = history.slice(start.history)
   return {
@@ -134,38 +145,41 @@ export function unpackSeason(prev: World, delta: SeasonDelta): World {
     }
     return index.get(id)
   }
-  const towns = delta.towns.map(({ fields, stats, rows, newcomers, memories, deaths, deadCount }, i) => {
-    const old = prev.towns[i]
-    const pool = old.people
-    const alive: Person[] = []
-    let newIndex = 0
-    for (let offset = 0; offset < rows.length; offset += stride) {
-      const id = rows[offset]
-      const born = newcomers[newIndex]
-      if (born?.id === id) {
-        alive.push(born)
-        newIndex++
-        continue
+  const towns = delta.towns.map(
+    ({ founded, fields, stats, rows, newcomers, memories, deaths, deadCount }, i) => {
+      if (founded) return founded
+      const old = prev.towns[i]
+      const pool = old.people
+      const alive: Person[] = []
+      let newIndex = 0
+      for (let offset = 0; offset < rows.length; offset += stride) {
+        const id = rows[offset]
+        const born = newcomers[newIndex]
+        if (born?.id === id) {
+          alive.push(born)
+          newIndex++
+          continue
+        }
+        let prior = pool.alive[alive.length]
+        if (prior?.id !== id) {
+          const moved = find(id)
+          if (!moved) throw new Error('季节数据缺少居民记录')
+          prior = moved
+        }
+        // Copy in original insertion order, then overwrite existing keys.
+        // JSON.stringify order is part of the replay digest.
+        const p = { ...prior }
+        p.job = jobs[rows[offset + 1]]
+        for (let j = 0; j < columns.length; j++) p[columns[j]] = rows[offset + 2 + j]
+        p.memories = memories[id] ?? prior.memories
+        alive.push(p)
       }
-      let prior = pool.alive[alive.length]
-      if (prior?.id !== id) {
-        const moved = find(id)
-        if (!moved) throw new Error('季节数据缺少居民记录')
-        prior = moved
-      }
-      // Copy in original insertion order, then overwrite existing keys.
-      // JSON.stringify order is part of the replay digest.
-      const p = { ...prior }
-      p.job = jobs[rows[offset + 1]]
-      for (let j = 0; j < columns.length; j++) p[columns[j]] = rows[offset + 2 + j]
-      p.memories = memories[id] ?? prior.memories
-      alive.push(p)
-    }
-    const changes = delta.clans[i]
-    const clans = Object.keys(changes).length ? { ...pool.clans, ...changes } : pool.clans
-    const people = { ...pool, ...stats, alive, dead: append(pool.dead, deaths, deadCount), clans }
-    return { ...old, ...fields, people }
-  })
+      const changes = delta.clans[i]
+      const clans = Object.keys(changes).length ? { ...pool.clans, ...changes } : pool.clans
+      const people = { ...pool, ...stats, alive, dead: append(pool.dead, deaths, deadCount), clans }
+      return { ...old, ...fields, people }
+    },
+  )
   return {
     ...prev,
     ...delta.fields,

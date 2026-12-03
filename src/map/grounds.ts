@@ -64,6 +64,7 @@ export function ground(t: Town, seed: string, season: number, treeLevel: number)
   const c = surface(1200, 560)
   c.translate(600, 280)
   const { r, o, p } = pen(c),
+    hue = t.pop ? t.polity.nation : t.id,
     rand = rng(seed + t.id),
     snow = season === 3
   const grass = ['#92be60', '#77ad58', '#b9b257', '#d5e1da'][season]
@@ -159,8 +160,8 @@ export function ground(t: Town, seed: string, season: number, treeLevel: number)
       tree(c, 0, 0, snow ? 4 : rand() < 0.4 ? 1 : season === 2 ? 3 : rand() < 0.7 ? 0 : 2, rand)
       c.restore()
     }
-  if (t.era === 4) neonGround(c, t.id, river)
-  if (t.era >= 2 && t.era < 4) oldSquare(c, t.era, t.id)
+  if (t.era === 4) neonGround(c, hue, river)
+  if (t.era >= 2 && t.era < 4) oldSquare(c, t.era, hue)
   // Stacks of cut timber, sacks and the merchant's awning.
   if (t.era !== 4) {
     for (let i = 0; i < 7; i++) {
@@ -177,10 +178,10 @@ export function ground(t: Town, seed: string, season: number, treeLevel: number)
   c.save()
   c.translate(hubs[6].x, hubs[6].y)
   c.scale(0.67, 0.65)
-  building(c, 0, 0, t.era, t.id, t.era ? 6 : 0)
+  building(c, 0, 0, t.era, hue, t.era ? 6 : 0)
   c.restore()
   for (const [i, { x, y }] of hubs.slice(0, 5).entries()) {
-    building(c, x, y, t.era, t.id, i)
+    building(c, x, y, t.era, hue, i)
     if (t.era === 4) continue
     if (i === 2 && t.eco.tech.灵术 !== undefined) {
       p('#694dad', x - 24, y - 2, x - 29, y - 25, x - 23, y - 32, x - 18, y - 19)
@@ -189,7 +190,7 @@ export function ground(t: Town, seed: string, season: number, treeLevel: number)
     if (i === 3) {
       r('#583644', x - 17, y - 17, 34, 17)
       for (let j = 0; j < 7; j++) {
-        r(j % 2 ? '#fff3c7' : colors[t.id], x - 17 + j * 5, y - 20, 5, 9)
+        r(j % 2 ? '#fff3c7' : colors[hue], x - 17 + j * 5, y - 20, 5, 9)
         r('#84364e50', x - 17 + j * 5, y - 14, 5, 3)
         r(['#eb7755', '#79bf56', '#edbe64'][j % 3], x - 16 + j * 5, y - 7, 4, 3)
       }

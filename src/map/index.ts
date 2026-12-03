@@ -1,10 +1,15 @@
 import Phaser from 'phaser'
 import type { World } from '../core'
-import { colors, cellSize, pen } from './draw'
-import { village, flag } from './sprites'
+import { colors, cellSize, type C } from './draw'
+import { unionName } from '../core/names'
 import { landscape, ocean } from './terrain'
 import { atmosphere } from './sea'
-import { relations } from './diplomacy'
+import { links, relations } from './diplomacy'
+import { layout, markerAt, atlasTowns, type Layer } from './markers'
+import { borders } from './borders'
+import { migrations, traces, traceAt, type Trace } from './migration'
+
+export type { Layer } from './markers'
 
 export function mount(
   host: HTMLElement,
@@ -14,7 +19,14 @@ export function mount(
 ) {
   let T = cellSize(w.map.width)
   const density = Math.min(2, devicePixelRatio || 1)
-  let overlay = false
+  let layer: Layer = 'terrain'
+  let pointer: { x: number; y: number } | null = null
+  let pinned: number | undefined
+  const regions = borders(),
+    drawTowns = atlasTowns()
+  let migration: Trace[] = [],
+    alliances: ReturnType<typeof links> = []
+  let markers: ReturnType<typeof layout> = []
   let width = host.clientWidth || 1,
     height = host.clientHeight || 1
   let cx = (w.map.width * T) / 2,
@@ -26,7 +38,6 @@ export function mount(
   let stopped = false,
     dirty = true
   let air = atmosphere(w)
-  const sprites = new Map<number, HTMLCanvasElement>()
   const zoomLevel = () =>
     Math.min(
       width / (w.map.width * T * (width < 600 ? 0.84 : 0.94)),
@@ -46,9 +57,63 @@ export function mount(
     cy = bound(cy, w.map.height, height)
   }
   function reset() {
+    pointer = null
+    pinned = undefined
+    refresh()
     factor = 1
     cx = (w.map.width * T) / 2
     cy = (w.map.height * T) / 2
+  }
+  function focus(id: number, moveId?: number) {
+    const target = w.towns[id]
+    if (!target) return
+    pointer = null
+    pinned = undefined
+    if (moveId !== undefined) {
+      layer = 'migration'
+      pinned = moveId
+      selected = id
+      refresh()
+      const route = migration.find((m) => m.move.id === moveId)?.points
+      if (route) {
+        const xs = route.map((p) => p.x),
+          ys = route.map((p) => p.y)
+        const a = Math.min(...xs),
+          b = Math.max(...xs),
+          c = Math.min(...ys),
+          d = Math.max(...ys)
+        factor = 1
+        const step = zoomLevel() * T
+        factor = Math.max(
+          0.76,
+          Math.min(
+            4.6,
+            (width - 90) / (step * (b - a + 15)),
+            Math.max(95, height - 190) / (step * (d - c + 15)),
+          ),
+        )
+        cx = (T * (a + b + 1)) / 2
+        cy = (T * (c + d + 1)) / 2
+        constrain()
+        return
+      }
+      pinned = undefined
+    }
+    factor = Math.max(width < 600 ? 3.1 : 2.1, factor)
+    cx = (target.x + 0.5) * T
+    cy = (target.y + 0.5) * T
+    constrain()
+  }
+  function refresh() {
+    if (layer === 'diplomacy') alliances = links(w, selected)
+    if (layer === 'migration') migration = traces(w, selected, pinned)
+  }
+  function layers(mode: Layer) {
+    if (layer === mode) return
+    layer = mode
+    pinned = undefined
+    pointer = null
+    refresh()
   }
   function zoom(delta: number, x = width / 2, y = height / 2) {
     const before = zoomLevel()
@@ -58,7 +123,7 @@ export function mount(
     constrain()
   }
   function update(world: World, id: number | null, tile: [number, number] | null = null) {
-    if (world.map !== w.map || world.seed !== w.seed) {
+    if (world.map !== w.map || world.seed !== w.seed || world.towns.length !== w.towns.length) {
       const same = w.map.width === world.map.width && w.seed === world.seed
       T = cellSize(world.map.width)
       dirty = true
@@ -68,6 +133,7 @@ export function mount(
     }
     w = world
     if (id !== selected && id !== null) {
+      pinned = undefined
       const town = w.towns.find((t) => t.id === id)
       if (town) {
         const { x, y } = point(town.x, town.y)
@@ -80,17 +146,40 @@ export function mount(
     }
     selected = id
     selectedTile = tile
+    refresh()
   }
-  function marker(town: World['towns'][number]) {
-    const { x, y } = point(town.x, town.y)
-    const size = Math.max(width < 540 ? 0.48 : 0.67, zoomLevel())
-    return { x, y, size, label: y + size * 16 + 3 }
+  function geo(x: number, y: number) {
+    return {
+      x: (cx + (x - width / 2) / zoomLevel()) / T - 0.5,
+      y: (cy + (y - height / 2) / zoomLevel()) / T - 0.5,
+    }
   }
-  function hit(x: number, y: number) {
-    return w.towns.find((t) => {
-      const a = marker(t)
-      return Math.abs(x - a.x) < Math.max(a.size * 41, 29) && y > a.y - 65 * a.size && y < a.label + 25
+  function lineAt(x: number, y: number) {
+    if (layer !== 'migration') return
+    const pos = geo(x, y)
+    return traceAt(migration, pos.x, pos.y, 8 / (T * zoomLevel()))
+  }
+  function tooltip(c: C, anchor: { x: number; y: number }, color: string, ...lines: string[]) {
+    c.save()
+    c.font = '600 13px "Microsoft YaHei", sans-serif'
+    const span = Math.min(width - 12, 20 + Math.max(...lines.map((line) => c.measureText(line).width)))
+    const h = lines.length * 19 + 10
+    const x = Math.max(6, Math.min(width - span - 6, anchor.x - span / 2))
+    const y = anchor.y - h - 20 > 54 ? anchor.y - h - 20 : Math.min(height - h - 6, anchor.y + 18)
+    c.fillStyle = '#111f31f5'
+    c.strokeStyle = color
+    c.lineWidth = 1
+    c.beginPath()
+    c.roundRect(x, y, span, h, 6)
+    c.fill()
+    c.stroke()
+    c.textAlign = 'center'
+    c.textBaseline = 'middle'
+    lines.forEach((line, i) => {
+      c.fillStyle = i ? '#e9eef2' : color
+      c.fillText(line, x + span / 2, y + 15 + i * 19, span - 14)
     })
+    c.restore()
   }
   function paint() {
     if (stopped) return
@@ -108,8 +197,29 @@ export function mount(
       (height / 2 - cy * z) * density,
     )
     air(c, t)
+    const areas = layer === 'territory' ? regions(w, selected) : undefined
+    if (layer !== 'terrain') {
+      c.fillStyle = areas ? '#13213967' : '#14243b47'
+      c.fillRect(cx - width / (2 * z), cy - height / (2 * z), width / z, height / z)
+    }
+    if (areas) c.drawImage(areas.map, 0, 0)
     c.setTransform(density, 0, 0, density, 0, 0)
-    if (overlay) relations(c, w, point, t)
+    if (layer === 'diplomacy') relations(c, alliances, point, t)
+    const saved = layer === 'migration' ? migration.find((s) => s.move.id === pinned) : undefined
+    markers = layout(
+      w,
+      point,
+      z,
+      width,
+      height,
+      layer,
+      selected,
+      saved ? [saved.move.from, saved.move.to] : [],
+    )
+    const hover = pointer && !drag ? markerAt(markers, pointer.x, pointer.y) : undefined
+    const tracing = pointer && !drag && !hover ? lineAt(pointer.x, pointer.y) : undefined
+    const detail = tracing ?? saved
+    if (layer === 'migration') migrations(c, migration, point, t, detail)
     if (selectedTile) {
       const { x, y } = point(...selectedTile)
       const d = Math.max(10, z * T)
@@ -120,50 +230,32 @@ export function mount(
       c.lineWidth = 2
       c.strokeRect(x - d / 2, y - d / 2, d, d)
     }
-    for (const town of w.towns) {
-      const { x, y, size, label } = marker(town)
-      const { id, pop, name } = town,
-        color = colors[id]
-      const stage = pop < 1 ? 0 : pop < 40 ? 1 : pop < 100 ? 2 : pop < 150 ? 3 : 4
-      const key = 100 * town.era + 10 * id + stage
-      if (!sprites.has(key)) sprites.set(key, village(id, stage, town.era))
-      c.save()
-      c.translate(x, y)
-      c.scale(size, size)
-      if (selected === id) {
-        c.beginPath()
-        c.ellipse(0, 0, 47, 21, 0, 0, 7)
-        c.lineWidth = 5 / size
-        c.strokeStyle = '#1c303a'
-        c.stroke()
-        c.lineWidth = 2 / size
-        c.strokeStyle = color
-        c.stroke()
+    drawTowns(c, markers, t)
+    if (hover && pointer && !drag) {
+      const info = unionName(w, hover.t) + (hover.capital ? ' · 首都' : '')
+      tooltip(c, pointer, hover.hue, hover.t.name + ' · ' + hover.t.pop + ' 人', info)
+    } else if (detail && !drag) {
+      const { move } = detail
+      const anchor = pointer && tracing ? pointer : { x: width / 2, y: height - 22 }
+      const date = '第 ' + (1 + Math.floor(move.tick / 4)) + ' 年 ' + ['春', '夏', '秋', '冬'][move.tick % 4]
+      const text = date + ' · ' + move.count + ' 人' + (move.found ? '建村' : '迁居')
+      const body = w.towns[move.from].name + ' → ' + w.towns[move.to].name
+      tooltip(
+        c,
+        anchor,
+        move.found ? '#ffcd70' : '#69e6e1',
+        body,
+        text,
+        ...(move.leaderName ? ['带队 ' + move.leaderName] : []),
+      )
+    } else if (areas && pointer && !drag) {
+      const at = geo(pointer.x, pointer.y),
+        i = Math.round(at.x),
+        j = Math.round(at.y)
+      if (i >= 0 && i < w.map.width) {
+        const owner = w.towns[areas.owner[i + j * w.map.width]]
+        if (owner) tooltip(c, pointer, colors[owner.polity.nation], unionName(w, owner) + ' · ' + owner.name)
       }
-      c.drawImage(sprites.get(key)!, -50, -70)
-      if (pop > 0) flag(c, 1, -62, color, t + id)
-      c.restore()
-      c.save()
-      c.translate(Math.round(x), Math.round(label))
-      c.font = 'bold 13px "Microsoft YaHei",sans-serif'
-      const hw = Math.ceil(c.measureText(name).width / 2) + 16
-      c.fillStyle = '#182637f5'
-      c.strokeStyle = selected === id ? color : '#becbc1b3'
-      c.lineWidth = selected === id ? 2 : 1
-      c.beginPath()
-      c.roundRect(-hw - 0.5, 0.5, hw * 2 + 1, 23, 5)
-      c.shadowColor = '#061521aa'
-      c.shadowBlur = 5
-      c.shadowOffsetY = 2
-      c.fill()
-      c.shadowColor = 'transparent'
-      c.stroke()
-      pen(c).p(color, -hw + 8, 12, -hw + 12, 8, -hw + 16, 12, -hw + 12, 16)
-      c.fillStyle = '#fffaed'
-      c.textAlign = 'center'
-      c.textBaseline = 'middle'
-      c.fillText(name, 6, 12)
-      c.restore()
     }
     c.restore()
   }
@@ -240,7 +332,11 @@ export function mount(
           constrain()
           canvas.style.cursor = 'grabbing'
         }
-      } else canvas.style.cursor = hit(e.offsetX, e.offsetY) ? 'pointer' : 'grab'
+      } else {
+        pointer = e.pointerType === 'touch' ? null : { x: e.offsetX, y: e.offsetY }
+        canvas.style.cursor =
+          markerAt(markers, e.offsetX, e.offsetY) || lineAt(e.offsetX, e.offsetY) ? 'pointer' : 'grab'
+      }
     },
     options,
   )
@@ -252,16 +348,31 @@ export function mount(
     options,
   )
   canvas.addEventListener(
+    'pointerleave',
+    () => {
+      pointer = null
+    },
+    options,
+  )
+  canvas.addEventListener(
     'pointerup',
     (e) => {
       if (drag?.id !== e.pointerId) return
       const click = !drag.moved
       drag = null
+      pointer = null
       canvas.style.cursor = 'grab'
       if (click) {
-        const town = hit(e.offsetX, e.offsetY)
+        const town = markerAt(markers, e.offsetX, e.offsetY)
         if (town) {
-          onSelect(town.id)
+          pinned = undefined
+          onSelect(town.t.id)
+          return
+        }
+        const route = lineAt(e.offsetX, e.offsetY)
+        pinned = route && route.move.id !== pinned ? route.move.id : undefined
+        if (route) {
+          refresh()
           return
         }
         const x = Math.floor((cx + (e.offsetX - width / 2) / zoomLevel()) / T)
@@ -283,8 +394,10 @@ export function mount(
   return {
     update,
     diplomacy(visible: boolean) {
-      overlay = visible
+      layers(visible ? 'diplomacy' : 'terrain')
     },
+    layers,
+    focus,
     zoom,
     reset,
     destroy() {

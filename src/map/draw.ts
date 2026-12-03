@@ -1,5 +1,11 @@
 export const cellSize = (width: number) => (width > 200 ? 6 : 10)
-export const colors = ['#ffc76c', '#ff8b79', '#c5a1ff', '#79d8fc']
+export { colors } from '../palette'
+export function darken(color: string, amount: number) {
+  const rgb = [1, 3, 5].map((j, i) =>
+    Math.round(parseInt(color.slice(j, j + 2), 16) * (1 - amount) + [25, 16, 44][i] * amount),
+  )
+  return 'rgb(' + rgb.join(',') + ')'
+}
 
 export type C = CanvasRenderingContext2D
 export function rng(s: string) {

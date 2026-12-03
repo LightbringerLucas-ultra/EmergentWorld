@@ -27,14 +27,16 @@ import {
 import { eras, type World, type Town, type Action, type Power, type Log, type Setup } from './core/types'
 import { costs, brushes, parseOrder, summary, maxTick } from './core/rules'
 import type { Save } from './storage'
-export const colors = ['#ffc76c', '#ff8b79', '#c5a1ff', '#79d8fc']
+import { colors } from './palette'
+import { unionName } from './core/names'
+import { names } from './core/rules'
 export const date = (tick: number) => '第 ' + (Math.floor(tick / 4) + 1) + ' 年 · ' + '春夏秋冬'[tick % 4]
 export const sections = {
   village: { label: '小镇', title: '进入小镇', icon: House },
   miracles: { label: '神迹', title: '创世干预', icon: Sparkles },
   economy: { label: '科技', title: '科技与经济', icon: FlaskConical },
   people: { label: '人物', title: '居民档案', icon: Users },
-  polity: { label: '国家', title: '政治与文化', icon: Landmark },
+  polity: { label: '国家', title: '国家与迁徙', icon: Landmark },
   history: { label: '历史', title: '世界纪事', icon: ScrollText },
   time: { label: '实验', title: '时间与分支', icon: Clock },
 }
@@ -124,10 +126,7 @@ export function Politics({ w, t, inspect }: Props & { inspect: (id: number) => v
   return (
     <div className="observe">
       <h3>
-        {t.name} · {p.system} ·{' '}
-        {p.partner < 0
-          ? '独立城邦'
-          : w.towns[Math.min(p.partner, t.id)].name[0] + w.towns[Math.max(p.partner, t.id)].name[0] + '联邦'}
+        {t.name} · {p.system} · {unionName(w, t)}
       </h3>
       <div className="cards">
         <section>
@@ -151,7 +150,7 @@ export function Politics({ w, t, inspect }: Props & { inspect: (id: number) => v
       </div>
       <p>{p.effect}。每年春季评估政体和外交。缺粮削弱凝聚力，贸易与共同信仰有利于结盟。</p>
       <p>
-        疫病压力 {p.risk}/100 · 水分压力 {p.strain}/100 · 避灾迁入 {p.refugees}{' '}
+        疫病压力 {p.risk}/100 · 水分压力 {p.strain}/100 · 自主迁入 {t.arrivals}{' '}
         人。高密度、缺粮、药材短缺增加疫病风险，林木枯竭会加快长期干旱的形成。
       </p>
       {t.era === 4 && (
@@ -173,7 +172,7 @@ export function Politics({ w, t, inspect }: Props & { inspect: (id: number) => v
         </thead>
         <tbody>
           {w.towns
-            .filter((v) => v !== t)
+            .filter((v) => v !== t && v.pop > 0)
             .map((v) => {
               const score = p.relations[v.id]
               return (
@@ -182,7 +181,7 @@ export function Politics({ w, t, inspect }: Props & { inspect: (id: number) => v
                   <td>{v.polity.system}</td>
                   <td>{score}</td>
                   <td>
-                    {p.partner === v.id
+                    {p.nation === v.polity.nation
                       ? '联邦成员'
                       : score >= 60
                         ? '学术同盟'
@@ -439,7 +438,7 @@ function Almanac({ w, target, trace }: { w: World; target: number; trace: (id: n
         const milestones = events.filter(
           (e) =>
             (e.kind === '科技' && e.text.includes('进入')) ||
-            e.kind === '建国' ||
+            ['建国', '拓殖', '扩张', '迁都'].includes(e.kind) ||
             e.kind === '分裂' ||
             e.kind === '制度',
         )
@@ -455,7 +454,8 @@ function Almanac({ w, target, trace }: { w: World; target: number; trace: (id: n
               {t.name} · {t.polity.system}
             </h3>
             <p>
-              {w.setup.start / 4} 位先民在此定居。迄今当地有 {t.people.births.toLocaleString()} 人出生，
+              {date(t.founded)}，{t.origin >= 0 ? w.towns[t.origin].name + '迁出的 ' : ''}
+              {t.settlers} 位先民在此定居。迄今当地有 {t.people.births.toLocaleString()} 人出生，
               {t.people.losses.toLocaleString()} 人离世，现居 {t.pop} 人。
               {heritage &&
                 '本地创始家系中，' + heritage.founder + ' 一支已传至第 ' + heritage.generation + ' 代。'}
@@ -508,7 +508,7 @@ function Trend({ w }: { w: World }) {
         <div className="spacer" />
         <small>每五年采样</small>
       </div>
-      <svg viewBox="0 0 720 132" style={{ width: '100%' }} role="img" aria-label="四村历史趋势">
+      <svg viewBox="0 0 720 132" style={{ width: '100%' }} role="img" aria-label="聚落历史趋势">
         {[0, 1, 2].map((j) => (
           <g key={j}>
             <path d={'M48 ' + (15 + 45 * j) + 'h660'} stroke="#39505e" />
@@ -524,6 +524,7 @@ function Trend({ w }: { w: World }) {
             strokeWidth="2"
             stroke={colors[t.id]}
             points={data
+              .filter((s) => t.id < s[key].length)
               .map((s) => [48 + (s.tick / (w.tick || 1)) * 660, 105 - (s[key][t.id] / max) * 90].join(','))
               .join(' ')}
           />
@@ -616,30 +617,38 @@ export function Lab({
       {compare && (
         <>
           <p>
-            左侧为当前世界，右侧为对照存档。{w.tick !== compare.world.tick ? '两者时间不同。' : ''}
+            左侧为当前世界，右侧为对照存档。「—」表示该分支尚无此城，「异址」表示同名城的位置不同。
+            {w.tick !== compare.world.tick ? '两者时间不同。' : ''}
             {w.seed !== compare.world.seed ? '两者种子不同。' : ''}
             {JSON.stringify(w.setup) !== JSON.stringify(compare.world.setup) ? '世界规则不同。' : ''}
           </p>
           <table>
             <thead>
               <tr>
-                {['聚落', '时代', '人口', '存粮', '机械生命'].map((k) => (
+                {['聚落', '首都', '时代', '人口', '存粮', '机械生命'].map((k) => (
                   <th key={k}>{k}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {summary(w).map((t, i) => {
+              {names.slice(0, Math.max(w.towns.length, compare.world.summary.length)).map((name, i) => {
+                const t = summary(w)[i]
                 const b = compare.world.summary[i]
                 return (
                   <tr key={i}>
-                    <td>{w.towns[i].name}</td>
                     <td>
-                      {eras[t.era]} / {eras[b.era]}
+                      {name}
+                      {t && b && (t.x !== b.x || t.y !== b.y) ? '（异址）' : ''}
+                    </td>
+                    <td>
+                      {t?.pop ? names[t.nation] : '—'} / {b?.pop ? names[b.nation] : '—'}
+                    </td>
+                    <td>
+                      {t ? eras[t.era] : '—'} / {b ? eras[b.era] : '—'}
                     </td>
                     {(['pop', 'food', 'machines'] as const).map((k) => (
                       <td key={k}>
-                        {t[k]} / {b[k]}
+                        {t?.[k] ?? '—'} / {b?.[k] ?? '—'}
                       </td>
                     ))}
                   </tr>

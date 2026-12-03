@@ -115,7 +115,17 @@ export function street(
     left = W / 2
     top = H / 2 + 6 * z
     const density = t.eco.trees === 0 ? 0 : t.eco.trees < t.eco.forestMax * 0.5 ? 1 : 2
-    const key = [seed, t.id, t.era, season, t.eco.tech.灵术, t.eco.tech.耕作, density].join(':')
+    const key = [
+      seed,
+      t.id,
+      t.polity.nation,
+      t.era,
+      t.site,
+      season,
+      t.eco.tech.灵术,
+      t.eco.tech.耕作,
+      density,
+    ].join(':')
     if (key !== iteration) {
       labels = places(t)
       iteration = key
@@ -133,7 +143,7 @@ export function street(
     const spots: Point[] = []
     shown.forEach((person) => {
       const id = person.id,
-        k = Math.floor(id / 4)
+        k = Math.floor(id / 32)
       const mind = intention(person),
         h = hubs[mind.site]
       const u = h.x + (mind.site === 7 ? 28 : 0),

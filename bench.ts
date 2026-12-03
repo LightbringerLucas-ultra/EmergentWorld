@@ -26,6 +26,25 @@ for (const limit of [1000, 10000] as const) {
       if (t.era && !stages[t.era]) stages[t.era] = w.tick
       assert.equal(t.pop, t.people.alive.length)
     }
+    assert(max <= limit)
+    assert.equal(
+      w.towns.reduce((s, t) => s + t.eco.cash, 0),
+      960,
+    )
+    assert.equal(
+      w.towns.reduce((s, t) => s + t.arrivals - t.departures, 0),
+      0,
+    )
+    for (const t of w.towns) {
+      assert.equal(
+        t.pop,
+        (t.origin < 0 ? t.settlers : 0) + t.arrivals - t.departures + t.people.births - t.people.losses,
+      )
+      if (t.pop) {
+        const seat = w.towns[t.polity.nation]
+        assert(seat.pop && seat.polity.nation === seat.id)
+      }
+    }
     if (i % 100 === 0) for (const t of w.towns) checkEco(w, t)
   }
   const end = performance.now()
@@ -48,6 +67,9 @@ for (const limit of [1000, 10000] as const) {
       max,
       years,
       firstTickByEra: stages,
+      towns: w.towns.length,
+      nations: new Set(w.towns.filter((t) => t.pop).map((t) => t.polity.nation)).size,
+      migrants: w.towns.reduce((s, t) => s + t.arrivals, 0),
       generationMs: ms(gen - begin),
       runMs: ms(end - gen),
       medianSeasonMs: ms(costs[Math.floor(costs.length * 0.5)]),

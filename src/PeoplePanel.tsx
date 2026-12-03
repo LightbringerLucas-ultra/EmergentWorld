@@ -1,3 +1,4 @@
+import { stride } from './core/types'
 import { useEffect, useState } from 'react'
 import type { Action, Job, Town, World } from './core/types'
 import {
@@ -46,8 +47,8 @@ function Family({ w, t, k, jump }: { w: World; t: Town; k: RecordPerson; jump: (
   return (
     <>
       <p>
-        {date(c.founded)}，{c.founder} 在{w.towns[k.clan % 4].name}开创家系。共记录 {c.total} 人，最远传至第{' '}
-        {c.generation} 代。{c.firstMaster}
+        {date(c.founded)}，{c.founder} 在{w.towns[k.clan % stride].name}开创家系。共记录 {c.total}{' '}
+        人，最远传至第 {c.generation} 代。{c.firstMaster}
         {c.record}
       </p>
       <div className="pp-family">

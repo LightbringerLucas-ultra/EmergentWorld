@@ -1,3 +1,4 @@
+import { stride as idStride } from './core/types'
 import { describe, expect, it, vi } from 'vitest'
 import { create, intervene, step, type World } from './core'
 import { defaults, encode } from './core/rules'
@@ -24,11 +25,12 @@ describe('单季消息', () => {
     const first = view,
       saved = encode(first)
     let evicted = false
-    for (let i = 0; i < 1200; i++) {
+    for (let i = 0; i < 1200 || (!evicted && i < 3200); i++) {
       const previous = view
       view = season(w, view)
       for (const t of view.towns)
-        if (t.people.dead.length < previous.towns[t.id].people.dead.length) {
+        if (!previous.towns[t.id]) identical(view, w)
+        else if (t.people.dead.length < previous.towns[t.id].people.dead.length) {
           identical(view, w)
           evicted = true
         }
@@ -41,7 +43,7 @@ describe('单季消息', () => {
     expect(view.towns[0].people.losses).toBeGreaterThan(0)
     expect(view.history.length).toBeGreaterThan(first.history.length)
     identical(view, w)
-  }, 15000)
+  }, 30000)
 
   it('跨村避旱、指派到期和家系变化保持同步', () => {
     const w = create('孤舟0')
@@ -52,8 +54,8 @@ describe('单季消息', () => {
       view = season(w, view)
       identical(view, w)
     }
-    const t = w.towns.slice(1).find((t) => t.people.alive.some((p) => p.id % 4 === 0))!
-    const migrant = t.people.alive.find((p) => p.id % 4 === 0)!
+    const t = w.towns.slice(1).find((t) => t.people.alive.some((p) => p.id % idStride === 0))!
+    const migrant = t.people.alive.find((p) => p.id % idStride === 0)!
     intervene(w, { town: t.id, power: '指派', person: migrant.id, job: '研究' })
     view = structuredClone(w)
     for (let i = 0; i < 36; i++) {

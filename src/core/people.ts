@@ -1,4 +1,5 @@
 import { draw } from './random'
+import { stride } from './types'
 import type { Action, Emit, Job, Labor, Town, World } from './types'
 
 export const jobs: Job[] = ['采集', '生产', '研究', '贸易', '守护']
@@ -65,7 +66,7 @@ type Clan = {
   best: number
 }
 export function lineage(w: World, t: Town, k: Kin) {
-  return (k.clan % 4 === t.id ? t : w.towns[k.clan % 4]).people.clans[k.clan]
+  return (k.clan % stride === t.id ? t : w.towns[k.clan % stride]).people.clans[k.clan]
 }
 const basalLife = (k: Species) => (k === '森灵' ? 300 : 260)
 const names = '清知雨青舟予庭云玉星文清言禾书棠竹冬晚枝晓望沐松明彦笙泽文南亦元'
@@ -87,7 +88,7 @@ function create(
   f?: Person,
 ) {
   const n = pool.next++
-  const id = n * 4 + t.id
+  const id = n * stride + t.id
   const line = m && f ? (draw(w, 2) ? m : f) : undefined
   const kind = species ?? line?.species ?? (draw(w, 2) ? '人类' : '森灵')
   const traits = jobs.map((_, i) =>
@@ -452,6 +453,13 @@ function eligible(w: World, p: Person) {
     p.birthAfter <= w.tick
   )
 }
+// The current village may have lost residents this season before its pop is
+// refreshed. Use the living roster here, and the committed counts elsewhere.
+export function space(w: World, t: Town) {
+  let available = w.setup.limit
+  for (const v of w.towns) if (v.id !== t.id) available -= v.pop
+  return Math.max(0, Math.min(w.setup.limit / 4, available) - t.people.alive.length)
+}
 function breed(w: World, t: Town, shortage: number, humans: number) {
   const a = t.people.alive,
     pool = t.people,
@@ -460,10 +468,21 @@ function breed(w: World, t: Town, shortage: number, humans: number) {
   if (!n || n >= cap || shortage > 0) return
   // Fractional seasonal growth budget in thousandths. Population near capacity
   // keeps replacing losses without suddenly creating a whole new cohort.
-  pool.credit += n * (n < cap * 0.9 ? 8 : 5) + 100
-  let slots = Math.min(cap - n, Math.floor(pool.credit / 1000))
+  // With colonies, older towns could otherwise replace every loss locally
+  // and monopolise the world's remaining places. At 96% of the world limit
+  // slow birth accumulation in towns above 1.4 times an equal living share.
+  let occupied = n,
+    towns = 1
+  for (const v of w.towns)
+    if (v.id !== t.id && v.pop) {
+      towns++
+      occupied += v.pop
+    }
+  const crowded = towns > 4 && occupied >= w.setup.limit * 0.96 && n * towns > w.setup.limit * 1.4
+  pool.credit += crowded ? n * 2 : n * (n < cap * 0.9 ? 8 : 5) + 100
+  let slots = Math.min(cap - n, w.setup.limit - occupied, Math.floor(pool.credit / 1000))
   pool.credit %= 1000
-  if (!slots) return
+  if (slots <= 0) return
   const women: Person[] = [],
     men: Person[] = []
   for (const p of a) if (eligible(w, p)) (p.sex === '女' ? women : men).push(p)
@@ -570,10 +589,10 @@ export function influence(w: World, t: Town, action: Action): string {
     return p.name + '（#' + p.id + '）将从事' + job + ' 24 季'
   }
   if (action.power === '迁入') {
-    const k = Math.min(10, w.setup.limit / 4 - a.length)
+    const k = Math.min(10, space(w, t))
     const kind = action.species
     if (kind !== undefined && kind !== '人类' && kind !== '森灵') throw Error('未知物种')
-    if (k <= 0) throw Error('聚落人口已达上限')
+    if (k <= 0) throw Error('聚落或世界人口已达上限')
     const first = a.length
     for (let i = 0; i < k; i++) create(w, t, pool, 72 + draw(w, 64), '迁入' + t.name, kind)
     const s = staffing(t, pool)
