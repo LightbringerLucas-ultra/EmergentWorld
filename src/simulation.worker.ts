@@ -1,33 +1,82 @@
-import { create, step, validate, type World } from './core'
+import { create, step, replay, intervene, resumeLocal, type World } from './core'
+import { packSeason, seasonStart } from './delta'
+import { recipe, maxTick, brushes } from './core/rules'
 import type { Request, Reply } from './protocol'
-
 let world: World | undefined
-self.onmessage = ({ data: { id, command } }: MessageEvent<Request>) => {
-  const send = (reply: Reply) => self.postMessage(reply)
+self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>) => {
+  const send = (reply: Reply, transfer: ArrayBuffer[] = []) => self.postMessage(reply, { transfer })
+  const progress = (percent: number) => send({ id, type: 'progress', percent })
+  const previous = world
   try {
     switch (command.type) {
       case 'create':
-        world = create(command.seed)
+        world = create(command.seed, command.setup)
         break
-      case 'restore':
-        world = validate(command.data)
+      case 'restore': {
+        let saved: World | undefined
+        if (command.snapshot) {
+          try {
+            saved = resumeLocal(command.data, command.snapshot)
+          } catch {
+            /* Invalid cache. Verify by replay. */
+          }
+        }
+        world = saved ?? replay(command.data, undefined, progress)
         break
-      case 'advance': {
-        if (!world || !Number.isInteger(command.count) || command.count < 1 || command.count > 400)
-          throw new Error('无效的推进请求')
-        const { map, ...dynamic } = world
-        const next = { ...structuredClone(dynamic), map }
-        for (let i = 0; i < command.count; i++) step(next)
+      }
+      case 'rewind':
+        if (!world) throw Error('请先创建世界')
+        world = replay(recipe(world), command.tick, progress)
+        break
+      case 'act': {
+        if (!world) throw Error('请先创建世界')
+        const next = structuredClone(world)
+        intervene(next, command.action)
         world = next
-        const { map: _, ...state } = next
+        if (brushes.includes(command.action.power)) break
+        const { map, ...state } = world
         send({ id, type: 'update', state })
         return
       }
+      case 'advance': {
+        const n = command.count
+        if (!world || !Number.isInteger(n) || n < 1 || n > maxTick - world.tick)
+          throw Error('最多推演至第 10,001 年春')
+        // A compact deterministic rollback point avoids cloning every resident before each season.
+        const checkpoint = recipe(world)
+        try {
+          if (seasonDelta && n === 1 && world.setup.limit >= 1000) {
+            const start = seasonStart(world)
+            step(world)
+            const delta = packSeason(world, start)
+            send(
+              { id, type: 'season', delta },
+              delta.towns.map((t) => t.rows.buffer),
+            )
+            return
+          }
+          const eras = world.towns.map((t) => t.era),
+            history = world.history.length
+          for (let i = 0; i < n; i++) {
+            step(world)
+            if (command.until === 'era' && world.towns.some((t, j) => t.era > eras[j])) break
+            if (command.until === 'milestone' && world.history.length > history) break
+            if (n >= 80 && i % 40 === 0) progress(Math.floor((i * 100) / n))
+          }
+          const { map, ...state } = world
+          send({ id, type: 'update', state })
+          return
+        } catch (e) {
+          world = replay(checkpoint, checkpoint.tick)
+          throw e
+        }
+      }
       default:
-        throw new Error('未知请求')
+        throw Error('未知请求')
     }
     send({ id, type: 'world', world })
-  } catch (error) {
-    send({ id, type: 'error', message: error instanceof Error ? error.message : '模拟失败' })
+  } catch (e) {
+    if (command.type !== 'advance') world = previous
+    send({ id, type: 'error', message: e instanceof Error ? e.message : '模拟失败' })
   }
 }

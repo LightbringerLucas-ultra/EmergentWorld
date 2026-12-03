@@ -1,11 +1,12 @@
 import type { World } from '../core'
-import { TILE as T, pen, surface, tree, peak, rng } from './draw'
+import { cellSize, pen, surface, tree, peak, rng } from './draw'
 
 export const ocean = '#1b527d'
 
 // Cache all geography. The decoration RNG never consumes simulation randomness.
 export function landscape(w: World) {
   const { width: W, height: H, tiles } = w.map
+  const T = cellSize(W)
   const c = surface(W * T, H * T)
   const rand = rng(w.seed)
   const n = tiles.length
@@ -78,12 +79,12 @@ export function landscape(w: World) {
   let i = 0
   for (let y = 0; y < half.canvas.height; y++)
     for (let x = 0; x < half.canvas.width; x++) {
-      const a = Math.max(0, Math.min(W - 1.01, (x * 2) / T - 0.4))
-      const b = Math.max(0, Math.min(H - 1.01, (y * 2) / T - 0.4))
+      const a = Math.max(0, Math.min(W - 1.01, (x * 2 + 1) / T - 0.5))
+      const b = Math.max(0, Math.min(H - 1.01, (y * 2 + 1) / T - 0.5))
       const speck = rand() - 0.5
       const v = sample(sc, a, b)
       const noise = v * 0.4 + sample(sc, a / 4, b / 4) * 0.83 + sample(sc, a / 15 + 35, b / 15) * 0.72
-      const d = sample(water, a, b) + v * 0.35 + speck * 0.18
+      const d = (sample(water, a, b) * T) / 10 + v * 0.25 + speck * 0.18
       const river = sample(stream, a, b) + speck * 0.09
       let p
       if (d < 0) {
@@ -159,6 +160,9 @@ export function landscape(w: World) {
   const objects: { y: number; draw: () => void }[] = []
   for (let j = 0; j < H; j++)
     for (let i = 0; i < W; i++) {
+      // Per-tile streams keep unrelated scenery fixed during land interventions.
+      const rand = rng(String(Math.floor(sc[j * W + i] * 2147483648)))
+      if (T < 10 && rand() > 0.4) continue
       const k = tiles[j * W + i]
       const x = (i + 0.18 + rand() * 0.64) * T,
         y = (j + 0.18 + rand() * 0.64) * T
@@ -174,7 +178,7 @@ export function landscape(w: World) {
         if (rand() < 0.38) r('#94e5dd', -1, 0, 3, 1)
         continue
       }
-      if (w.towns.some((t) => Math.abs(i - t.x) < 4 && Math.abs(j - t.y) < 3)) continue
+      if (w.towns.some((t) => Math.abs(i - t.x) * T < 37 && Math.abs(j - t.y) * T < 26)) continue
       const q = rand()
       if (k >= 6 && q < (k === 6 ? 0.137 : 0.098)) {
         objects.push({ y, draw: () => peak(c, x, y, k === 7, rand) })

@@ -1,10 +1,11 @@
 import type { World } from '../core'
-import { type C, rng, pen, TILE as T, surface } from './draw'
+import { type C, rng, pen, cellSize, surface } from './draw'
 import { cloud, ship } from './sprites'
 
 export function atmosphere(w: World) {
   const { width: W, height: H, tiles } = w.map,
     next = rng('sea' + w.seed)
+  const T = cellSize(W)
   const boat = ship(),
     mist = [1, 2, 3].map((i) => cloud(w.seed + i))
   const shades = mist.map((m) => {
@@ -26,18 +27,18 @@ export function atmosphere(w: World) {
       n: next() * 30,
     }))
   const glints = points(1200, 48).filter(({ i, j }) => !dry(i, j) && !dry(i + 1, j))
-  const boats = points(200, 0)
-    .filter(({ i, j }) => safe(i, j) && i > 8 && i < W - 8 && j > 16 && j < H - 12)
-    .filter(({ i, j }, k, a) => !a.slice(0, k).some((b) => Math.hypot(b.i - i, b.j - j) < 21))
+  const boats = points(300, 0)
+    .filter(({ i, j }) => safe(i, j) && i > 8 && i < W - 8 && Math.abs(j - H / 2) * T < 346)
+    .filter(({ i, j }, k, a) => !a.slice(0, k).some((b) => Math.hypot(b.i - i, b.j - j) * T < 210))
     .slice(0, 4)
   const clouds = points(90, 38)
     .filter(
       ({ i, j }) =>
         safe(i, j) &&
-        boats.every((b) => Math.hypot(b.i - i, b.j - j) > 14) &&
-        w.towns.every((t) => Math.hypot(t.x - i, t.y - j) > 17),
+        boats.every((b) => Math.hypot(b.i - i, b.j - j) * T > 140) &&
+        w.towns.every((t) => Math.hypot(t.x - i, t.y - j) * T > 145),
     )
-    .filter(({ i, j }, k, a) => !a.slice(0, k).some((b) => Math.hypot(b.i - i, b.j - j) < 15))
+    .filter(({ i, j }, k, a) => !a.slice(0, k).some((b) => Math.hypot(b.i - i, b.j - j) * T < 150))
   const flocks = points(20, 0)
     .filter(({ i, j }) => safe(i, j))
     .slice(0, 5)

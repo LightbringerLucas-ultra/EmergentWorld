@@ -1,4 +1,4 @@
-export const TILE = 10
+export const cellSize = (width: number) => (width > 200 ? 6 : 10)
 export const colors = ['#ffc76c', '#ff8b79', '#c5a1ff', '#79d8fc']
 
 export type C = CanvasRenderingContext2D

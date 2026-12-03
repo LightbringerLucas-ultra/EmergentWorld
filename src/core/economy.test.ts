@@ -1,0 +1,201 @@
+import { describe, expect, it } from 'vitest'
+import { create, step } from './index'
+import { defaults } from './rules'
+import type { Emit, Labor } from './types'
+import { checkEco, develop, discoveries, gift, goods, produce, requirements, trade } from './economy'
+
+const idle: Labor = { 采集: 0, 生产: 0, 贸易: 0, 研究: 0, 守护: 0 }
+const silent: Emit = () => 0
+
+describe('regional economy', () => {
+  it.each([true, false])('progresses without interventions, magic=%s', (magic) => {
+    const w = create('AURORA-01', { ...defaults, magic })
+    const phases = new Set([0])
+    for (let i = 0; i < 600; i++) {
+      step(w)
+      for (const t of w.towns) {
+        checkEco(w, t)
+        phases.add(t.era)
+      }
+    }
+    expect(phases).toEqual(new Set([0, 1, 2, 3, 4]))
+    expect(w.towns.some((t) => t.machines > 1)).toBe(true)
+    expect(w.towns.some((t) => t.eco.tech['灵能机'] !== undefined)).toBe(magic)
+    expect(w.towns.reduce((sum, t) => sum + t.eco.cash, 0)).toBe(960)
+    const tech = w.history.filter((e) => e.kind === '科技')
+    for (const t of w.towns.filter((t) => t.era === 4)) {
+      const milestone = tech.find((e) => e.id === t.eco.tech['机械生命'])!
+      expect(milestone.parents).toContain(t.eco.tech['电子计算'])
+    }
+  })
+
+  it('requires all materials and spends them only on success', () => {
+    const w = create(),
+      t = w.towns[0],
+      e = t.eco
+    e.knowledge = 900
+    e.stock.木材 = 8
+    e.stock.纤维 = 3
+    expect(requirements(t, discoveries[0])).toEqual(['石料 5'])
+    for (let i = 0; i < 100; i++) develop(w, t, silent)
+    expect(t.era).toBe(0)
+    expect(e.knowledge).toBe(900)
+    expect(e.stock.木材).toBe(8)
+    e.stock.石料 = 5
+    develop(w, t, silent)
+    expect(t.era).toBe(1)
+    expect(e.tech.耕作).toBe(0)
+    expect(e.knowledge).toBe(882)
+    expect(e.stock.木材).toBe(0)
+  })
+
+  it('honors embargo, transport limits and treasury and goods conservation', () => {
+    const w = create(),
+      [a, b] = w.towns
+    for (const t of w.towns) t.need = t.food = t.pop
+    a.food = 0
+    b.food = 2 * b.need + 5
+    b.eco.shipping = 3
+    a.polity.relations[b.id] = -51
+    const totals = () => [
+      w.towns.reduce((sum, t) => sum + t.food, 0),
+      ...goods.map((k) => w.towns.reduce((sum, t) => sum + t.eco.stock[k], 0)),
+      w.towns.reduce((sum, t) => sum + t.eco.cash, 0),
+    ]
+    const before = totals()
+    trade(w, silent)
+    expect(a.food).toBe(0)
+    a.polity.relations[b.id] = -50
+    trade(w, silent)
+    expect(a.food).toBe(3)
+    expect(a.eco.deals[0].price).toBe(2)
+    expect(b.eco.deals[0].quantity).toBe(-3)
+    expect(b.polity.contacts[0]).toEqual(a.polity.contacts[1])
+    expect(totals()).toEqual(before)
+  })
+
+  it('restores wildlife but never replenishes exhausted geology without a gift', () => {
+    const w = create(),
+      t = w.towns[0],
+      e = t.eco
+    e.ore = 0
+    e.trees = 0
+    e.animals = 2
+    produce(w, t, { ...idle, 生产: 8 }, silent)
+    expect(e.trees).toBeGreaterThan(0)
+    expect(e.animals).toBeGreaterThan(2)
+    expect(e.stock.矿石).toBe(0)
+    gift(w, t, '矿脉')
+    produce(w, t, { ...idle, 生产: 8 }, silent)
+    expect(e.ore + e.stock.矿石).toBe(360)
+    expect(e.stock.矿石).toBe(4)
+  })
+
+  it('switches tasks and sleeps when energy runs out', () => {
+    const w = create(),
+      t = w.towns[0],
+      e = t.eco
+    e.units.push({ born: 0, task: '休眠', wear: 0, id: 1 })
+    t.machines = 1
+    t.food = 0
+    e.stock.能量 = 1
+    produce(w, t, idle, silent)
+    expect(e.units[0].task).toBe('农务')
+    expect(t.harvest).toBe(5)
+    expect(e.stock.能量).toBe(0)
+    produce(w, t, idle, silent)
+    expect(e.units[0].task).toBe('休眠')
+    expect(t.harvest).toBe(0)
+    t.food = t.pop
+    e.tech.蒸汽动力 = 0
+    e.stock.煤炭 = 2
+    produce(w, t, idle, silent)
+    expect(e.units[0].task).toBe('制造')
+    expect(e.generated).toBe(16)
+    expect(e.stock.能量).toBe(15)
+  })
+
+  it('trades and recycles in the tenth century without creating money', () => {
+    const w = create()
+    const total = () => w.towns.reduce((n, t) => n + t.polity.contacts.reduce((a, b) => a + b, 0), 0)
+    for (let i = 0; i < 3600; i++) step(w)
+    const count = total()
+    const assembled = w.towns.reduce((n, t) => n + t.eco.assembled, 0)
+    for (let i = 0; i < 400; i++) step(w)
+    expect(total()).toBeGreaterThan(count)
+    expect(w.towns.reduce((n, t) => n + t.eco.assembled, 0)).toBeGreaterThan(assembled)
+    expect(w.towns.reduce((n, t) => n + t.eco.cash, 0)).toBe(960)
+    for (const t of w.towns) checkEco(w, t)
+    const designs = w.history.filter((x) => x.kind === '发明')
+    expect(designs.length).toBeGreaterThan(0)
+    for (const event of designs) expect(event.parents.every((id) => id < event.id)).toBe(true)
+  }, 20000)
+
+  it('selects component recipes by local stocks and applies their yield bonus', () => {
+    const w = create(),
+      t = w.towns[0],
+      e = t.eco
+    e.knowledge = 64
+    e.tech = { 耕作: 0, 文字: 0 }
+    e.stock.木材 = 18
+    e.stock.纤维 = 8
+    e.stock.石料 = 6
+    develop(w, t, silent)
+    expect(e.inventions.水车?.name).toBe('石制水车')
+    expect(e.stock.石料).toBe(0)
+    expect(e.knowledge).toBe(0)
+    const control = structuredClone(t)
+    control.eco.inventions = {}
+    const workers = { ...idle, 采集: 30 }
+    produce({ ...w }, control, workers, silent)
+    produce(w, t, workers, silent)
+    expect(t.harvest).toBeGreaterThan(control.harvest)
+  })
+
+  it('reclaims all six metal inputs using a recycling furnace', () => {
+    const w = create(),
+      t = w.towns[0],
+      e = t.eco
+    t.machines = e.assembled = 1
+    e.units = [{ id: 1, wear: 320, task: '演算', born: 0 }]
+    e.inventions.回收炉 = { material: '石料', name: '石制回收炉', id: 0 }
+    e.stock.金属 = 119
+    const ore = e.ore
+    produce(w, t, idle, silent)
+    expect(e.stock.金属).toBe(120)
+    expect(e.ore - ore).toBe(5)
+    expect(t.machines).toBe(0)
+    expect(e.retired).toBe(1)
+  })
+
+  it.each([true, false])('settles a four-year trade loan, solvent=%s', (solvent) => {
+    const w = create(),
+      [a, b] = w.towns
+    const emit: Emit = () => w.nextId++
+    for (const t of w.towns) t.need = t.food = t.pop
+    a.food = a.eco.cash = 0
+    b.food = 2 * b.pop + 10
+    b.eco.shipping = 10
+    b.eco.cash = 480
+    a.polity.relations[1] = b.polity.relations[0] = 30
+    a.polity.contacts[1] = b.polity.contacts[0] = 2
+    trade(w, emit)
+    expect(a.eco.loan).toMatchObject({ principal: 20, due: 16, rate: 11, total: 23 })
+    if (solvent) {
+      a.eco.cash += 23
+      b.eco.cash -= 23
+    }
+    w.tick = 16
+    trade(w, emit)
+    expect(a.eco.loan).toBeNull()
+    expect(a.eco.defaults).toBe(solvent ? 0 : 1)
+    expect(a.eco.credit).toBe(solvent ? 78 : 35)
+    if (!solvent) {
+      expect(a.eco.freeze).toBe(112)
+      expect(a.polity.relations[1]).toBe(5)
+      expect(a.polity.unity).toBeLessThan(28)
+      expect(a.eco.crisisId).toBeGreaterThan(0)
+    }
+    expect(w.towns.reduce((n, t) => n + t.eco.cash, 0)).toBe(960)
+  })
+})

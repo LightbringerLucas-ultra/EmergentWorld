@@ -1,0 +1,241 @@
+.eco-panel {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.eco-panel svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.eco-road,
+.eco-tabs,
+.eco-title,
+.eco-note,
+.eco-deal {
+  display: flex;
+  align-items: center;
+}
+.eco-road {
+  margin: 12px 0 18px;
+  color: var(--muted);
+}
+.eco-road > div {
+  position: relative;
+  flex: 1;
+  text-align: center;
+}
+.eco-road > div + div::before {
+  content: '';
+  position: absolute;
+  top: 15px;
+  width: calc(100% - 32px);
+  left: calc(16px - 50%);
+  border-top: 2px solid currentColor;
+  opacity: 0.5;
+}
+.eco-road b {
+  display: grid;
+  place-items: center;
+  border: 1px solid;
+  border-radius: 50%;
+  margin: 0 auto 5px;
+  width: 32px;
+  height: 32px;
+}
+.eco-past,
+.eco-panel .gain,
+.eco-research .done .eco-title,
+.eco-research .done .eco-result {
+  color: var(--mint);
+}
+.eco-now,
+.eco-panel .spend,
+.eco-research .ready .eco-result {
+  color: #f5cc86;
+}
+.eco-now b {
+  background: #f5cc86;
+  color: #17222c;
+}
+.eco-note {
+  justify-content: center;
+  gap: 10px 35px;
+  flex-wrap: wrap;
+}
+.eco-note > div,
+.eco-items > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.eco-note svg {
+  color: var(--mint);
+}
+.eco-tabs {
+  gap: 6px;
+  justify-content: center;
+  margin: 18px 0 12px;
+}
+.eco-tabs button {
+  font-size: 14px;
+  padding: 6px 10px;
+  min-height: 36px;
+}
+.eco-tabs button[aria-pressed='true'] {
+  color: var(--mint);
+  border-color: var(--mint);
+  background: #17413f;
+}
+.eco-env,
+.eco-items,
+.eco-research {
+  display: grid;
+  gap: 7px;
+}
+.eco-items {
+  grid-template-columns: repeat(4, 1fr);
+}
+.eco-env {
+  grid-template-columns: repeat(auto-fit, minmax(122px, 1fr));
+}
+.eco-designs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 192px), 1fr));
+  gap: 7px;
+  margin-top: 12px;
+}
+.eco-designs b {
+  color: #f5cc86;
+}
+.eco-schema {
+  overflow-x: auto;
+  max-width: 100%;
+  background: #101e2a;
+  border-radius: 8px;
+  margin-top: 12px;
+}
+.eco-schema svg {
+  display: block;
+  width: 100%;
+  min-width: 575px;
+  height: auto;
+}
+.eco-schema g {
+  cursor: pointer;
+}
+.eco-schema text {
+  font-size: 15px;
+  font-weight: 600;
+}
+.eco-swipe {
+  display: none;
+}
+@media (max-width: 700px) {
+  .eco-swipe {
+    display: inline;
+    color: #f5cc86;
+  }
+}
+.eco-research > div:focus {
+  outline: 2px solid #f5cc86;
+}
+.eco-env > div,
+.eco-items > div,
+.eco-box,
+.eco-research > div {
+  background: #101e2a;
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+.eco-env b {
+  float: right;
+}
+.eco-items b,
+.eco-title span {
+  margin-left: auto;
+}
+.eco-bar {
+  height: 4px;
+  border-radius: 3px;
+  background: var(--line);
+  margin-top: 6px;
+}
+.eco-bar > div {
+  height: 100%;
+  border-radius: 3px;
+  background: #6dcea5;
+}
+.eco-panel p {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #b4c5cf;
+  margin: 5px 0 0;
+}
+.eco-panel h3 {
+  font-size: 16px;
+  margin: 15px 0 8px;
+}
+.eco-next {
+  margin: 10px auto 0;
+}
+.eco-research {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 295px), 1fr));
+}
+.eco-panel p + :is(.eco-env, .eco-research) {
+  margin-top: 12px;
+}
+.eco-research .done {
+  border-color: #285750;
+}
+.eco-title {
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.eco-title span,
+.eco-deal span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.eco-result {
+  color: #a8c5db;
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+  margin-top: 7px;
+  font-size: 13px;
+}
+.eco-deal {
+  display: grid;
+  grid-template-columns: 1.5fr 2fr 1fr 1fr;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+}
+.eco-deal > :last-child {
+  text-align: right;
+}
+@media (max-width: 650px) {
+  .eco-items,
+  .eco-deal {
+    grid-template-columns: 1fr 1fr;
+  }
+  .eco-items > div {
+    gap: 5px;
+    padding: 8px;
+  }
+  .eco-road {
+    font-size: 12px;
+  }
+  .eco-note {
+    gap: 8px;
+    font-size: 12px;
+  }
+  .eco-note > div {
+    gap: 3px;
+  }
+  .eco-tabs button {
+    font-size: 13px;
+    padding: 6px;
+  }
+}

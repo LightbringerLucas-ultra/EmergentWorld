@@ -1,9 +1,10 @@
 import Phaser from 'phaser'
 import type { World } from '../core'
-import { colors, TILE as T, pen } from './draw'
+import { colors, cellSize, pen } from './draw'
 import { village, flag } from './sprites'
 import { landscape, ocean } from './terrain'
 import { atmosphere } from './sea'
+import { relations } from './diplomacy'
 
 export function mount(
   host: HTMLElement,
@@ -11,7 +12,9 @@ export function mount(
   onSelect: (id: number) => void,
   onTile: (x: number, y: number) => void,
 ) {
+  let T = cellSize(w.map.width)
   const density = Math.min(2, devicePixelRatio || 1)
+  let overlay = false
   let width = host.clientWidth || 1,
     height = host.clientHeight || 1
   let cx = (w.map.width * T) / 2,
@@ -25,8 +28,10 @@ export function mount(
   let air = atmosphere(w)
   const sprites = new Map<number, HTMLCanvasElement>()
   const zoomLevel = () =>
-    Math.min(width / (w.map.width * T * (width < 600 ? 0.84 : 0.98)), height / (w.map.height * T * 0.86)) *
-    factor
+    Math.min(
+      width / (w.map.width * T * (width < 600 ? 0.84 : 0.94)),
+      height / (w.map.height * T * (T === 6 ? 0.55 : 0.86)),
+    ) * factor
   const point = (x: number, y: number) => ({
     x: width / 2 + ((x + 0.5) * T - cx) * zoomLevel(),
     y: height / 2 + ((y + 0.5) * T - cy) * zoomLevel(),
@@ -54,10 +59,12 @@ export function mount(
   }
   function update(world: World, id: number | null, tile: [number, number] | null = null) {
     if (world.map !== w.map || world.seed !== w.seed) {
+      const same = w.map.width === world.map.width && w.seed === world.seed
+      T = cellSize(world.map.width)
       dirty = true
       air = atmosphere(world)
       w = world
-      reset()
+      if (!same) reset()
     }
     w = world
     if (id !== selected && id !== null) {
@@ -102,6 +109,7 @@ export function mount(
     )
     air(c, t)
     c.setTransform(density, 0, 0, density, 0, 0)
+    if (overlay) relations(c, w, point, t)
     if (selectedTile) {
       const { x, y } = point(...selectedTile)
       const d = Math.max(10, z * T)
@@ -117,8 +125,8 @@ export function mount(
       const { id, pop, name } = town,
         color = colors[id]
       const stage = pop < 1 ? 0 : pop < 40 ? 1 : pop < 100 ? 2 : pop < 150 ? 3 : 4
-      const key = 10 * id + stage
-      if (!sprites.has(key)) sprites.set(key, village(id, stage))
+      const key = 100 * town.era + 10 * id + stage
+      if (!sprites.has(key)) sprites.set(key, village(id, stage, town.era))
       c.save()
       c.translate(x, y)
       c.scale(size, size)
@@ -274,6 +282,9 @@ export function mount(
   )
   return {
     update,
+    diplomacy(visible: boolean) {
+      overlay = visible
+    },
     zoom,
     reset,
     destroy() {

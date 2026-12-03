@@ -35,7 +35,14 @@ import {
 import { run } from './client'
 import * as db from './storage'
 import { mount } from './map'
-import type { World } from './core'
+import { eras, type World, type Action } from './core/types'
+import { defaults, maxTick } from './core/rules'
+import { sections, type Section, SetupPanel, Politics, Archive, Lab, Miracles } from './Observatory'
+import { EconomyPanel } from './EconomyPanel'
+import { PeoplePanel } from './PeoplePanel'
+import { Village } from './Village'
+import { Ambience } from './Ambience'
+import './observatory.css'
 import type { Command } from './protocol'
 import { Sprite } from './sprites'
 import './style.css'
@@ -48,8 +55,18 @@ const date = (tick: number) => '第 ' + year(tick) + ' 年 · ' + seasons[tick %
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const randomSeed = () =>
   crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0').toUpperCase()
-type Modal = 'new' | 'files' | 'help' | 'history' | null
+type Modal = 'new' | 'files' | 'help' | Exclude<Section, 'village'> | null
 function App() {
+  const [setup, setSetup] = useState(defaults)
+  const [layer, setLayer] = useState(false)
+  const [village, setVillage] = useState(false)
+  const [person, setPerson] = useState<number>()
+  const [progress, setProgress] = useState<number>()
+  useEffect(() => {
+    const update = (e: Event) => setProgress((e as CustomEvent<number>).detail)
+    window.addEventListener('progress', update)
+    return () => window.removeEventListener('progress', update)
+  }, [])
   const [world, setWorld] = useState<World>()
   const [selected, select] = useState<number | null>(null)
   const [tile, setTile] = useState<[number, number] | null>(null)
@@ -83,10 +100,13 @@ function App() {
     } finally {
       locked.current = false
       setBusy(false)
+      setProgress(undefined)
     }
   }
   const pick = (id: number | null) => {
     select(id)
+    setPerson(undefined)
+    if (id === null) setVillage(false)
     setTile(null)
   }
   async function replace(command: Command) {
@@ -99,10 +119,14 @@ function App() {
   const advance = (count: number) => act(async () => setWorld(await run({ type: 'advance', count })))
   const refresh = async () => setFiles((await db.list()).reverse())
   function open(m: Modal) {
+    message('')
     play(false)
     show(m)
-    if (m === 'files') void act(refresh)
-    if (m === 'new') setSeed(randomSeed())
+    if (m === 'files' || m === 'time') void act(refresh)
+    if (m === 'new') {
+      setSeed(randomSeed())
+      setSetup(world?.setup ?? defaults)
+    }
     if (m === 'history') setFilter(selected ?? -1)
   }
   useEffect(() => {
@@ -129,13 +153,26 @@ function App() {
     if (modal) dialog.current?.showModal()
   }, [modal])
   useEffect(() => {
-    if (!playing || busy) return
-    const handle = setTimeout(() => void advance(1), 1000 / speed)
-    return () => clearTimeout(handle)
-  }, [playing, speed, busy, world])
+    if (!playing) return
+    // The fixed interval controls submission only. Busy ticks are skipped, never queued.
+    const handle = setInterval(() => {
+      if (!locked.current && !document.hidden) void advance(1)
+    }, 1000 / speed)
+    return () => clearInterval(handle)
+  }, [playing, speed])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (modal || !world || e.repeat || e.altKey || e.metaKey || e.ctrlKey) return
+      if (
+        e.target instanceof HTMLSelectElement ||
+        e.target instanceof HTMLInputElement ||
+        modal ||
+        !world ||
+        e.repeat ||
+        e.altKey ||
+        e.metaKey ||
+        e.ctrlKey
+      )
+        return
       if (e.code === 'Space') {
         e.preventDefault()
         play((p) => !p)
@@ -161,16 +198,65 @@ function App() {
   const { tick, towns } = world
   const town = selected === null ? null : towns[selected]
   const total = (field: 'pop' | 'food') => towns.reduce((sum, t) => sum + t[field], 0)
-  const logs = [...world.events].reverse()
+  const current = town ?? towns[0]
+  const canAdvance = towns.some((t) => t.pop && t.era < 4)
+  const forward = () => {
+    play(false)
+    void act(async () => {
+      const w = await run({
+        type: 'advance',
+        count: Math.min(4000, maxTick - world.tick),
+        until: canAdvance ? 'era' : 'milestone',
+      })
+      setWorld(w)
+      const pioneer = w.towns.find((t) => t.era > towns[t.id].era)
+      if (pioneer) {
+        pick(pioneer.id)
+        tell(date(w.tick) + '　' + pioneer.name + '进入' + eras[pioneer.era])
+      } else if (!canAdvance && w.history.length > world.history.length) tell(w.history.at(-1)!.text)
+      else tell('本次推演未找到目标事件，停在 ' + date(w.tick))
+    })
+  }
+  const inspect = (id: number) => {
+    setPerson(id)
+    open('people')
+  }
+  const apply = (action: Action) => {
+    play(false)
+    void act(async () => {
+      const w = await run({ type: 'act', action })
+      setWorld(w)
+      select(action.town)
+      tell(w.events.at(-1)!.cause)
+    })
+  }
+  const enter = () => {
+    pick(current.id)
+    setVillage(true)
+  }
+  const rewind = (n: number) =>
+    void act(async () => {
+      await db.save(world)
+      await replace({ type: 'rewind', tick: n })
+      tell('已另存原进度并回溯至 ' + date(n))
+    })
+  const recent = [...world.events].reverse()
+  const highlights = world.history
+    .filter(
+      (e) => e.tick > 0 && e.tick >= tick - 40 && (!town || e.town === town.id || e.text.includes(town.name)),
+    )
+    .slice(-3)
+    .reverse()
+  const logs = [...highlights, ...recent.filter((e) => !highlights.some((h) => h.id === e.id))]
   const saveNow = () =>
     act(async () => {
       await db.save(world)
       tell('已保存 · ' + date(tick))
-      if (modal === 'files') await refresh()
+      if (modal === 'files' || modal === 'time') await refresh()
     })
   function timeline(full: boolean) {
     const target = full ? filter : (selected ?? -1)
-    const events = logs.filter((l) => target < 0 || l.town === target)
+    const events = logs.filter((l) => target < 0 || l.town === target || l.text.includes(towns[target].name))
     return (
       <div className="timeline" key={target}>
         {!events.length && <p>近期没有相关事件</p>}
@@ -178,7 +264,10 @@ function App() {
           <details key={e.id} open={full || undefined}>
             <summary>
               <i style={{ background: colors[e.town] }} />
-              <small>{date(e.tick)}</small>
+              <small>
+                {date(e.tick)}
+                {highlights.includes(e) && <span className="highlight"> ✦ {e.kind}</span>}
+              </small>
               <span>{e.text}</span>
             </summary>
             <p>{e.cause}</p>
@@ -222,52 +311,112 @@ function App() {
           <Plus />
           新世界
         </button>
+        <Ambience w={world} t={current} village={village} />
         <button className="plain" title="操作说明" onClick={() => open('help')}>
           <HelpCircle />
         </button>
       </header>
       <section className="workspace">
         <div className="left">
-          <div className="map panel">
-            <div ref={host} className="canvas" />
-            <div className="badge">
-              <MapIcon />
-              大陆全图
-            </div>
-            <div className="compass">
-              N
-              <svg viewBox="0 0 40 44">
-                <path fill="#fff1b9" d="M20 0L30 35L20 27L10 35Z" />
-                <path fill="#b68c52" d="M20 0V27L30 35Z" />
-              </svg>
-            </div>
-            <div className="tools">
-              {[
-                [Plus, '放大'],
-                [Minus, '缩小'],
-                [Focus, '复位视角'],
-              ].map(([icon, label], i) => {
-                const Icon = icon as typeof Plus
+          <div className="stage">
+            <nav className="rail panel">
+              {(Object.keys(sections) as Section[]).map((k) => {
+                const { label, icon: Icon, title } = sections[k]
+                const back = k === 'village' && village
                 return (
                   <button
-                    title={String(label)}
-                    key={i}
-                    onClick={() => (i === 2 ? view.current?.reset() : view.current?.zoom(i ? -1 : 1))}
+                    key={k}
+                    title={back ? '回到大陆' : title}
+                    disabled={busy}
+                    onClick={() => {
+                      if (k === 'village') {
+                        if (back) setVillage(false)
+                        else enter()
+                      } else {
+                        if (k === 'people') setPerson(undefined)
+                        open(k)
+                      }
+                    }}
                   >
-                    <Icon />
+                    {back ? <MapIcon /> : <Icon />}
+                    {back ? '大陆' : label}
                   </button>
                 )
               })}
-            </div>
-            {tile && (
-              <button className="tile" onClick={() => pick(null)}>
-                <MapPin />
-                {terrain[world.map.tiles[tile[1] * world.map.width + tile[0]]]} ({tile.join(', ')})<X />
-              </button>
-            )}
-            <div className="hint">
-              <Mouse />
-              滚轮缩放 · 拖动平移
+            </nav>
+            <div className="map panel">
+              <div ref={host} className="canvas" />
+              {village ? (
+                <Village
+                  key={current.id}
+                  w={world}
+                  t={current}
+                  inspect={inspect}
+                  apply={apply}
+                  exit={() => setVillage(false)}
+                />
+              ) : (
+                <>
+                  <div className="layers">
+                    <button
+                      aria-pressed={layer}
+                      title="切换外交图层"
+                      onClick={() => {
+                        view.current?.diplomacy(!layer)
+                        setLayer(!layer)
+                      }}
+                    >
+                      <MapIcon />
+                      {layer ? '外交图层' : '大陆全图'}
+                      <ChevronRight />
+                    </button>
+                    {layer && (
+                      <div>
+                        <span>联邦</span>
+                        <span>同盟</span>
+                        <span>禁运</span>
+                        <span>往来</span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="compass">
+                    N
+                    <svg viewBox="0 0 40 44">
+                      <path fill="#fff1b9" d="M20 0L30 35L20 27L10 35Z" />
+                      <path fill="#b68c52" d="M20 0V27L30 35Z" />
+                    </svg>
+                  </div>
+                  <div className="tools">
+                    {[
+                      [Plus, '放大'],
+                      [Minus, '缩小'],
+                      [Focus, '复位视角'],
+                    ].map(([icon, label], i) => {
+                      const Icon = icon as typeof Plus
+                      return (
+                        <button
+                          title={String(label)}
+                          key={i}
+                          onClick={() => (i === 2 ? view.current?.reset() : view.current?.zoom(i ? -1 : 1))}
+                        >
+                          <Icon />
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {tile && (
+                    <button className="tile" title="在这里施展神迹" onClick={() => open('miracles')}>
+                      <MapPin />
+                      {terrain[world.map.tiles[tile[1] * world.map.width + tile[0]]]} ({tile.join(', ')})
+                      <Sparkles />
+                    </button>
+                  )}
+                  <div className="hint">
+                    <Mouse />
+                    滚轮缩放 · 拖动平移
+                  </div>
+                </>
+              )}
             </div>
           </div>
           <footer className="panel">
@@ -328,6 +477,16 @@ function App() {
             <h2>
               <Globe2 />
               世界概览
+              <div className="spacer" />
+              <button
+                className="plain investigate"
+                title="推进到任一聚落时代跃迁，全体到达未来后改为下一里程碑。最多推进 1,000 年。"
+                disabled={busy || tick >= maxTick}
+                onClick={forward}
+              >
+                <FastForward />
+                {canAdvance ? '下一突破' : '下一大事'}
+              </button>
             </h2>
             <div className="metrics">
               {(
@@ -368,7 +527,12 @@ function App() {
               towns.map((t) => (
                 <button className="row" key={t.id} onClick={() => pick(t.id)}>
                   <Flag color={colors[t.id]} fill={colors[t.id]} />
-                  <b>{t.name}</b>
+                  <b>
+                    {t.name}
+                    <em style={{ color: ['#e7d1ad', '#9be8ab', '#ccb0fe', '#f4ba82', '#80deef'][t.era] }}>
+                      {eras[t.era]}
+                    </em>
+                  </b>
                   <span>{t.pop}</span>
                   <span>{t.food}</span>
                   <ChevronRight />
@@ -376,13 +540,17 @@ function App() {
               ))
             ) : (
               <div className="detail">
-                <b style={{ color: colors[town.id] }}>{town.name}</b> · {town.site}
+                <b style={{ color: colors[town.id] }}>{town.name}</b> · {eras[town.era]}{' '}
+                <button className="plain townlink" onClick={() => (village ? setVillage(false) : enter())}>
+                  {village ? '大陆全图' : '进入小镇'}
+                  <ChevronRight />
+                </button>
                 <p>
                   人口 {town.pop}（{town.delta >= 0 ? '+' : ''}
                   {town.delta}）　存粮 {town.food}
                 </p>
                 <p>
-                  肥力 {town.fertility}%　劳力上限 {town.capacity} 人
+                  {town.site} · 肥力 {town.fertility}% · 机械 {town.machines}
                 </p>
                 <p>
                   {tick
@@ -406,10 +574,13 @@ function App() {
           </section>
         </aside>
       </section>
-      {!modal && msg && <div role="status">{msg}</div>}
+      {!modal && (msg || progress !== undefined) && (
+        <div role="status">{progress !== undefined ? '正在推演 ' + progress + '%' : msg}</div>
+      )}
       {modal && (
         <dialog
           ref={dialog}
+          className={modal in sections ? 'wide' : ''}
           onCancel={(e) => {
             e.preventDefault()
             if (!busy) show(null)
@@ -418,6 +589,11 @@ function App() {
           <h2>
             {
               {
+                economy: sections.economy.title,
+                people: sections.people.title,
+                polity: sections.polity.title,
+                time: sections.time.title,
+                miracles: sections.miracles.title,
                 new: (
                   <>
                     <Sparkles />
@@ -449,11 +625,40 @@ function App() {
               <X />
             </button>
           </h2>
+          {['people', 'economy', 'polity', 'miracles'].includes(modal) && (
+            <div className="tabs">
+              {towns.map((v) => (
+                <button aria-pressed={current === v} key={v.id} onClick={() => pick(v.id)}>
+                  <Flag fill={colors[v.id]} color={colors[v.id]} />
+                  {v.name}
+                </button>
+              ))}
+            </div>
+          )}
+          {modal === 'economy' && <EconomyPanel key={current.id} w={world} t={current} />}
+          {modal === 'people' && (
+            <PeoplePanel
+              key={current.id}
+              w={world}
+              t={current}
+              apply={apply}
+              person={person}
+              visit={(town, id) => {
+                pick(town)
+                setPerson(id)
+              }}
+            />
+          )}
+          {modal === 'polity' && <Politics w={world} t={current} inspect={inspect} />}
+          {modal === 'miracles' && <Miracles w={world} t={current} tile={tile} apply={apply} busy={busy} />}
+          {modal === 'time' && (
+            <Lab w={world} files={files} busy={busy} advance={advance} rewind={rewind} save={saveNow} />
+          )}
           {modal === 'new' && (
             <form
               onSubmit={(e) => {
                 e.preventDefault()
-                if (seed.trim()) void act(() => replace({ type: 'create', seed: seed.trim() }))
+                if (seed.trim()) void act(() => replace({ type: 'create', seed: seed.trim(), setup }))
               }}
             >
               <label htmlFor="seed">世界种子</label>
@@ -464,7 +669,8 @@ function App() {
                   随机
                 </button>
               </div>
-              <p>同一种子会重现相同的大陆与初始聚落。生成后，当前未保存的进度将丢失。</p>
+              <SetupPanel value={setup} change={setSetup} />
+              <p>相同种子和规则会重现同一世界。生成后，当前未保存的进度将丢失。</p>
               <div className="line">
                 <button type="button" disabled={busy} onClick={saveNow}>
                   保存当前进度
@@ -501,7 +707,7 @@ function App() {
                     e.target.value = ''
                     if (f)
                       void act(async () => {
-                        if (f.size > 2_000_000) throw Error('文件过大')
+                        if (f.size > 4_000_000) throw Error('文件过大')
                         await replace({ type: 'restore', data: JSON.parse(await f.text()) })
                         tell('已导入，请保存以留在本机')
                       })
@@ -520,7 +726,11 @@ function App() {
                     </div>
                     <button
                       disabled={busy}
-                      onClick={() => act(() => replace({ type: 'restore', data: s.world }))}
+                      onClick={() =>
+                        act(async () =>
+                          replace({ type: 'restore', data: s.world, snapshot: await db.snapshot(s.id) }),
+                        )
+                      }
                     >
                       读取
                     </button>
@@ -542,33 +752,34 @@ function App() {
               </div>
             </>
           )}
-          {modal === 'history' && (
-            <>
-              <div className="line">
-                <select value={filter} onChange={(e) => setFilter(Number(e.target.value))}>
-                  <option value={-1}>全部聚落</option>
-                  {towns.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-                <small>全世界保留最近 160 条事件</small>
-              </div>
-              {timeline(true)}
-            </>
-          )}
+          {modal === 'history' && <Archive w={world} initial={filter} rewind={rewind} busy={busy} />}
           {modal === 'help' && (
             <>
               <p>
-                观察四个聚落如何随季节和天气积累粮食、改变人口。点击地图上的旗帜或右侧聚落查看收支，点击纪事展开原因。
+                点「下一突破」停在任一聚落迈入新时代的那一季，单次最多推进 1,000
+                年。点击地图上的旗帜或右侧聚落查看收支，点击纪事展开原因。
               </p>
               <p>空格开始或暂停，→ 推进一季，Esc 取消选择。十年按钮一次结算 40 季。切换到后台会暂停。</p>
               <p>刷新后回到默认大陆。离开前请手动保存，重要进度请导出 JSON。</p>
-              <small>阶段 1 · v0.1　人口按聚落汇总，尚无个体 NPC 或时代演进。</small>
+              <p>
+                进入小镇后可观察居民并附身。用 WASD 或点地移动，按 E
+                与附近地点互动。选另一位居民可相助、结友或切磋。科技面板展示资源、研发条件与机体。国家面板显示议政和外交。历史可检索里程碑与关联编号。
+              </p>
+              <p>
+                点击地块后点坐标可改造土地。实验面板支持千年快进、历史分支和存档对照。新世界可设置气候、初始人口、魔法和神力规则。
+              </p>
+              <small>
+                跨时代沙盒 · v1.0　本机保存快照，JSON 备份按种子与操作回放。阶段 1 的存档请用旧版读取。
+              </small>
             </>
           )}
-          {msg && <div className="notice">{msg}</div>}
+          {progress !== undefined ? (
+            <div className="notice">
+              正在推演 {progress}% <progress value={progress} max={100} />
+            </div>
+          ) : (
+            msg && <div className="notice">{msg}</div>
+          )}
         </dialog>
       )}
     </main>

@@ -1,28 +1,66 @@
 import { cpus } from 'node:os'
-import { create, step, validate } from './src/core'
-
-function measure(name: string, fn: (i: number) => void, iterations = 50) {
-  const times: number[] = []
-  for (let i = -5; i < iterations; i++) {
-    const start = performance.now()
-    fn(i)
-    if (i >= 0) times.push(performance.now() - start)
-  }
-  times.sort((a, b) => a - b)
-  const pct = (p: number) => times[Math.ceil(p * iterations) - 1].toFixed(3)
-  console.log(name, 'n=' + iterations, 'median=' + pct(0.5) + ' ms', 'p95=' + pct(0.95) + ' ms')
-}
-
+import { create, step, replay } from './src/core'
+import { encode, defaults } from './src/core/rules'
+import { checkEco } from './src/core/economy'
+import { strict as assert } from 'node:assert'
+const ms = (n: number) => +n.toFixed(2)
 console.log(process.version, process.platform, cpus()[0].model)
-console.log('144 x 96, 4 settlements, no renderer, 5 warmups per measurement')
-measure('world generation', (i) => {
-  create('bench-' + i)
-})
-const w = create()
-measure('1000 seasons', () => {
-  for (let i = 0; i < 1000; i++) step(w)
-})
-measure('save + restore', () => {
-  validate(JSON.parse(JSON.stringify(w)))
-})
-console.log('save bytes', Buffer.byteLength(JSON.stringify(w)))
+for (const limit of [1000, 10000] as const) {
+  const start = limit === 1000 ? 100 : 10000
+  const begin = performance.now()
+  const w = create('AURORA-01', { ...defaults, limit, start })
+  const gen = performance.now()
+  const years = Number(process.env.YEARS || 3000)
+  const costs: number[] = []
+  let max = 0
+  const stages = [0, 0, 0, 0, 0]
+  for (let i = 0; i < years * 4; i++) {
+    const tick = performance.now()
+    step(w)
+    costs.push(performance.now() - tick)
+    max = Math.max(
+      max,
+      w.towns.reduce((n, t) => n + t.pop, 0),
+    )
+    for (const t of w.towns) {
+      if (t.era && !stages[t.era]) stages[t.era] = w.tick
+      assert.equal(t.pop, t.people.alive.length)
+    }
+    if (i % 100 === 0) for (const t of w.towns) checkEco(w, t)
+  }
+  const end = performance.now()
+  const file = encode(w)
+  const saved = performance.now()
+  const rebuilt = replay(JSON.parse(JSON.stringify(file)))
+  const loaded = performance.now()
+  assert.deepEqual(rebuilt, w)
+  const ids = new Set([...w.history, ...Object.values(w.sources)].map((e) => e.id))
+  for (const e of [...w.history, ...Object.values(w.sources)])
+    for (const id of e.parents) assert(ids.has(id) && id < e.id)
+  costs.sort((a, b) => a - b)
+  const totals = (key: 'pop' | 'machines' | 'food') => w.towns.reduce((s, t) => s + t[key], 0)
+  const count: Record<string, number> = {}
+  for (const e of w.history) count[e.kind] = (count[e.kind] || 0) + 1
+  console.log(
+    JSON.stringify({
+      limit,
+      start,
+      max,
+      years,
+      firstTickByEra: stages,
+      generationMs: ms(gen - begin),
+      runMs: ms(end - gen),
+      medianSeasonMs: ms(costs[Math.floor(costs.length * 0.5)]),
+      p95SeasonMs: ms(costs[Math.floor(costs.length * 0.95)]),
+      encodeMs: ms(saved - end),
+      replayMs: ms(loaded - saved),
+      snapshotsBytes: Buffer.byteLength(JSON.stringify(w)),
+      recordBytes: Buffer.byteLength(JSON.stringify(file)),
+      digest: file.digest,
+      pop: totals('pop'),
+      machines: totals('machines'),
+      food: totals('food'),
+      milestones: count,
+    }),
+  )
+}

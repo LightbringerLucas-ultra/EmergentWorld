@@ -1,6 +1,8 @@
 import { type C, pen, surface, rng, colors } from './draw'
 
-export function village(id: number, stage: number) {
+import { building } from './building'
+
+export function village(id: number, stage: number, era: number) {
   const c = surface(100, 94)
   c.translate(50, 70)
   const shadow = '#28353765',
@@ -41,20 +43,33 @@ export function village(id: number, stage: number) {
     r(light, -7, t - 1, 6, 1)
     r('#ffedc4', -1, tip, 2, 2)
   }
-  if (stage >= 2) {
-    house(-19, -10)
-    house(14, -11)
-  }
-  if (stage >= 3) {
-    house(-30, 1)
-    house(30, 0)
-  }
-  house(0, -3, true)
-  house(-15, 6)
-  house(16, 5)
-  if (stage >= 4) house(4, 13)
-  else {
-    p('#f7d893', -2, 0, 3, 0, 6, 12, -6, 12)
+  if (era !== 2) {
+    if (stage >= 3) house(-28, -9)
+    if (stage >= 4) house(28, -9)
+    building(c, 0, -4, era, id, 4)
+    for (const dir of stage >= 2 ? [-1, 1] : [1]) {
+      c.save()
+      c.translate(20 * dir, 5)
+      c.scale(0.57, 0.57)
+      building(c, 0, 0, era, id, 0)
+      c.restore()
+    }
+  } else {
+    if (stage >= 2) {
+      house(-19, -10)
+      house(14, -11)
+    }
+    if (stage >= 3) {
+      house(-30, 1)
+      house(30, 0)
+    }
+    house(0, -3, true)
+    house(-15, 6)
+    house(16, 5)
+    if (stage >= 4) house(4, 13)
+    else {
+      p('#f7d893', -2, 0, 3, 0, 6, 12, -6, 12)
+    }
   }
   r(outline, -1, -63, 3, 15)
   r('#fff1ae', -1, -63, 1, 15)

@@ -1,6 +1,7 @@
 import Engine from './simulation.worker?worker&inline'
 import type { Command, Reply } from './protocol'
 import type { World } from './core'
+import { unpackSeason } from './delta'
 
 const worker = new Engine()
 let seq = 0
@@ -15,11 +16,24 @@ worker.onerror = worker.onmessageerror = () => {
 worker.onmessage = ({ data }: MessageEvent<Reply>) => {
   const job = waiting.get(data.id)
   if (!job) return
+  if (data.type === 'progress') {
+    window.dispatchEvent(new CustomEvent('progress', { detail: data.percent }))
+    return
+  }
   waiting.delete(data.id)
   if (data.type === 'error') job.reject(new Error(data.message))
   else {
-    latest = data.type === 'world' ? data.world : { ...latest, ...data.state }
-    job.resolve(latest)
+    try {
+      latest =
+        data.type === 'world'
+          ? data.world
+          : data.type === 'season'
+            ? unpackSeason(latest, data.delta)
+            : { ...latest, ...data.state }
+      job.resolve(latest)
+    } catch (err) {
+      job.reject(err instanceof Error ? err : new Error('无法读取季节数据'))
+    }
   }
 }
 export function run(command: Command) {
@@ -27,6 +41,6 @@ export function run(command: Command) {
     if (failed) return reject(new Error('模拟线程不可用，请刷新页面'))
     const id = ++seq
     waiting.set(id, { resolve, reject })
-    worker.postMessage({ id, command })
+    worker.postMessage({ id, command, seasonDelta: true })
   })
 }

@@ -1,0 +1,127 @@
+.village {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  container-type: inline-size;
+  background: #1d3940;
+  color: #f6efde;
+  font-size: 13px;
+}
+.village canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: manipulation;
+  outline: none;
+}
+.vstrip,
+.vpanel {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid #61777c;
+  border-radius: 8px;
+  padding: 5px 9px;
+  box-shadow: 0 3px 10px #17213256;
+  background: #142434f5;
+  max-width: calc(100% - 12px);
+}
+.village button,
+.village select {
+  padding: 0 8px;
+  height: 29px;
+  gap: 4px;
+  font-size: 13px;
+}
+.vtop {
+  top: 7px;
+  left: 7px;
+  white-space: nowrap;
+}
+.vtop select {
+  width: 64px;
+}
+.vbottom {
+  bottom: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  min-height: 32px;
+}
+.vpanel {
+  right: 7px;
+  top: 56px;
+  width: 216px;
+  max-height: calc(100% - 110px);
+  overflow: auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  padding: 13px;
+  line-height: 1.45;
+}
+.village img {
+  width: 27px;
+  height: 27px;
+  image-rendering: pixelated;
+}
+.vpanel b {
+  font-size: 16px;
+  color: #ffdf97;
+}
+.vpanel small {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.vrow,
+.vname {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vrow > * {
+  flex: 1;
+}
+.village .vclose {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  padding: 0 5px;
+  background: none;
+  border: none;
+}
+@container (max-width:420px) {
+  .vstrip,
+  .vpanel {
+    gap: 4px;
+    font-size: 12px;
+  }
+  .vstrip {
+    padding: 4px;
+  }
+  .village button,
+  .village select {
+    padding: 0 4px;
+    font-size: 12px;
+  }
+  .vbottom img,
+  .vtop > button:first-child svg {
+    display: none;
+  }
+  .vtop select {
+    width: 53px;
+  }
+  .vpanel {
+    max-height: calc(100% - 104px);
+  }
+}
+@container (max-width:316px) {
+  .vtop b,
+  .vbottom button + span {
+    display: none;
+  }
+  .vbottom {
+    white-space: normal;
+  }
+}

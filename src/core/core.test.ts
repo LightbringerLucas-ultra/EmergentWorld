@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { create, step, subscribe, validate, type World } from './index'
+import { create, step, subscribe, validate, type World } from './legacy'
 import { hash } from './random'
 
 function run(w: World, n: number) {

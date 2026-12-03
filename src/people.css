@@ -1,0 +1,286 @@
+.pp {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.pp small,
+.pp p {
+  font-size: 12px;
+  font-weight: 400;
+  color: #b1c4cd;
+}
+.pp p {
+  margin: 10px 0;
+}
+.pp button,
+.pp select,
+.pp input {
+  font-size: 13px;
+  height: 32px;
+  padding: 0 10px;
+}
+.pp [aria-pressed='true'],
+.pp .pp-active {
+  color: #86f1ce;
+  background: #194442;
+  border-color: #437d70;
+}
+.pp-bar,
+.pp-head,
+.pp-values,
+.pp-note,
+.pp-steps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pp-bar {
+  flex-wrap: wrap;
+}
+.pp-grid {
+  display: grid;
+  grid-template-columns: 244px minmax(0, 1fr);
+  gap: 20px;
+  margin-top: 15px;
+}
+.pp-grid input {
+  width: 100%;
+}
+.pp-batch {
+  display: grid;
+  gap: 4px;
+  margin-top: 9px;
+}
+.pp-batch button {
+  justify-content: start;
+  padding: 4px 10px 4px 5px;
+  height: 44px;
+  gap: 10px;
+}
+.pp-batch button small {
+  margin-left: auto;
+}
+.pp-face {
+  background: #0b1b23;
+  border-radius: 5px;
+  color: #b3a288;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+}
+.pp-face img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+.pp-pages {
+  justify-content: space-between;
+  margin-top: 10px;
+}
+.pp-head {
+  gap: 14px;
+}
+.pp-head b {
+  font-size: 20px;
+  line-height: 1.6;
+}
+.pp-head button {
+  height: auto;
+  padding: 6px 10px;
+  margin-left: auto;
+  display: block;
+}
+.pp-head .pp-face {
+  width: 63px;
+  height: 63px;
+  font-size: 25px;
+}
+.pp-family small,
+.pp-head button small {
+  display: block;
+}
+.pp-sub {
+  margin: 12px 0;
+}
+.pp-sub button {
+  flex: 1;
+}
+.pp-values {
+  padding: 11px 13px;
+  background: #10212c;
+  border-radius: 7px;
+  gap: 14px;
+}
+.pp-values span {
+  flex: 1;
+  color: #abc2ce;
+  font-size: 12px;
+}
+.pp-values b {
+  display: block;
+  color: #f3f6f5;
+  font-size: 19px;
+}
+.pp-values i,
+.pp-values em {
+  display: block;
+  height: 4px;
+  background: #294352;
+  border-radius: 10px;
+}
+.pp-values i {
+  width: 100%;
+}
+.pp-values em {
+  background: #6ee5c1;
+}
+.pp-values span:nth-child(2) em {
+  background: #f2bc77;
+}
+.pp-values span:nth-child(3) em {
+  background: #80bafd;
+}
+.pp h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin: 14px 0 8px;
+  font-size: 14px;
+}
+.pp-steps span {
+  text-align: center;
+  flex: 1;
+  font-size: 13px;
+  background: #223644;
+  padding: 7px 0;
+  border-radius: 5px;
+}
+.pp-steps small {
+  display: block;
+}
+.pp details {
+  font-size: 12px;
+  color: #adc5d0;
+  margin: 8px 0;
+}
+.pp-note {
+  border-top: 1px solid var(--line);
+  padding: 6px 0;
+  font-size: 13px;
+}
+.pp-note small {
+  min-width: 88px;
+}
+.pp-scroll {
+  overflow-x: auto;
+}
+.pp table {
+  font-size: 13px;
+  width: 100%;
+  min-width: 295px;
+  border-collapse: collapse;
+}
+.pp td,
+.pp th {
+  padding: 4px 2px;
+  text-align: center;
+  border-bottom: 1px solid var(--line);
+}
+.pp thead {
+  color: #adc5d0;
+}
+.pp td:last-child {
+  font-weight: 700;
+}
+.pp-family {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.pp-family button {
+  height: 50px;
+  justify-content: start;
+  text-align: left;
+  width: 100%;
+}
+.pp-units {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
+}
+.pp-units div {
+  background: #10212c;
+  padding: 12px;
+  border-radius: 7px;
+}
+.pp-units span {
+  float: right;
+  color: var(--mint);
+}
+.pp-units small {
+  display: block;
+  margin-top: 4px;
+}
+.pp-clans {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(295px, 100%), 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.pp-clans > div {
+  padding: 12px;
+  background: #10212c;
+  border-radius: 7px;
+}
+.pp-clans b {
+  color: #e5b678;
+}
+@media (max-height: 800px) and (min-width: 731px) {
+  .pp-batch button {
+    height: 38px;
+  }
+  .pp-batch .pp-face {
+    width: 30px;
+    height: 30px;
+  }
+  .pp-sub {
+    margin: 8px 0;
+  }
+  .pp-head .pp-face {
+    height: 48px;
+    width: 48px;
+  }
+  .pp-values {
+    padding: 6px 11px;
+  }
+  .pp td,
+  .pp th {
+    padding: 2px;
+  }
+}
+@media (max-width: 730px) {
+  .pp-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pp-batch {
+    display: flex;
+    overflow: auto;
+  }
+  .pp-head {
+    gap: 6px;
+    font-size: 13px;
+  }
+  .pp-head .pp-face {
+    width: 42px;
+    height: 42px;
+  }
+  .pp-head b {
+    font-size: 16px;
+  }
+  .pp-family {
+    grid-template-columns: repeat(auto-fit, minmax(173px, 1fr));
+  }
+}
