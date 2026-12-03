@@ -107,7 +107,11 @@ describe('regional economy', () => {
     e.ore = 0
     e.trees = 0
     e.animals = 2
-    produce(w, t, { ...idle, 生产: 8 }, silent)
+    // A single breeding pair needs several well-fed seasons to have a fawn.
+    for (let i = 0; i < 8; i++) {
+      w.tick++
+      produce(w, t, { ...idle, 生产: 8 }, silent)
+    }
     expect(e.trees).toBeGreaterThan(0)
     expect(e.animals).toBeGreaterThan(2)
     expect(e.stock.矿石).toBe(0)

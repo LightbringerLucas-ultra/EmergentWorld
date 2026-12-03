@@ -10,7 +10,7 @@ import { colors } from './palette'
 import { date, Politics } from './Observatory'
 import './frontier.css'
 
-export type Layer = 'terrain' | 'territory' | 'migration' | 'diplomacy'
+export type Layer = 'ecology' | 'terrain' | 'territory' | 'migration' | 'diplomacy'
 export type Focus = (id: number, layer: Layer, move?: number) => void
 export function countries(w: World) {
   return [...new Set(w.towns.filter((t) => t.pop > 0).map((t) => t.polity.nation))]
@@ -21,6 +21,7 @@ export function MapLayers({ mode, change }: { mode: Layer; change: (l: Layer) =>
     ['territory', '疆域'],
     ['migration', '迁徙'],
     ['diplomacy', '外交'],
+    ['ecology', '生境'],
   ] as const
   return (
     <div className="mapLayers">
@@ -31,6 +32,7 @@ export function MapLayers({ mode, change }: { mode: Layer; change: (l: Layer) =>
           </button>
         ))}
       </div>
+      {mode === 'ecology' && <small>各城生态 · 指向辖区查看详情</small>}
       {mode === 'diplomacy' && (
         <small>
           <span>同国</span>

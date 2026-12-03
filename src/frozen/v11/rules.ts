@@ -1,0 +1,95 @@
+import { hash } from './random'
+import type { Setup, Power, Action, World } from './types'
+export const defaults: Setup = { limit: 1000, start: 100, climate: '温和', magic: true, faith: false }
+export const costs: Record<Power, number> = {
+  赐粮: 10,
+  干旱: 20,
+  繁荣: 25,
+  迁入: 15,
+  疫病: 30,
+  矿脉: 20,
+  灵泉: 20,
+  植林: 8,
+  开垦: 8,
+  造山: 15,
+  造陆: 15,
+  水域: 15,
+  相助: 0,
+  结友: 0,
+  切磋: 0,
+  指派: 0,
+}
+export const names = [
+  '云汀',
+  '望舒',
+  '青岚',
+  '鹿鸣',
+  '栖霞',
+  '松风',
+  '临渊',
+  '竹溪',
+  '星野',
+  '迟川',
+  '白露',
+  '扶桑',
+  '清晖',
+  '墨泉',
+  '枫桥',
+  '沧浪',
+]
+export const maxTick = 40000
+export const maxActions = 10000
+export const brushes: Power[] = ['植林', '开垦', '造陆', '造山', '水域']
+export function parseOrder(text: string): Action {
+  const clean = text
+    .trim()
+    .replace(/[，。！\s]/g, '')
+    .replace(/^(请)?(在|给|让|向)?/, '')
+  const town = names.findIndex((name) => clean.startsWith(name))
+  if (town < 0) throw Error('请以聚落名开头，例如「给云汀赐粮」')
+  const verb = clean.slice(names[town].length)
+  const words: Record<string, Power> = {
+    丰收: '繁荣',
+    下雨: '繁荣',
+    降雨: '繁荣',
+    种树: '植林',
+    植树: '植林',
+    旱灾: '干旱',
+    送粮: '赐粮',
+    瘟疫: '疫病',
+    移民: '迁入',
+  }
+  const power = Object.hasOwn(words, verb) ? words[verb] : (verb as Power)
+  if (!Object.hasOwn(costs, power) || costs[power] === 0) throw Error('未知指令，请使用聚落名和下列神迹名')
+  return { town, power }
+}
+export function summary(w: World) {
+  return w.towns.map((t) => ({
+    id: t.id,
+    x: t.x,
+    y: t.y,
+    founded: t.founded,
+    nation: t.polity.nation,
+    pop: t.pop,
+    food: t.food,
+    era: t.era,
+    machines: t.machines,
+    system: t.polity.system,
+    cash: t.eco.cash,
+  }))
+}
+export function recipe(w: World) {
+  return {
+    version: w.version,
+    seed: w.seed,
+    tick: w.tick,
+    setup: w.setup,
+    actions: w.actions,
+    check: [w.rng, w.nextId],
+    summary: summary(w),
+  }
+}
+export function encode(w: World) {
+  return { ...recipe(w), actions: w.actions.slice(), digest: hash(JSON.stringify(w)).toString(16) }
+}
+export type RecordFile = ReturnType<typeof encode>

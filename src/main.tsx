@@ -38,6 +38,8 @@ import { mount } from './map'
 import { eras, maxTowns, type World, type Action } from './core/types'
 import { defaults, maxTick } from './core/rules'
 import { sections, type Section, SetupPanel, Archive, Lab, Miracles } from './Observatory'
+import { EcologyPanel } from './EcologyPanel'
+import { HouseholdPanel } from './HouseholdPanel'
 import { EconomyPanel } from './EconomyPanel'
 import { PeoplePanel } from './PeoplePanel'
 import { Village } from './Village'
@@ -48,6 +50,7 @@ import { Sprite } from './sprites'
 import './style.css'
 
 import { colors } from './palette'
+import { expeditionGoal } from './core/migration'
 import { Frontier, MapLayers, countries, type Layer } from './Frontier'
 import { unionName } from './core/names'
 import { territory } from './core/territory'
@@ -72,6 +75,7 @@ function App() {
   const [setup, setSetup] = useState(defaults)
   const [layer, setLayer] = useState<Layer>('territory')
   const [eventType, setEventType] = useState<Until>('frontier')
+  const [wallet, setWallet] = useState(false)
   const [politicalPage, openPage] = useState<'atlas' | 'moves'>('atlas')
   const [village, setVillage] = useState(false)
   const [person, setPerson] = useState<number>()
@@ -275,6 +279,7 @@ function App() {
     })
   }
   const inspect = (id: number) => {
+    setWallet(modal === 'households')
     setPerson(id)
     open('people')
   }
@@ -297,6 +302,9 @@ function App() {
       await replace({ type: 'rewind', tick: n })
       tell('已另存原进度并回溯至 ' + date(n))
     })
+  const pioneer = towns
+    .filter((v) => v.pop)
+    .sort((a, b) => b.expedition / expeditionGoal(world, b) - a.expedition / expeditionGoal(world, a))[0]
   const recent = [...world.events].reverse()
   const highlights = world.history
     .filter(
@@ -390,7 +398,10 @@ function App() {
                         if (back) setVillage(false)
                         else enter()
                       } else {
-                        if (k === 'people') setPerson(undefined)
+                        if (k === 'people') {
+                          setPerson(undefined)
+                          setWallet(false)
+                        }
                         if (k === 'polity') showCountry('atlas')
                         else open(k)
                       }
@@ -406,6 +417,7 @@ function App() {
               <div ref={host} className="canvas" />
               {village ? (
                 <Village
+                  eco={() => open('ecology')}
                   key={current.id}
                   w={world}
                   t={current}
@@ -542,6 +554,25 @@ function App() {
                 </div>
               ))}
             </div>
+            {pioneer && towns.length < maxTowns && (
+              <button
+                className="plain"
+                style={{ width: '100%', margin: '6px auto 0', fontSize: 12 }}
+                title="查看建城条件"
+                onClick={() => {
+                  pick(pioneer.id)
+                  showCountry('atlas')
+                }}
+              >
+                {tick === 0 ? '四村起步 · 居民自主开拓' : pioneer.name + ' · 开拓筹备'}
+                <progress
+                  max={expeditionGoal(world, pioneer)}
+                  value={pioneer.expedition}
+                  style={{ width: 58, height: 6, accentColor: '#8be2be' }}
+                />
+                {Math.min(100, Math.floor((pioneer.expedition * 100) / expeditionGoal(world, pioneer)))}%
+              </button>
+            )}
             <div className="seek">
               <button className="plain" onClick={() => showCountry('moves')}>
                 <Route />
@@ -680,6 +711,8 @@ function App() {
             {
               {
                 economy: sections.economy.title,
+                ecology: sections.ecology.title,
+                households: sections.households.title,
                 people: sections.people.title,
                 polity: sections.polity.title,
                 time: sections.time.title,
@@ -715,7 +748,7 @@ function App() {
               <X />
             </button>
           </h2>
-          {['people', 'economy', 'polity', 'miracles'].includes(modal) && (
+          {['people', 'households', 'ecology', 'economy', 'polity', 'miracles'].includes(modal) && (
             <div
               className="tabs townTabs"
               ref={(el) => {
@@ -735,8 +768,11 @@ function App() {
             </div>
           )}
           {modal === 'economy' && <EconomyPanel key={current.id} w={world} t={current} />}
+          {modal === 'ecology' && <EcologyPanel w={world} t={current} apply={apply} busy={busy} />}
+          {modal === 'households' && <HouseholdPanel w={world} t={current} inspect={inspect} />}
           {modal === 'people' && (
             <PeoplePanel
+              wallet={wallet}
               key={current.id}
               w={world}
               t={current}
@@ -794,7 +830,10 @@ function App() {
           )}
           {modal === 'files' && (
             <>
-              <p>存档保存在当前浏览器。读取或导入会替换当前进度，建议先保存，并定期导出备份。</p>
+              <p>
+                存档保存在当前浏览器。读取或导入会替换当前进度，建议先保存，并定期导出备份。可导入 1.1 的
+                JSON，保留既往历史，从导入季初始化生态和铜币，之后的历史可能改变。
+              </p>
               <div className="line">
                 <button disabled={busy} className="accent" onClick={saveNow}>
                   <Save />
@@ -881,7 +920,8 @@ function App() {
                 点击地块后点坐标可改造土地。实验面板支持千年快进、历史分支和存档对照。新世界可设置气候、初始人口、魔法和神力规则。
               </p>
               <small>
-                迁徙与国界 · v1.1　本机保存快照，JSON 备份按种子与操作回放。旧存档需用生成它的旧版读取。
+                迁徙与共治 · v1.2　居民会选择施政方向，影响开拓与独立。支持导入 1.1 的
+                JSON，更早的存档请用原版游戏打开。
               </small>
             </>
           )}

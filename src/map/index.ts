@@ -2,6 +2,7 @@ import Phaser from 'phaser'
 import type { World } from '../core'
 import { colors, cellSize, type C } from './draw'
 import { unionName } from '../core/names'
+import { conditions, readout } from './environment'
 import { landscape, ocean } from './terrain'
 import { atmosphere } from './sea'
 import { links, relations } from './diplomacy'
@@ -197,7 +198,8 @@ export function mount(
       (height / 2 - cy * z) * density,
     )
     air(c, t)
-    const areas = layer === 'territory' ? regions(w, selected) : undefined
+    const eco = layer === 'ecology'
+    const areas = eco || layer === 'territory' ? regions(w, selected, eco) : undefined
     if (layer !== 'terrain') {
       c.fillStyle = areas ? '#13213967' : '#14243b47'
       c.fillRect(cx - width / (2 * z), cy - height / (2 * z), width / z, height / z)
@@ -233,7 +235,8 @@ export function mount(
     drawTowns(c, markers, t)
     if (hover && pointer && !drag) {
       const info = unionName(w, hover.t) + (hover.capital ? ' · 首都' : '')
-      tooltip(c, pointer, hover.hue, hover.t.name + ' · ' + hover.t.pop + ' 人', info)
+      if (eco && hover.t.pop) tooltip(c, pointer, hover.hue, ...readout(hover.t))
+      else tooltip(c, pointer, hover.hue, hover.t.name + ' · ' + hover.t.pop + ' 人', info)
     } else if (detail && !drag) {
       const { move } = detail
       const anchor = pointer && tracing ? pointer : { x: width / 2, y: height - 22 }
@@ -254,7 +257,9 @@ export function mount(
         j = Math.round(at.y)
       if (i >= 0 && i < w.map.width) {
         const owner = w.towns[areas.owner[i + j * w.map.width]]
-        if (owner) tooltip(c, pointer, colors[owner.polity.nation], unionName(w, owner) + ' · ' + owner.name)
+        if (owner && eco) tooltip(c, pointer, conditions(owner).color, ...readout(owner))
+        else if (owner)
+          tooltip(c, pointer, colors[owner.polity.nation], unionName(w, owner) + ' · ' + owner.name)
       }
     }
     c.restore()

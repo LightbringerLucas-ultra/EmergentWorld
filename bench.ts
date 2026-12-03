@@ -1,3 +1,4 @@
+import { sumMoney, issuance } from './src/core/people'
 import { cpus } from 'node:os'
 import { create, step, replay } from './src/core'
 import { encode, defaults } from './src/core/rules'
@@ -27,6 +28,7 @@ for (const limit of [1000, 10000] as const) {
       assert.equal(t.pop, t.people.alive.length)
     }
     assert(max <= limit)
+    assert.equal(sumMoney(w), start * issuance)
     assert.equal(
       w.towns.reduce((s, t) => s + t.eco.cash, 0),
       960,
@@ -69,6 +71,9 @@ for (const limit of [1000, 10000] as const) {
       firstTickByEra: stages,
       towns: w.towns.length,
       nations: new Set(w.towns.filter((t) => t.pop).map((t) => t.polity.nation)).size,
+      copper: sumMoney(w),
+      firstSettlement: w.history.find((e) => e.kind === '拓殖')?.tick,
+      firstSplit: w.history.find((e) => e.kind === '分裂')?.tick,
       migrants: w.towns.reduce((s, t) => s + t.arrivals, 0),
       generationMs: ms(gen - begin),
       runMs: ms(end - gen),

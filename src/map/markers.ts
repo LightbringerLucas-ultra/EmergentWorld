@@ -2,9 +2,10 @@ import type { Town, World } from '../core/types'
 import type { C } from './draw'
 import { colors, pen } from './draw'
 import { flag, village } from './sprites'
+import { conditions } from './environment'
 
 type Box = { x: number; y: number; w: number; h: number }
-export type Layer = 'terrain' | 'territory' | 'diplomacy' | 'migration'
+export type Layer = 'terrain' | 'territory' | 'diplomacy' | 'migration' | 'ecology'
 type Marker = {
   t: Town
   x: number
@@ -16,6 +17,7 @@ type Marker = {
   capital: boolean
   nation: number
   hue: string
+  tag: string
 }
 function collides(a: Box, b: Box) {
   return a.x < b.x + b.w + 2 && a.y < b.y + b.h + 2 && b.x < a.x + a.w + 2 && b.y < a.y + a.h + 2
@@ -49,15 +51,16 @@ export function layout(
     const body = { x: x - half, y: y - 65 * size, w: 2 * half, h: 81 * size }
     if (body.y > height || y + size * 16 < 0 || body.x > width || x + half < 0) continue
     const rank = t.id === selected ? 4 : highlight?.includes(t.id) ? 3 : capital ? 2 : t.pop ? 1 : 0
-    const hue = t.pop ? colors[nation] : '#bfc8ce'
-    markers.push({ t, x, y, size, body, rank, capital, nation, hue })
+    const env = layer === 'ecology' && t.pop ? conditions(t) : undefined
+    const hue = t.pop ? (env?.color ?? colors[nation]) : '#bfc8ce'
+    markers.push({ t, x, y, size, body, rank, capital, nation, hue, tag: env?.label ?? '' })
   }
   markers.sort((a, b) => b.rank - a.rank || a.t.id - b.t.id)
   const occupied = [...markers.map((m) => m.body)]
   for (const m of markers) {
     const { x, y, body } = m
     const h = 22,
-      w = m.t.name.length * 13 + 27
+      w = m.t.name.length * 13 + 27 + (m.tag ? 31 : 0)
     const down = body.y + body.h + 3,
       up = body.y - h - 3,
       right = x + body.w / 2 + 4,
@@ -133,7 +136,7 @@ export function atlasTowns() {
     c.font = 'bold 13px "Microsoft YaHei",sans-serif'
     c.textAlign = 'left'
     c.textBaseline = 'middle'
-    for (const { t, label, rank, hue, capital } of ordered) {
+    for (const { t, label, rank, hue, capital, tag } of ordered) {
       if (!label) continue
       const { x, y, w, h } = label
       c.fillStyle = '#182637f5'
@@ -151,6 +154,10 @@ export function atlasTowns() {
       else pen(c, x, y).p(hue, 7, 11, 11, 7, 15, 11, 11, 15)
       c.fillStyle = t.pop ? '#fffaed' : '#b7bace'
       c.fillText(t.name, x + 20, y + 11)
+      if (tag) {
+        c.fillStyle = hue
+        c.fillText(tag, x + w - 33, y + 11)
+      }
     }
     c.restore()
   }

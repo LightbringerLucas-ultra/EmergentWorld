@@ -1,0 +1,94 @@
+.hh {
+  font-size: 14px;
+  line-height: 1.55;
+}
+.hh p,
+.hh small {
+  font-size: 12px;
+  color: #b9ccd6;
+  line-height: 1.6;
+}
+.hh p {
+  margin: 8px 0;
+}
+.hh h3,
+.hh h4 {
+  margin: 12px 0 7px;
+}
+.hh-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.hh-stats div {
+  background: #0e1d29;
+  padding: 7px 10px;
+  border-radius: 5px;
+}
+.hh-stats b {
+  display: block;
+  color: #efc986;
+  font-size: clamp(15px, 2.2vw, 20px);
+  overflow-wrap: anywhere;
+}
+.hh-line,
+.hh-tools,
+.hh-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.hh-line {
+  justify-content: space-between;
+}
+.hh-chips {
+  margin-top: 6px;
+  max-height: 160px;
+  overflow: auto;
+}
+.hh-chips button,
+.hh-tools button,
+.hh-tools input {
+  height: 30px;
+  font-size: 13px;
+  padding: 0 10px;
+}
+.hh-chips span,
+.hh-expense {
+  color: #efc986;
+}
+.hh-income {
+  color: #70e5c3;
+}
+.hh-row {
+  display: grid;
+  grid-template-columns: 1fr 1.45fr 0.65fr 1fr;
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding: 4px 0;
+}
+.hh-row small {
+  display: block;
+}
+.hh-row > :nth-last-child(-n + 2) {
+  text-align: right;
+}
+.hh-note,
+.hh-family {
+  padding: 10px;
+  background: #10212c;
+  border-radius: 6px;
+  margin-top: 8px;
+}
+.hh-tools input {
+  max-width: 100%;
+  min-width: 130px;
+  flex: 1;
+}
+@media (max-width: 650px) {
+  .hh-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

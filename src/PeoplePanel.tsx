@@ -199,7 +199,7 @@ function Daily({ p, w, t, jump }: { p: Person; w: World; t: Town; jump: (p: Pers
   const measures = [
     ['健康', p.health],
     ['饱食', 100 - p.hunger],
-    ['家产指数', p.wealth],
+    ['铜币', p.wealth],
     ['专注', p.focus],
   ] as const
   const plan = route(p)
@@ -208,12 +208,14 @@ function Daily({ p, w, t, jump }: { p: Person; w: World; t: Town; jump: (p: Pers
     <>
       <div className="pp-values">
         {measures.map(([n, v]) => (
-          <span key={n} title={n === '家产指数' ? '个人物资积累，与聚落钱币分开计算。' : n}>
+          <span key={n} title={n === '铜币' ? '个人存款，明细见账目。' : n}>
             {n}
             <b>{v}</b>
-            <i>
-              <em style={{ width: v + '%' }} />
-            </i>
+            {n !== '铜币' && (
+              <i>
+                <em style={{ width: v + '%' }} />
+              </i>
+            )}
           </span>
         ))}
       </div>
@@ -241,8 +243,8 @@ function Daily({ p, w, t, jump }: { p: Person; w: World; t: Town; jump: (p: Pers
             </summary>
             <p>
               每季执行一步，重算完成目标最省力的路线。专注低于 30 时，作业前需恢复。休整费力 4，动用 4
-              点家产费力 3，接受亲友照料费力 2。技能达到 24 可跳过备工。每次交付增加 2 点技能，向亲友学艺增加
-              3 点。
+              铜币有偿休整费力 3，接受亲友照料费力 2。技能达到 24 可跳过备工。每次交付增加 2
+              点技能，向亲友学艺增加 3 点。
             </p>
             {kin ? (
               <button onClick={() => jump(kin)}>
@@ -279,12 +281,14 @@ export function PeoplePanel({
   t,
   apply,
   person,
+  wallet,
   visit,
 }: {
   w: World
   t: Town
   apply: Apply
   person?: number
+  wallet?: boolean
   visit?: (town: number, id: number) => void
 }) {
   const [tab, setTab] = useState<Tab>('居民')
@@ -319,7 +323,8 @@ export function PeoplePanel({
     changeTab('居民')
     const p = alive.find((k) => k.id === person) ?? dead.find((k) => k.id === person)
     if (p) jump(p)
-  }, [t.id, person])
+    if (wallet && p) setView('账目')
+  }, [t.id, person, wallet])
   const list: RecordPerson[] = tab === '居民' ? alive : tab === '故人' ? dead.slice().reverse() : []
   const q = query.trim()
   const matches = q
@@ -439,7 +444,7 @@ export function PeoplePanel({
               {'job' in k ? (
                 <>
                   <div className="pp-bar pp-sub">
-                    {['日常', '择业与指派', '家谱'].map((v) => (
+                    {['日常', '择业与指派', '账目', '家谱'].map((v) => (
                       <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>
                         {v}
                       </button>
@@ -449,6 +454,8 @@ export function PeoplePanel({
                     <Daily w={w} t={t} p={k} jump={jump} />
                   ) : view === '家谱' ? (
                     <Family w={w} t={t} k={k} jump={jump} />
+                  ) : view === '账目' ? (
+                    <Wallet w={w} t={t} p={k} jump={jump} />
                   ) : (
                     <Mind key={k.id} t={t} p={k} w={w} apply={apply} />
                   )}
@@ -476,3 +483,4 @@ export function PeoplePanel({
     </div>
   )
 }
+import { Wallet } from './HouseholdPanel'

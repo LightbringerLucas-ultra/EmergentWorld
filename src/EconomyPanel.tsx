@@ -273,7 +273,9 @@ export function EconomyPanel({ w, t }: { w: World; t: Town }) {
           </div>
           <h3>村域生态</h3>
           <Ecology t={t} />
-          <p>采伐影响草药和鹿群恢复。鹿群至少保留 2 只，粮食够用两季时停止狩猎。地下矿石和煤炭会耗尽。</p>
+          <p>
+            采伐影响草药和鹿群恢复。草料、狼群和狩猎共同决定鹿群的变化，可在「生态」查看逐季账目。地下矿石和煤炭会耗尽。
+          </p>
           <h3>本季生产</h3>
           <div className="eco-box">
             <b>

@@ -20,11 +20,10 @@ export function encounter(w: World, t: Town, a: Action) {
   }
   switch (a.power) {
     case '相助': {
-      const gift = Math.min(5, p.wealth, 100 - q.wealth)
-      need(gift > 0, '家产不足或对方已达持有上限')
-      p.wealth -= gift
-      q.wealth += gift
-      note = actor + ' 赠给 ' + target + ' ' + gift + ' 点家产，受赠者可用来恢复专注。'
+      const gift = Math.min(5, p.wealth)
+      need(gift > 0, '没有可赠与的铜币')
+      transfer(w, t, p, q, gift, 10)
+      note = actor + ' 赠给 ' + target + ' ' + gift + ' 铜币，已记入双方账目。'
       break
     }
     case '结友': {
@@ -74,3 +73,4 @@ export function encounter(w: World, t: Town, a: Action) {
   resettle(t)
   return note
 }
+import { transfer } from './household'

@@ -152,10 +152,14 @@ function loyalty(w: World, t: Town, seat: Town, size: number) {
   const range = distance(t, seat)
   const far = Math.floor(range / 3)
   const reach = (size - 2) * 5
+  const dissent = p.council.policy && c.council.policy && p.council.policy !== c.council.policy ? 5 : 0
   const difference = (p.cult === c.cult ? 0 : 12) + (p.ideal === c.ideal ? 0 : 9)
   const hardship = (t.food < t.pop ? 22 : 0) + (p.unity < 50 ? 14 : 0) + (c.unity < 45 ? 8 : 0)
   const mature = w.tick - p.aligned >= minimumTenure && t.era >= 2 && t.pop >= 16 ? 18 : 0
-  const target = Math.max(0, Math.min(100, 100 - far - reach - difference - hardship - mature + p.aidTrust))
+  const target = Math.max(
+    0,
+    Math.min(100, 100 - far - reach - difference - dissent - hardship - mature + p.aidTrust),
+  )
   p.loyalty += Math.max(-4, Math.min(4, target - p.loyalty))
   p.loyaltyNote =
     '距首都 ' +
@@ -166,6 +170,8 @@ function loyalty(w: World, t: Town, seat: Town, size: number) {
     reach +
     '，信仰与价值观差异 −' +
     difference +
+    '，施政分歧 −' +
+    dissent +
     '，缺粮或动荡 −' +
     hardship +
     '，自治诉求 −' +
@@ -210,6 +216,8 @@ function secede(w: World, seat: Town, group: Town[], emit: Emit) {
   const id = emit(head, '分裂', names(rebels) + '脱离' + oldName + '，成立' + unionName(w, head), why, true, [
     head.polity.union,
     head.polity.anchor,
+    head.polity.council.anchor,
+    seat.polity.council.anchor,
     head.polity.crisis,
     head.eco.crisisId,
     seat.polity.anchor,

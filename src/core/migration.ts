@@ -159,6 +159,8 @@ const opportunity = (t: Town) =>
   4 * t.era +
   Math.floor(t.polity.unity / 12) -
   hardship(t) -
+  Math.floor(t.eco.nature.pollution / 6) -
+  (t.eco.nature.water < 30 ? 9 : 0) -
   Math.floor(density(t) / 4)
 
 type Choice = { people: Person[]; lead: Person; score: number }
@@ -190,6 +192,8 @@ function volunteers(
         Math.floor(p.traits[4] / 4) + Math.floor(p.traits[2] / 10) + (p.age < 152 ? 9 : p.age > 216 ? -18 : 0)
       if (kin && (kin.has(p.friend) || kin.has(p.father) || kin.has(p.mother) || kin.has(p.grownChild)))
         score += 15
+      if (to?.polity.council.policy === '邻里互济' && p.wealth < 4) score += 13
+      if (to?.polity.council.policy === '开办公学' && p.job === '研究') score += 9
       if (to && p.job === '研究' && to.era > src.era) score += 10
       if (!settling && p.hunger) score += Math.floor(p.hunger / 6)
     }
@@ -269,6 +273,9 @@ function relocate(w: World, src: Town, to: Town, chosen: Choice, building: boole
     n = chosen.people.length
   const { route, cost } = journey(w, src, to)!
   const tag = building ? '开拓' : vacant ? '复居' : short(src) && src.drought ? '避旱' : '移居'
+  const coins = Math.floor((src.people.bank * n) / src.pop)
+  src.people.bank -= coins
+  to.people.bank += coins
   const cash = Math.floor((src.eco.cash * n) / src.pop)
   const food = Math.min(Math.floor((src.food * n) / src.pop), n * 3)
   const skills = building ? Object.keys(to.eco.tech) : []
@@ -284,6 +291,19 @@ function relocate(w: World, src: Town, to: Town, chosen: Choice, building: boole
     (vacant
       ? to.site + '可供建家，肥力 ' + to.fertility + '%。'
       : to.name + '有 ' + to.pop + ' 人、粮 ' + to.food + '，密度 ' + density(to) + '%。') +
+    (vacant
+      ? ''
+      : '宜居评分 ' +
+        opportunity(src) +
+        ' → ' +
+        opportunity(to) +
+        '，污染 ' +
+        src.eco.nature.pollution +
+        ' → ' +
+        to.eco.nature.pollution +
+        '，目的地施政 ' +
+        (to.polity.council.policy || '未定') +
+        '。') +
     '走 ' +
     (route.length - 1) +
     ' 格，路程成本 ' +
@@ -298,7 +318,9 @@ function relocate(w: World, src: Town, to: Town, chosen: Choice, building: boole
     chosen.score +
     ' 分。同行 ' +
     n +
-    ' 人，携粮 ' +
+    ' 人，民生公账随迁 ' +
+    coins +
+    ' 铜币，携粮 ' +
     food +
     '、钱 ' +
     cash +
@@ -341,6 +363,9 @@ function relocate(w: World, src: Town, to: Town, chosen: Choice, building: boole
     important,
     [
       src.polity.anchor,
+      src.polity.council.anchor,
+      to.polity.council.anchor,
+      src.eco.nature.anchor,
       src.polity.crisis,
       src.polity.founder,
       w.catalysts[src.id],
@@ -383,6 +408,7 @@ export function expeditionGain(t: Town) {
     if (p.id === t.polity.leader) lead = p.traits[4]
   }
   const base =
+    (t.polity.council.policy === '拓建家园' ? 6 : 0) +
     Math.min(12, Math.floor(density(t) / 10)) +
     supplies +
     capital +
@@ -451,8 +477,7 @@ export function migrate(w: World, emit: Emit): void {
   let best: { src: Town; to: Town; choice: Choice } | undefined
   for (const src of sources) {
     if (!(short(src) && src.drought) && w.tick % 16) continue
-    let to: Town | undefined,
-      gain = -Infinity
+    const options: { to: Town; gain: number }[] = []
     for (const v of villages) {
       if (!v.pop || v === src || short(v) || v.pop >= w.setup.limit / 4 || src.polity.relations[v.id] < -50)
         continue
@@ -460,15 +485,17 @@ export function migrate(w: World, emit: Emit): void {
       if (delta < 9) continue
       const cost = roads(w, src).dist[tile(w, v)]
       const benefit = delta - Math.floor(cost / 11)
-      if (cost <= maximum && benefit > gain) {
-        gain = benefit
-        to = v
-      }
+      if (cost <= maximum && benefit >= 4) options.push({ to: v, gain: benefit })
     }
-    if (!to || gain < 4) continue
-    const room = Math.min(18, w.setup.limit / 4 - to.pop, src.pop - 8)
-    const choice = volunteers(w, src, to, households(src), room, gain, false)[0]
-    if (choice && (!best || best.choice.score < choice.score)) best = { src, to, choice }
+    if (!options.length) continue
+    const families = households(src)
+    // Compare the three most promising land routes for this town. Family
+    // connections and jobs can outweigh a small advantage in public amenities.
+    for (const { to, gain } of options.sort((a, b) => b.gain - a.gain).slice(0, 3)) {
+      const room = Math.min(18, w.setup.limit / 4 - to.pop, src.pop - 8)
+      const choice = volunteers(w, src, to, families, room, gain, false)[0]
+      if (choice && (!best || best.choice.score < choice.score)) best = { src, to, choice }
+    }
   }
   if (best) relocate(w, best.src, best.to, best.choice, false, emit)
 }

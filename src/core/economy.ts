@@ -1,4 +1,5 @@
 import { draw, hash } from './random'
+import { habitat, initNature, grow, settleNature, disperse, type Nature } from './ecology'
 import { eras, type Town, type Labor, type World, type Emit } from './types'
 
 export const goods = [
@@ -40,6 +41,7 @@ type Loan = {
   left: number
 }
 export interface Economy {
+  nature: Nature
   stock: Record<Resource, number>
   tech: Partial<Record<string, number>>
   units: { id: number; born: number; task: Task; wear: number }[]
@@ -99,7 +101,7 @@ export const discoveries: Discovery[] = [
     people: 6,
     knowledge: 20,
     cost: { 木材: 8, 草药: 4 },
-    effect: '鹿群每季额外恢复 3 只',
+    effect: '鹿食水充足时，基础繁殖率增加 4.5 个百分点',
   },
   {
     name: '文字',
@@ -214,18 +216,6 @@ export function requirements(t: Town, d: Discovery): string[] {
   return missing
 }
 
-function habitat(w: World, t: Town) {
-  const counts = Array<number>(9).fill(0)
-  for (let j = Math.max(0, t.y - 5); j <= Math.min(w.map.height - 1, t.y + 5); j++) {
-    for (let i = Math.max(0, t.x - 5); i <= Math.min(w.map.width - 1, t.x + 5); i++)
-      counts[w.map.tiles[j * w.map.width + i]]++
-  }
-  return {
-    forestMax: 24 + 4 * counts[4],
-    herdMax: 18 + counts[4] + Math.floor(counts[3] / 2),
-    rocks: counts[5] + counts[6],
-  }
-}
 export function initEco(w: World, t: Town): Economy {
   const { forestMax, herdMax, rocks } = habitat(w, t)
   // Regional geology extends beyond the village's agricultural catchment.
@@ -245,6 +235,7 @@ export function initEco(w: World, t: Town): Economy {
   }
   return {
     stock,
+    nature: initNature(w, t),
     tech: {},
     units: [],
     assembled: 0,
@@ -343,12 +334,14 @@ function industry(t: Town, workers: number) {
   e.coal -= coal
   s.矿石 += mine
   s.煤炭 += coal
+  e.nature.flow.extraction = mine + coal
   s.石料 = Math.min(reserve, s.石料 + loads)
   if (known(e, '冶炼')) {
     const metal = Math.min(s.矿石, s.木材, loads, Math.max(0, 36 - s.金属))
     s.矿石 -= metal
     s.木材 -= metal
     s.金属 += metal
+    e.nature.flow.foundry = metal
   }
   if (known(e, '蒸汽动力') || known(e, '灵能机')) {
     const parts = Math.min(s.金属, Math.floor(s.能量 / 2), loads, Math.max(0, 20 - s.机件))
@@ -394,11 +387,10 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
   const e = t.eco,
     s = e.stock,
     g = labor.采集
-  const { forestMax, herdMax } = habitat(w, t)
-  e.forestMax = forestMax
-  e.herdMax = herdMax
   retire(t, emit)
+  const fuel = s.煤炭
   const units = dispatch(w, t)
+  const burned = fuel - s.煤炭
   const season = w.tick % 4
   const weather = draw(w, 100)
   const bad = w.setup.climate === '严酷' ? 35 : 13
@@ -417,17 +409,13 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
         ? '风调雨顺'
         : '天候平稳'
   const sky = hazard ? (shield ? 83 : t.drought ? 26 : 54) : weather >= 80 ? 119 : 100
-  e.trees = Math.min(forestMax, e.trees + Math.ceil(forestMax * (hazard ? 0.014 : 0.038)))
-  e.animals = Math.min(herdMax, e.animals + Math.ceil((e.trees + herdMax) / 85) + (known(e, '驯养') ? 3 : 0))
-  const wood = Math.min(e.trees, Math.ceil(g / 3), reserve - s.木材)
-  const hunt = t.food >= 2 * t.pop ? 0 : Math.min(Math.max(0, e.animals - 2), Math.ceil(g / 6))
-  e.trees -= wood
-  e.animals -= hunt
-  s.木材 += wood
+  grow(w, t, labor)
+  const { hunt } = e.nature.flow
   s.纤维 = Math.min(reserve, s.纤维 + Math.ceil(g / 6))
-  s.草药 = Math.min(reserve, s.草药 + Math.ceil((g * e.trees) / forestMax / 9))
+  s.草药 = Math.min(reserve, s.草药 + Math.ceil((g * e.trees) / e.forestMax / 9))
   if (g > 0) s.灵晶 = Math.min(reserve, s.灵晶 + 2 * e.spring)
   industry(t, labor.生产 + units.制造 * 2)
+  settleNature(w, t, labor, emit, burned)
   const base = Math.round(g * 2.5 + labor.生产 * 1.2 + labor.贸易 * 0.3 + labor.守护 * 0.5)
   const farming =
     (known(e, '耕作') ? 135 : 100) + (e.inventions.水车 ? 9 : 0) + (e.sails ? 5 : 0) + variants(e, '石料') * 2
@@ -435,7 +423,9 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
   const field = Math.min((t.capacity * w.setup.limit) / 500, base)
   const climate = [99, 115, 151, 58][season]
   const blessing = t.blessing ? 130 : 100
-  const crops = Math.round((field * farming * climate * t.fertility * sky * blessing) / 1e10)
+  const crops = Math.round(
+    (((field * farming * climate * t.fertility * sky * blessing) / 1e10) * e.nature.multiplier) / 100,
+  )
   t.harvest = crops + hunt * 3 + units.农务 * 5
   t.need = t.pop
   t.food += t.harvest
@@ -443,8 +433,15 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
     `田地基数 ${field}，农法 ${farming}% × 季节 ${climate}% × 肥力 ${t.fertility}% × 天候 ${sky}%` +
     (shield ? '（灵术抵灾）' : '') +
     (t.blessing ? ' × 繁荣 130%' : '') +
+    ` × 生态 ${e.nature.multiplier}%` +
+    (e.nature.flow.conserved ? '（休养山林）' : '') +
     `。田地产粮 ${crops}，狩猎 ${hunt * 3}，机械 ${units.农务 * 5}。`
-  e.gained = Math.round(Math.sqrt(labor.研究)) + units.演算 + (known(e, '文字') ? 1 : 0) + variants(e, '灵晶')
+  e.gained =
+    Math.round(Math.sqrt(labor.研究)) +
+    units.演算 +
+    (known(e, '文字') ? 1 : 0) +
+    variants(e, '灵晶') +
+    e.nature.flow.study
   e.knowledge += e.gained
   e.shipping = Math.ceil(3 * labor.贸易 * (e.credit < 50 ? 0.5 : 1))
 }
@@ -557,6 +554,7 @@ function borrow(w: World, t: Town, bank: Town, g: Good, amount: number, emit: Em
 }
 
 export function trade(w: World, emit: Emit): void {
+  disperse(w, emit)
   for (const t of w.towns) settle(w, t, emit)
   const active = w.towns.filter((t) => t.pop)
   if (active.length < 2) return
@@ -798,6 +796,14 @@ export function checkEco(w: World, t: Town): void {
   integer(e.herdMax, 18, 139)
   integer(e.trees, 0, e.forestMax)
   integer(e.animals, 0, e.herdMax)
+  const n = e.nature
+  for (const v of [n.water, n.soil, n.pollution]) integer(v, 0, 100)
+  integer(n.grass, 0, n.grassMax)
+  integer(n.wolves, 0, n.wolfMax)
+  integer(n.wet, 0, 4)
+  integer(n.multiplier, 40, 110)
+  integer(n.trend.length, 1, 16)
+  for (const v of [n.deerBirth, n.wolfBirth, n.deerDeath, n.wolfDeath]) integer(v, 0, 999)
   integer(e.generated, 0, reserve)
   integer(e.lastTrade, -1, w.nextId - 1)
   integer(e.crisisId, -1, w.nextId - 1)

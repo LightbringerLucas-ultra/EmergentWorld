@@ -77,7 +77,7 @@ describe('居民、家系与行动规划', () => {
     expect(route(p).path.map((x) => x.name)).toEqual(['休整', '观察', '试验', '整理发现'])
     p.wealth = 4
     assign()
-    expect(route(p).path[0].name).toBe('动用家产')
+    expect(route(p).path[0].name).toBe('有偿休整')
     expect(effort(p)).toBeGreaterThan(base)
     advance(w, t, 1)
     expect(p.wealth).toBe(0)

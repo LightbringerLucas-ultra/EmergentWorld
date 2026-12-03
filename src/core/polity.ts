@@ -4,7 +4,9 @@ import { maxTowns, type World, type Town, type Emit } from './types'
 import { nations, distance, support, succession } from './nations'
 export { unionName } from './names'
 
+import { initialCouncil, choose, assembly, type Council } from './council'
 export interface Polity {
+  council: Council
   system: string
   leader: number | null
   name: string
@@ -47,6 +49,7 @@ const clamp = (n: number, min = 0, max = 100) => Math.min(max, Math.max(min, n))
 export function initPolity(w: World, t: Town): Polity {
   const cult = ['山灵', '河神', '树灵', '日神'][draw(w, 4)]
   return {
+    council: initialCouncil(),
     system: '氏族',
     leader: null,
     name: '未推举',
@@ -89,7 +92,9 @@ export function initPolity(w: World, t: Town): Polity {
 function elect(w: World, t: Town) {
   const p = t.polity
   let winner = null,
-    best = -1
+    best = -1,
+    runner = null,
+    second = -1
   for (const r of t.people.alive) {
     if (r.age < 64) continue
     const [work, invent, learn, social, valor] = r.traits
@@ -104,10 +109,16 @@ function elect(w: World, t: Town) {
               ? r.age + social
               : work + social
     if (score > best) {
+      runner = winner
+      second = best
       best = score
       winner = r
+    } else if (score > second) {
+      runner = r
+      second = score
     }
   }
+  winner = choose(winner, runner, t)
   p.leader = winner?.id ?? null
   p.name = winner?.name ?? '暂无成年候选人'
   p.since = w.tick
@@ -434,6 +445,7 @@ export function politics(w: World, emit: Emit) {
   for (const t of active) {
     society(w, t, emit)
     govern(w, t, emit)
+    assembly(w, t, emit)
   }
   nations(w, emit)
   for (const a of active) for (const b of active) if (b.id > a.id) meet(w, a, b, emit)

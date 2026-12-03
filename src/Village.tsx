@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ChevronLeft, ChevronRight, X, User, Footprints } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, X, User, Footprints, Leaf } from 'lucide-react'
+import { conditions } from './map/environment'
 import { eras, type Town, type World, type Action, type Job } from './core/types'
 import { jobs, type Person } from './core/people'
 import { places } from './map/grounds'
@@ -14,12 +15,14 @@ export function Village({
   apply,
   inspect,
   exit,
+  eco,
 }: {
   w: World
   t: Town
   apply: (a: Action) => void
   inspect: (person: number) => void
   exit: () => void
+  eco?: () => void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [driverId, drive] = useState<number>()
@@ -32,6 +35,7 @@ export function Village({
   const site = focus && 'site' in focus ? focus.site : -1
   const chosen = focus && 'person' in focus ? alive.find((p) => p.id === focus.person) : undefined
   const state = places(t)
+  const env = conditions(t)
   const capacity = 26
   const n = Math.max(1, Math.ceil(alive.length / capacity)),
     page = Math.min(n - 1, sheet)
@@ -142,6 +146,12 @@ export function Village({
           </>
         )}
       </div>
+      {eco && (
+        <button className="vweather" onClick={eco} title="查看生态详情" style={{ color: env.color }}>
+          <Leaf />
+          {t.site} · {env.label}
+        </button>
+      )}
       {(chosen || site >= 0) && (
         <div className="vpanel">
           <button className="vclose" title="收起" onClick={() => select(null)}>
@@ -156,7 +166,7 @@ export function Village({
               <div>
                 {chosen.species} · {Math.floor(chosen.age / 4)} 岁 · {activity(chosen)}
               </div>
-              {chosen.age >= 64 && <small>本季计划前往{state[intention(chosen).site][0]}</small>}
+              {chosen.age >= 64 && <small>本季计划前往{state[intention(chosen, t).site][0]}</small>}
               <small>{chosen.memories.at(-1)?.[1]}</small>
               <div className="vrow">
                 <button onClick={() => inspect(chosen.id)}>
@@ -176,9 +186,7 @@ export function Village({
                     {(['相助', '结友', '切磋'] as const).map((power, i) => (
                       <button
                         key={power}
-                        title={
-                          ['赠送至多 5 点家产', '取代双方当前的互助伙伴', '同业各用 15 专注，提升技能'][i]
-                        }
+                        title={['赠送至多 5 铜币', '取代双方当前的互助伙伴', '同业各用 15 专注，提升技能'][i]}
                         onClick={() => apply({ power, person: driver.id, target: chosen.id, town: t.id })}
                       >
                         {power}
@@ -216,6 +224,12 @@ export function Village({
               <b>{state[site][0]}</b>
               <div>{state[site][1]}</div>
               <div>{state[site][2]}</div>
+              {eco && (site === 0 || site === 7 || site >= 9) && (
+                <button onClick={eco}>
+                  <Leaf />
+                  生态详情
+                </button>
+              )}
               {site < 5 && (
                 <>
                   <small>
@@ -257,9 +271,7 @@ export function Village({
         ) : (
           <span>
             {hint ||
-              (!t.pop
-                ? '此处暂无居民'
-                : '点击居民附身 · 点击建筑查看资源' + (n > 1 ? ' · 居民分组展示' : ''))}
+              (!t.pop ? '此处暂无居民' : '点击居民、建筑或动物查看' + (n > 1 ? ' · 居民分组展示' : ''))}
           </span>
         )}
       </div>

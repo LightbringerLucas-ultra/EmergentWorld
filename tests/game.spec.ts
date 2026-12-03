@@ -56,7 +56,7 @@ test('条件快进、外交、音效与地图干预', async ({ page: p }) => {
   await button(p, '开启音效').click()
   await button(p, '关闭音效').click()
   await button(p, '下一突破').click()
-  await expect(p.getByTestId('tick')).toHaveText('9')
+  await expect(p.getByTestId('tick')).toHaveText('8')
   await expect(p.locator('.detail')).toContainText('农业')
   await button(p, '外交').click()
   await expect(button(p, '外交')).toHaveAttribute('aria-pressed', 'true')
@@ -69,7 +69,7 @@ test('条件快进、外交、音效与地图干预', async ({ page: p }) => {
   await expect(p.locator('.notice')).toContainText('转换')
   await button(p, '关闭').click()
   const w = await snapshot(p)
-  expect(w.actions[0]).toMatchObject({ power: '造山', tick: 9 })
+  expect(w.actions[0]).toMatchObject({ power: '造山', tick: 8 })
 })
 test('地图、交互、时钟与新世界', async ({ page: p }) => {
   await p.goto(file)

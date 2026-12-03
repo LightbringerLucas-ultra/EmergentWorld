@@ -9,6 +9,9 @@ const columns = [
   'age',
   'phase',
   'wealth',
+  'claim',
+  'earned',
+  'spent',
   'hunger',
   'health',
   'skill',
@@ -26,8 +29,11 @@ const columns = [
 type Static =
   'name' | 'sex' | 'species' | 'mother' | 'father' | 'generation' | 'clan' | 'traits' | 'life' | 'tolerance'
 // A new resident field must be explicitly classified here before shipping.
-type Unclassified = Exclude<keyof Person, Static | (typeof columns)[number] | 'id' | 'job' | 'memories'>
-const stride: [Unclassified] extends [never] ? number : never = 2 + columns.length
+type Unclassified = Exclude<
+  keyof Person,
+  Static | (typeof columns)[number] | 'id' | 'job' | 'memories' | 'journal'
+>
+const stride: [Unclassified] extends [never] ? number : never = 3 + columns.length
 
 export function seasonStart(w: World) {
   return {
@@ -44,6 +50,7 @@ type TownDelta = {
   fields: Omit<Town, 'people'>
   stats: Omit<People, 'alive' | 'dead' | 'clans'>
   rows: Int32Array<ArrayBuffer>
+  ledger: Int32Array<ArrayBuffer>
   newcomers: Person[]
   memories: Record<number, Person['memories']>
   deaths: People['dead']
@@ -74,7 +81,15 @@ export function packSeason(w: World, start: SeasonDelta['start']): SeasonDelta {
   const updates = towns.map((t): TownDelta => {
     const { people, ...fields } = t
     const { alive, dead, clans: _, ...stats } = people
-    const rows = new Int32Array(alive.length * stride)
+    // Two views of a single transferred buffer avoid cloning thousands of
+    // small journal arrays on annual settlement. An unchanged book costs no
+    // payload. The final column stores a one-based offset into the ledger.
+    let entries = 0
+    for (const p of alive) if (p.journal[p.journal.length - 4] === w.tick) entries += 1 + p.journal.length
+    const data = new Int32Array(alive.length * stride + entries)
+    const rows = data.subarray(0, alive.length * stride)
+    const ledger = data.subarray(alive.length * stride)
+    let cursor = 0
     const newcomers: Person[] = []
     const memories: TownDelta['memories'] = {}
     let offset = 0
@@ -86,6 +101,12 @@ export function packSeason(w: World, start: SeasonDelta['start']): SeasonDelta {
       } else {
         rows[offset + 1] = jobs.indexOf(p.job)
         for (let i = 0; i < columns.length; i++) rows[offset + 2 + i] = p[columns[i]]
+        if (p.journal[p.journal.length - 4] === w.tick) {
+          rows[offset + stride - 1] = cursor + 1
+          ledger[cursor++] = p.journal.length
+          ledger.set(p.journal, cursor)
+          cursor += p.journal.length
+        }
         if (p.memories.at(-1)?.[0] === w.tick) {
           memories[p.id] = p.memories
           if (towns[p.clan % idStride].people.clans[p.clan].firstMaster) touch(p.clan)
@@ -100,6 +121,7 @@ export function packSeason(w: World, start: SeasonDelta['start']): SeasonDelta {
       fields,
       stats,
       rows,
+      ledger,
       newcomers,
       memories,
       deaths: dead.slice(first),
@@ -146,7 +168,7 @@ export function unpackSeason(prev: World, delta: SeasonDelta): World {
     return index.get(id)
   }
   const towns = delta.towns.map(
-    ({ founded, fields, stats, rows, newcomers, memories, deaths, deadCount }, i) => {
+    ({ founded, fields, stats, rows, ledger, newcomers, memories, deaths, deadCount }, i) => {
       if (founded) return founded
       const old = prev.towns[i]
       const pool = old.people
@@ -172,6 +194,8 @@ export function unpackSeason(prev: World, delta: SeasonDelta): World {
         p.job = jobs[rows[offset + 1]]
         for (let j = 0; j < columns.length; j++) p[columns[j]] = rows[offset + 2 + j]
         p.memories = memories[id] ?? prior.memories
+        const cursor = rows[offset + stride - 1]
+        if (cursor) p.journal = Array.from(ledger.subarray(cursor, cursor + ledger[cursor - 1]))
         alive.push(p)
       }
       const changes = delta.clans[i]

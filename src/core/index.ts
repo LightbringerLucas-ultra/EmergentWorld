@@ -1,3 +1,8 @@
+import { initNature, ecoPower } from './ecology'
+import { initialCouncil } from './council'
+import { upgradePeople } from './people'
+import { replay as oldReplay } from '../frozen/v11'
+import { encode as oldEncode } from '../frozen/v11/rules'
 import { maxTowns } from './types'
 import { succession } from './nations'
 import { migrate } from './migration'
@@ -76,7 +81,7 @@ export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
   check(['混居', '分居', '人类', '森灵'].includes(species) && [1, 20, 80].includes(pace))
   const w: World = {
     seed,
-    version: 3,
+    version: 4,
     moves: [],
     tick: 0,
     rng: hash(seed),
@@ -189,6 +194,8 @@ export function step(w: World) {
         last >= begin ? last : -1,
         w.catalysts[t.id],
         t.polity.anchor,
+        t.polity.council.anchor,
+        t.eco.nature.anchor,
         t.polity.crisis,
         t.eco.inventions.水车?.id ?? -1,
         t.eco.tech.耕作 ?? -1,
@@ -219,6 +226,12 @@ export function intervene(w: World, action: Action) {
   const altered: [number, number][] = []
   let note = ''
   switch (power) {
+    case '祈雨':
+    case '净化':
+    case '放鹿':
+    case '引狼':
+      note = ecoPower(w, t, power)
+      break
     case '赐粮': {
       const amount = Math.max(15, t.pop)
       t.food += amount
@@ -321,12 +334,35 @@ export function intervene(w: World, action: Action) {
 
 /** Only called with a separate snapshot obtained from our own IndexedDB, never JSON uploads. */
 export function resumeLocal(data: unknown, w: World): World | undefined {
-  if (w.version !== 3 || JSON.stringify(encode(w)) !== JSON.stringify(data)) return undefined
+  if (w.version !== 4 || JSON.stringify(encode(w)) !== JSON.stringify(data)) return undefined
+  return w
+}
+function upgrade(data: unknown, target?: number, progress?: (n: number) => void) {
+  const old = oldReplay(data, target, progress)
+  const source = structuredClone(oldEncode(old))
+  const w = old as unknown as World
+  w.version = 4
+  w.source = source
+  for (const t of w.towns) {
+    t.polity.council = initialCouncil()
+    t.eco.nature = initNature(w, t)
+    upgradePeople(w, t)
+  }
+  const begin = w.nextId
+  recorder(w)(
+    w.towns[0],
+    '接续',
+    '世界进入 1.2 规则',
+    '旧历保留至本季，从这里初始化生态、居民铜币和地方议政。',
+    true,
+  )
+  flush(w, begin)
   return w
 }
 export function replay(data: unknown, target?: number, progress?: (n: number) => void): World {
   const f = data as RecordFile
-  check(f?.version === 3, '存档规则版本不兼容，请用生成它的 1.0 或阶段 1 游戏打开。')
+  if ((data as { version: number })?.version === 3) return upgrade(data, target, progress)
+  check(f?.version === 4, '存档规则版本不兼容，请用生成它的 1.0 或阶段 1 游戏打开。')
   check(typeof f.seed === 'string' && f.setup && Number.isInteger(f.tick) && f.tick >= 0 && f.tick <= maxTick)
   if (target === undefined) {
     check(
@@ -361,8 +397,22 @@ export function replay(data: unknown, target?: number, progress?: (n: number) =>
     check(a && Number.isInteger(a.tick) && a.tick >= previous && a.tick <= f.tick)
     previous = a.tick
   }
-  const w = create(f.seed, f.setup)
-  let i = 0
+  if (f.source !== undefined) {
+    check(
+      f.source?.version === 3 &&
+        f.tick >= f.source.tick &&
+        f.seed === f.source.seed &&
+        JSON.stringify(f.setup) === JSON.stringify(f.source.setup) &&
+        Array.isArray(f.source.actions) &&
+        JSON.stringify(f.actions.slice(0, f.source.actions.length)) === JSON.stringify(f.source.actions),
+    )
+    check(!f.actions[f.source.actions.length] || f.actions[f.source.actions.length].tick >= f.source.tick)
+    if (end < f.source.tick) return upgrade(f.source, end, progress)
+  }
+  const w = f.source
+    ? upgrade(f.source, undefined, (n) => progress?.(Math.floor((n * f.source!.tick) / Math.max(1, end))))
+    : create(f.seed, f.setup)
+  let i = w.actions.length
   for (;;) {
     while (f.actions[i]?.tick === w.tick) intervene(w, f.actions[i++])
     if (w.tick === end) break

@@ -7,7 +7,7 @@ export interface Save {
 }
 async function access<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>) {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open('emergent-world-v3', 2)
+    const req = indexedDB.open('emergent-world-v4', 2)
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains('worlds'))
         req.result.createObjectStore('worlds', { keyPath: 'id', autoIncrement: true })

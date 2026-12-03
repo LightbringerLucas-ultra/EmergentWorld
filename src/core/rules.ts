@@ -3,6 +3,10 @@ import type { Setup, Power, Action, World } from './types'
 export const defaults: Setup = { limit: 1000, start: 100, climate: '温和', magic: true, faith: false }
 export const costs: Record<Power, number> = {
   赐粮: 10,
+  祈雨: 16,
+  放鹿: 12,
+  引狼: 12,
+  净化: 22,
   干旱: 20,
   繁荣: 25,
   迁入: 15,
@@ -76,11 +80,18 @@ export function summary(w: World) {
     machines: t.machines,
     system: t.polity.system,
     cash: t.eco.cash,
+    loyalty: t.polity.loyalty,
+    departures: t.departures,
+    arrivals: t.arrivals,
+    water: t.eco.nature.water,
+    pollution: t.eco.nature.pollution,
+    bank: t.people.bank,
   }))
 }
 export function recipe(w: World) {
   return {
     version: w.version,
+    ...(w.source ? { source: w.source } : {}),
     seed: w.seed,
     tick: w.tick,
     setup: w.setup,

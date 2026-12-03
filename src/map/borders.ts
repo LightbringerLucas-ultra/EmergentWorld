@@ -1,6 +1,7 @@
 import { territory, reach } from '../core/territory'
 import type { World } from '../core/types'
 import { colors, cellSize, surface } from './draw'
+import { conditions } from './environment'
 
 // Clockwise tile edges form closed rings (including lake and enclave holes).
 export function boundaries(nation: Int16Array, width: number) {
@@ -47,10 +48,11 @@ export function borders() {
     signature = ''
   let owner = new Int16Array(0) as Int16Array
   const canvas = surface(1, 1)
-  return (w: World, selected: number | null) => {
+  return (w: World, selected: number | null, ecology = false) => {
     const state = w.towns.map((t) => [t.x, t.y, t.polity.nation, reach(t)].join('.')).join('/')
-    const active = selected === null ? -1 : (w.towns[selected]?.polity.nation ?? -1)
-    const key = state + ':' + active
+    const palette = ecology ? w.towns.map((t) => conditions(t).color) : colors
+    const active = selected === null ? -1 : ecology ? selected : (w.towns[selected]?.polity.nation ?? -1)
+    const key = state + ':' + active + (ecology ? palette.join('') : '')
     if (w.map !== map || signature !== key) {
       signature = key
       const { width, height } = w.map,
@@ -62,7 +64,7 @@ export function borders() {
         map = w.map
       }
       owner = territory(w)
-      const overlay = owner.map((id) => (id < 0 ? -1 : w.towns[id].polity.nation))
+      const overlay = ecology ? owner : owner.map((id) => (id < 0 ? -1 : w.towns[id].polity.nation))
       const paths: [number, Path2D][] = []
       for (const [id, contours] of boundaries(overlay, width)) {
         const path = new Path2D()
@@ -83,7 +85,7 @@ export function borders() {
       }
       canvas.clearRect(0, 0, width * T, height * T)
       for (const [id, path] of paths) {
-        canvas.fillStyle = colors[id] + (active < 0 ? '7a' : active === id ? '98' : '53')
+        canvas.fillStyle = palette[id] + (active < 0 ? '7a' : active === id ? '98' : '53')
         canvas.fill(path, 'evenodd')
         canvas.lineWidth = 7
         canvas.strokeStyle = '#111a30da'
@@ -93,7 +95,7 @@ export function borders() {
         canvas.save()
         canvas.clip(path, 'evenodd')
         canvas.lineWidth = active === id ? 10 : 7
-        canvas.strokeStyle = colors[id]
+        canvas.strokeStyle = palette[id]
         canvas.stroke(path)
         canvas.restore()
       }

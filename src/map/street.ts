@@ -2,7 +2,10 @@ import type { Town } from '../core/types'
 import type { Person } from '../core/people'
 import { places, ground, life } from './grounds'
 import { intention, activity } from './activity'
-import { pathTo, nearest, hubs, walk, walkable, visible, type Point, distance, clamp } from './walking'
+import { network, districts, walk, type Point, distance, clamp } from './walking'
+import { conditions } from './environment'
+import { weather, homes, wetSite } from './biome'
+import { herd, animal, type Animal } from './wildlife'
 import { pen } from './draw'
 import { personSprite } from './resident'
 
@@ -47,21 +50,44 @@ export function street(
   let decor: HTMLCanvasElement | undefined,
     iteration = ''
   const groundCache = new Map<string, HTMLCanvasElement>()
+  let pack: Animal[] = [],
+    hubs = districts(state().seed, state().t)
+  let { pathTo, nearest, walkable, visible } = network(hubs),
+    streets = ''
   const present = (i: number) =>
-    i === 7 ? state().t.eco.animals > 0 : i === 8 ? state().t.machines > 0 : true
+    i === 7
+      ? state().t.eco.animals > 0
+      : i === 8
+        ? state().t.machines > 0
+        : i === 11
+          ? state().t.eco.nature.wolves > 0
+          : true
   let labels: string[][] = [],
     lastTown: Town | undefined
+  function beastAt(pt: Point) {
+    return pack
+      .slice()
+      .reverse()
+      .find((a) => Math.abs(a.x - pt.x) < 11 && pt.y > a.y - 19 && pt.y < a.y + 3)
+  }
   function hit(pt: Point): Focus {
     const target = { x: pt.x, y: pt.y + 6 }
     const actor = Array.from(map.values()).sort((a, b) => distance(target, a) - distance(target, b))[0]
     if (actor && distance(target, actor) < 10) return { person: actor.person.id }
+    const beast = beastAt(pt)
+    if (beast) return { site: beast.site }
     const i = hubs.findIndex((h, i) => {
-      if (!present(i)) return false
+      if (!present(i) || i >= 11 || i === 7) return false
       const height = i < 5 ? 50 + 23 / z : [18, 33, 36, 21, 23, 17][i - 5]
       const half = i < 5 ? 26 : i === 6 ? 20 : 16
       return Math.abs(pt.x - h.x) < half && pt.y > h.y - height && pt.y < h.y + (i === 7 ? 12 : 4)
     })
     if (i >= 0) return { site: i }
+    const t = state().t
+    if (wetSite(t) ? pt.y > 88 && (t.site === '海湾' || pt.y < 150) : distance(pt, hubs[14]) < 19)
+      return { site: 14 }
+    if (pt.x < -120 && pt.x > -201 && pt.y > 12 && pt.y < 86) return { site: 13 }
+    if (Math.abs(pt.x) > 168 || pt.y < -85) return { site: 12 }
     return null
   }
   function nearby() {
@@ -111,9 +137,23 @@ export function street(
       canvas.width = Math.round(W * scale)
       canvas.height = Math.round(H * scale)
     }
-    z = Math.max(Math.min(W / 352, (H - 76) / 199), W / 1190, H / 548)
+    z = Math.max(Math.min(W / 394, (H - 67) / 236), W / 1190, H / 548)
     left = W / 2
-    top = H / 2 + 6 * z
+    top = H / 2 - 4 * z
+    const grid = seed + ':' + t.id + ':' + t.era + ':' + t.site
+    if (grid !== streets) {
+      streets = grid
+      hubs = districts(seed, t)
+      ;({ pathTo, nearest, walkable, visible } = network(hubs))
+      dest = null
+      for (const pl of map.values()) {
+        Object.assign(pl, nearest(pl))
+        pl.path = []
+        pl.goal = null
+      }
+    }
+    const env = conditions(t),
+      n = t.eco.nature
     const density = t.eco.trees === 0 ? 0 : t.eco.trees < t.eco.forestMax * 0.5 ? 1 : 2
     const key = [
       seed,
@@ -125,6 +165,11 @@ export function street(
       t.eco.tech.灵术,
       t.eco.tech.耕作,
       density,
+      homes(t),
+      env.dry,
+      env.smog,
+      env.poor,
+      Math.ceil((n.grass * 4) / Math.max(n.grassMax, 1)),
     ].join(':')
     if (key !== iteration) {
       labels = places(t)
@@ -139,14 +184,16 @@ export function street(
     ctx.imageSmoothingEnabled = false
     ctx.drawImage(decor!, -600, -280)
     life(ctx, t, time)
+    pack = herd(t, time)
+    for (const a of pack) animal(ctx, a, !!focus && 'site' in focus && focus.site === a.site)
     const actors = new Map<number, Actor>()
     const spots: Point[] = []
     shown.forEach((person) => {
       const id = person.id,
         k = Math.floor(id / 32)
-      const mind = intention(person),
+      const mind = intention(person, t),
         h = hubs[mind.site]
-      const u = h.x + (mind.site === 7 ? 28 : 0),
+      const u = h.x + (mind.site === 7 ? 34 : 0),
         v = h.y + 11
       let place = nearest({ x: u, y: v })
       // Spread work crews around the target station without losing stable IDs.
@@ -215,7 +262,7 @@ export function street(
     map = actors
     const hover = pointer ? hit(pointer) : null
     canvas.style.cursor = hover ? 'pointer' : driver ? 'crosshair' : 'default'
-    const { o, p, r } = pen(ctx)
+    const { o, p } = pen(ctx)
     if (dest) {
       o('#fff1af', dest.x, dest.y, 4, 2)
       o('#836252', dest.x, dest.y, 2, 1)
@@ -253,12 +300,7 @@ export function street(
       personSprite(ctx, person, moving || work ? 1 + (Math.floor(time * 6 + id) % 2) : 0, back, work)
       ctx.restore()
     }
-    if (season === 3) {
-      for (let i = 0; i < 115; i++) {
-        const x = ((i * 821) % 530) - 265 + Math.sin(time + i) * 4
-        r('#ffffffa0', x, ((time * 30 + i * 233) % 295) - 145, 2, 2)
-      }
-    }
+    weather(ctx, t, time, season)
     ctx.setTransform(scale, 0, 0, scale, 0, 0)
     function tag(x: number, y: number, label: string, bright: boolean) {
       ctx.font = '600 12px "Microsoft YaHei",sans-serif'
@@ -278,7 +320,13 @@ export function street(
       ctx.fillText(label, X, Y - 10)
     }
     labels.forEach(([name], i) => {
-      const { x, y } = hubs[i]
+      const pointing = hover && 'site' in hover && hover.site === i
+      const { x, y } = i >= 11 && pointing && pointer ? pointer : hubs[i]
+      const a = pointing && pointer ? beastAt(pointer) : null
+      if (a) {
+        tag(a.x, a.y - 18, name + ' · ' + a.action, true)
+        return
+      }
       const active = Boolean(
         (focus && 'site' in focus && focus.site === i) || (hover && 'site' in hover && hover.site === i),
       )

@@ -1,3 +1,5 @@
+import { policies } from './core/council'
+import { Coins } from 'lucide-react'
 import { useState, useMemo } from 'react'
 import {
   Clock,
@@ -35,6 +37,8 @@ export const sections = {
   village: { label: '小镇', title: '进入小镇', icon: House },
   miracles: { label: '神迹', title: '创世干预', icon: Sparkles },
   economy: { label: '科技', title: '科技与经济', icon: FlaskConical },
+  ecology: { label: '生态', title: '生态与收成', icon: Trees },
+  households: { label: '民生', title: '家庭账本', icon: Coins },
   people: { label: '人物', title: '居民档案', icon: Users },
   polity: { label: '国家', title: '国家与迁徙', icon: Landmark },
   history: { label: '历史', title: '世界纪事', icon: ScrollText },
@@ -148,6 +152,42 @@ export function Politics({ w, t, inspect }: Props & { inspect: (id: number) => v
           <p>信仰强度 {p.zeal} / 100</p>
         </section>
       </div>
+      {p.council.leaderVote && <p>首领选票 · {p.council.leaderVote}</p>}
+      <h3>居民表决 · {p.council.policy || '待春季集会'}</h3>
+      {p.council.tick >= 0 && (
+        <>
+          <p>
+            {date(p.council.tick)}　{p.council.tally.reduce((s, v) => s + v, 0)} 名成年居民投票。
+            {p.council.effect}
+          </p>
+          <div className="cards">
+            {policies.map((k, i) => (
+              <section key={k}>
+                <small>{k}</small>
+                <b style={{ color: p.council.policy === k ? 'var(--mint)' : undefined }}>
+                  {p.council.tally[i]} 票
+                </b>
+                <p>{['限猎并减少污染', '提高民生救济', '用纤维换知识', '增加开拓筹备'][i]}</p>
+              </section>
+            ))}
+          </div>
+          <details>
+            <summary>查看当届选票示例</summary>
+            {policies.map(
+              (k, i) =>
+                p.council.samples[i] && (
+                  <p key={k}>
+                    {k} · {p.council.samples[i]}
+                  </p>
+                ),
+            )}
+          </details>
+        </>
+      )}
+      <p>
+        每八年表决。居民结合性格、家族偏好、职业、生计和环境投票。票数并列时优先延续旧政，其次按列出顺序。地方与首都施政不同，效忠目标降低
+        5 点。
+      </p>
       <p>{p.effect}。每年春季评估政体和外交。缺粮削弱凝聚力，贸易与共同信仰有利于结盟。</p>
       <p>
         疫病压力 {p.risk}/100 · 水分压力 {p.strain}/100 · 自主迁入 {t.arrivals}{' '}
@@ -205,6 +245,10 @@ const miracles = [
   ['造陆', LandPlot, '铺设平地'],
   ['造山', Mountain, '隆起山地'],
   ['水域', Waves, '开辟浅水'],
+  ['祈雨', CloudSun, '结束旱期并补水'],
+  ['放鹿', Trees, '补充本地鹿群'],
+  ['引狼', Trees, '引入捕食者'],
+  ['净化', Waves, '减少污染并恢复地力'],
   ['赐粮', Wheat, '补充一季口粮'],
   ['繁荣', CloudSun, '八季增产'],
   ['迁入', PersonStanding, '最多迁入十人'],
@@ -556,6 +600,18 @@ export function Lab({
 }) {
   const [target, set] = useState(Math.max(0, w.tick - 40)),
     [which, choose] = useState<number>()
+  const [metrics, changeMetrics] = useState(0)
+  const groups = [
+    ['人口', '存粮', '机械生命'],
+    ['迁入', '迁出', '效忠'],
+    ['水分', '污染', '公账铜币'],
+  ]
+  const metricsKeys = [
+    ['pop', 'food', 'machines'],
+    ['arrivals', 'departures', 'loyalty'],
+    ['water', 'pollution', 'bank'],
+  ] as const
+  const present = summary(w)
   const compare = files.find((s) => s.id === which) ?? files[0]
   return (
     <div className="observe">
@@ -600,6 +656,13 @@ export function Lab({
         </button>
       </div>
       <h3>存档对照</h3>
+      {compare && (
+        <select aria-label="比较指标" value={metrics} onChange={(e) => changeMetrics(Number(e.target.value))}>
+          <option value={0}>人口与资源</option>
+          <option value={1}>迁徙与效忠</option>
+          <option value={2}>生态与民生</option>
+        </select>
+      )}
       <div className="line">
         <button disabled={busy} onClick={save}>
           保存对照点
@@ -625,14 +688,14 @@ export function Lab({
           <table>
             <thead>
               <tr>
-                {['聚落', '首都', '时代', '人口', '存粮', '机械生命'].map((k) => (
+                {['聚落', '首都', '时代', ...groups[metrics]].map((k) => (
                   <th key={k}>{k}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {names.slice(0, Math.max(w.towns.length, compare.world.summary.length)).map((name, i) => {
-                const t = summary(w)[i]
+                const t = present[i]
                 const b = compare.world.summary[i]
                 return (
                   <tr key={i}>
@@ -646,7 +709,7 @@ export function Lab({
                     <td>
                       {t ? eras[t.era] : '—'} / {b ? eras[b.era] : '—'}
                     </td>
-                    {(['pop', 'food', 'machines'] as const).map((k) => (
+                    {metricsKeys[metrics].map((k) => (
                       <td key={k}>
                         {t?.[k] ?? '—'} / {b?.[k] ?? '—'}
                       </td>

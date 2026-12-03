@@ -37,6 +37,10 @@ export interface Town extends Base {
 export type Job = '采集' | '生产' | '研究' | '贸易' | '守护'
 export type Labor = Record<Job, number> // effective worker counts
 export type Power =
+  | '放鹿'
+  | '祈雨'
+  | '引狼'
+  | '净化'
   | '赐粮'
   | '干旱'
   | '繁荣'
@@ -84,7 +88,8 @@ export interface Log {
   parents: number[]
 }
 export interface World {
-  version: 3
+  version: 4
+  source?: import('../frozen/v11/rules').RecordFile
   moves: Move[]
   seed: string
   tick: number

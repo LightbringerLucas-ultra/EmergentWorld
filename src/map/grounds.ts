@@ -4,10 +4,13 @@ import { building } from './building'
 import { neonGround, beacon } from './neon'
 
 import { sail, oldSquare } from './historic'
-import { hubs } from './walking'
+import { districts } from './walking'
+import { conditions } from './environment'
+import { homes, outskirts, waters, wetSite } from './biome'
 export function places(t: Town) {
   const e = t.eco,
-    s = e.stock
+    s = e.stock,
+    n = e.nature
   const has = (k: string) => e.tech[k] !== undefined
   return [
     [
@@ -42,7 +45,7 @@ export function places(t: Town) {
     [
       '鹿群',
       '现存 ' + e.animals + ' 只 · 容量 ' + e.herdMax + ' 只',
-      has('驯养') ? '已掌握驯养' : '依靠自然繁殖',
+      '本季吃草 ' + n.flow.grazed + ' 份 · 居民猎鹿 ' + n.flow.hunt + ' 只',
     ],
     [
       '机械',
@@ -58,16 +61,32 @@ export function places(t: Town) {
       '矿脉余量 ' + e.ore + ' · 煤层余量 ' + e.coal,
     ],
     ['粮仓', '储粮 ' + t.food + ' · 本季需求 ' + t.need, e.foodNote || '尚未结算'],
+    ['狼群', '现存 ' + n.wolves + ' 匹 · 容量 ' + n.wolfMax + ' 匹', '本季捕鹿 ' + n.flow.predation + ' 只'],
+    ['林地', '林木 ' + e.trees + ' / ' + e.forestMax, '土壤水分 ' + n.water + ' · 污染 ' + n.pollution],
+    ['草地', '草料 ' + n.grass + ' / ' + n.grassMax, '本季鹿群采食 ' + n.flow.grazed + ' 份'],
+    [
+      t.site === '海湾' ? '海湾' : t.site === '河谷' ? '河岸' : '水井',
+      t.weather + ' · 土壤水分 ' + n.water,
+      '地力 ' + n.soil + ' · 田地产量系数 ' + n.multiplier + '%',
+    ],
   ]
 }
 export function ground(t: Town, seed: string, season: number, treeLevel: number) {
+  const hubs = districts(seed, t)
+  const { dry, poor } = conditions(t)
   const c = surface(1200, 560)
   c.translate(600, 280)
   const { r, o, p } = pen(c),
     hue = t.pop ? t.polity.nation : t.id,
     rand = rng(seed + t.id),
     snow = season === 3
-  const grass = ['#92be60', '#77ad58', '#b9b257', '#d5e1da'][season]
+  const grass = snow
+    ? '#d5e1da'
+    : dry
+      ? '#d8a363'
+      : poor
+        ? '#ae995c'
+        : (t.site === '林间' ? ['#75b869', '#63984b', '#b19c53'] : ['#92be60', '#77ad58', '#b9b257'])[season]
   r(grass, -600, -280, 1200, 560)
   for (let j = 0; j < 170; j++)
     o(
@@ -82,7 +101,7 @@ export function ground(t: Town, seed: string, season: number, treeLevel: number)
       y = Math.round(rand() * 520 - 260)
     r(snow ? '#afbdcc' : '#43683c60', x, y, 2, 1)
     r('#ffffb256', x + 1, y - 1, rand() * 5 + 1, 1)
-    if (!snow && rand() < 0.09) {
+    if (!snow && rand() < (dry ? 0.01 : 0.09)) {
       r('#487742', x, y - 2, 1, 3)
       r(['#f79a70', '#fbec86', '#fff1db'][j % 3], x - 1, y - 3, 3, 2)
     }
@@ -98,7 +117,7 @@ export function ground(t: Town, seed: string, season: number, treeLevel: number)
         else o(snow ? '#d1cabe' : '#e8c57f', a, b, span - 2 + rand() * 3, span * 0.6 + rand() * 2)
       }
   }
-  path(-450, -5, 450, -3, 12)
+  if (t.site !== '林间') path(-450, -5, 450, -3, 12)
   path(-30, 250, 4, 12, 10)
   for (const { x, y } of hubs.slice(0, 6)) path(0, 15, x, y + 3, 13)
   path(133, 2, 145, 58, 9)
@@ -122,45 +141,35 @@ export function ground(t: Town, seed: string, season: number, treeLevel: number)
     r('#795034', -88, -56, 44, 24)
     for (let x = -87; x < -46; x += 6) {
       r('#ad723f', x, -56, 5, 24)
-      for (let y = -54; y < -31 && !snow; y += 4) {
+      for (let y = -54; y < -31 && !snow; y += dry ? 9 : poor ? 6 : 4) {
         r(season === 2 ? '#deb052' : '#4e752f', x + 1, y - 5, 3, 7)
         r(season === 2 ? '#fee479' : '#a7c847', x, y - 4, 3, 2)
         r('#f0dc70', x + 2, y - 5, 1, 2)
       }
     }
   }
-  const river = t.site === '河谷' || t.site === '海湾'
-  if (river) {
-    for (let x = -600; x < 600; x += 2) {
-      const y = 97 + Math.sin(x / 38) * 6 + Math.cos(x / 9) * 2 + rand() * 2
-      r('#907955', x, y, 2, 44)
-      r('#adf0db', x, y + 2, 2, 40)
-      r('#42b6bc', x, y + 4, 2, 37)
-      r('#2286a6', x, y + 10, 2, 26)
-    }
-    for (let i = 0; i < 340; i++) r('#a7ebee92', rand() * 1160 - 580, rand() * 23 + 109, rand() * 12 + 3, 1)
-    r('#543d40', -25, 91, 27, 57)
-    for (let i = 0; i < 14; i++) r(i % 3 ? '#be7947' : '#dd9f61', -23, 91 + i * 4, 23, 3)
-    for (const x of [-25, 0]) r('#ffd298', x, 91, 2, 57)
-  }
+  const river = wetSite(t)
+  waters(c, t, seed)
   for (let y = -274; y < 260; y += 4)
     for (let x = -575; x < 575; x += 8) {
       const a = x + rand() * 8
       if (
         (Math.abs(a) < 166 && y > -79 && y < 116) ||
+        (a > -200 && a < -120 && y >= 9 && y < 125) ||
         Math.abs(y) < 21 ||
-        (river && y > 88 && y < 150) ||
+        (river && y > 80 && (y < 150 || t.site === '海湾')) ||
         (y > 0 && Math.abs(a + 16) < 27)
       )
         continue
-      if (rand() > 0.07 * treeLevel) continue
+      if (rand() > (t.site === '林间' ? 0.1 : t.site === '平原' ? 0.018 : 0.045) * treeLevel) continue
       c.save()
       c.translate(a, y)
-      c.scale(1.9, 1.85)
-      tree(c, 0, 0, snow ? 4 : rand() < 0.4 ? 1 : season === 2 ? 3 : rand() < 0.7 ? 0 : 2, rand)
+      c.scale(1.9, t.site === '林间' ? 2.74 : 1.85)
+      tree(c, 0, 0, snow ? 4 : dry ? 3 : rand() < 0.4 ? 1 : season === 2 ? 3 : rand() < 0.7 ? 0 : 2, rand)
       c.restore()
     }
-  if (t.era === 4) neonGround(c, hue, river)
+  outskirts(c, t, seed, season)
+  if (t.era === 4) neonGround(c, hue, river, homes(t), t.site === '海湾')
   if (t.era >= 2 && t.era < 4) oldSquare(c, t.era, hue)
   // Stacks of cut timber, sacks and the merchant's awning.
   if (t.era !== 4) {
@@ -221,20 +230,7 @@ export function life(c: C, t: Town, time: number) {
     r('#97eceb', -1, -2, 2, 8)
     for (let i = 0; i < 3; i++) r('#dbffef', -5 + 5 * i, (time * 10 + i * 3) % 10, 1, 2)
   }
-  for (let i = 0; i < Math.min(3, t.eco.animals); i++) {
-    const x = -152 + Math.sin(time * 0.64 + i * 2) * 8,
-      y = 23 + i * 14
-    o('#33434643', x + 2, y, 8, 2)
-    for (const a of [-3, -1, 2, 4]) r('#533930', x + a, y - 5, 1, 6)
-    r('#915842', x - 5, y - 8, 10, 5)
-    r('#bf7e51', x - 5, y - 9, 10, 4)
-    r('#a96843', x + 3, y - 11, 3, 6)
-    r('#ae7156', x + 3, y - 11, 6, 3)
-    r('#3d2d2f', x + 6, y - 10, 1, 1)
-    r('#604136', x + 4, y - 14, 1, 4)
-    r('#ffe1a0', x - 3, y - 8, 2, 1)
-    r('#ffe1a0', x, y - 7, 1, 1)
-  }
+  // Machines display the task assigned by the simulation.
   t.eco.units.slice(0, 4).forEach((u, i) => {
     const x = 135 + 14 * (i % 2),
       y = -16 + Math.floor(i / 2) * 12

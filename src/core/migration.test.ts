@@ -12,6 +12,7 @@ function totals(w: World) {
     people: w.towns
       .flatMap((t) => t.people.alive.map((p) => [p.id, p.wealth, p.clan, p.age, p.skill]))
       .sort((a, b) => a[0] - b[0]),
+    bank: w.towns.reduce((s, t) => s + t.people.bank, 0),
     cash: w.towns.reduce((s, t) => s + t.eco.cash, 0),
     food: w.towns.reduce((s, t) => s + t.food, 0),
     net: count('arrivals') - count('departures'),
@@ -45,6 +46,27 @@ describe('开拓与迁徙', () => {
     expect(trip.route.slice(1).reduce((a, i) => a + movementCost(w.map.tiles[i]), 0)).toBe(trip.cost)
     intervene(w, { power: '水域', town: 0, x: 50, y: 100 })
     expect(journey(w, s, t)).toBeUndefined()
+  })
+
+  it('相似条件下亲友关系会逆转远近选择，同行者和公账守恒', () => {
+    const w = plain()
+    const [s] = w.towns
+    for (const t of w.towns) {
+      t.capacity = 100
+      t.fertility = 100
+      t.eco.nature.water = 80
+      t.eco.nature.pollution = 0
+    }
+    s.food = 1
+    s.drought = 6
+    const ref = structuredClone(w)
+    migrate(ref, () => ref.nextId++)
+    expect(ref.moves.at(-1)!.to).toBe(1)
+    for (const p of s.people.alive) p.friend = w.towns[2].people.alive[0].id
+    const before = totals(w)
+    migrate(w, () => w.nextId++)
+    expect(w.moves.at(-1)!.to).toBe(2)
+    expect(totals(w)).toEqual(before)
   })
 
   it('缺粮旱村可整户移居，同村两个监护人与孩子保持在一起', () => {

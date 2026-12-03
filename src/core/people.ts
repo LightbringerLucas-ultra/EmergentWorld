@@ -1,4 +1,6 @@
 import { draw } from './random'
+import { annualBudget, bequest, blankBudget, issuance, pay, transfer, upgradeAccounts } from './household'
+export { sumMoney, issuance } from './household'
 import { stride } from './types'
 import type { Action, Emit, Job, Labor, Town, World } from './types'
 
@@ -31,6 +33,10 @@ export type Person = Kin & {
   traits: number[]
   life: number
   wealth: number
+  claim: number
+  earned: number
+  spent: number
+  journal: number[]
   hunger: number
   health: number
   skill: number
@@ -55,6 +61,8 @@ export type People = {
   births: number
   losses: number
   clans: Record<number, Clan>
+  bank: number
+  budget: ReturnType<typeof blankBudget>
 }
 type Clan = {
   founder: string
@@ -122,7 +130,11 @@ function create(
     life: basalLife(kind) + bonus,
     friend: 0,
     tolerance,
-    wealth: m && f ? 0 : draw(w, 24),
+    wealth: 0,
+    earned: 0,
+    spent: 0,
+    claim: 0,
+    journal: [],
     hunger: 0,
     health: 100,
     skill: 0,
@@ -145,11 +157,12 @@ function create(
     f.coParent = m.id
     for (const parent of [m, f]) {
       const gift = Math.floor(parent.wealth / 6)
-      parent.wealth -= gift
-      p.wealth += gift
+      transfer(w, t, parent, p, gift, 2, pool)
       remember(w, parent, '孩子 ' + name + ' 出生')
     }
-  } else
+  } else {
+    const offer = draw(w, 24)
+    transfer(w, t, null, p, Math.min(offer, pool.bank), origin.startsWith('迁入') ? 1 : 0, pool)
     pool.clans[id] = {
       founder: p.name,
       founded: w.tick,
@@ -159,6 +172,7 @@ function create(
       record: '',
       best: 0,
     }
+  }
   pool.alive.push(p)
   indexes.get(pool)?.set(id, p)
   return p
@@ -228,7 +242,17 @@ function choose(w: World, p: Person, s: Staffing) {
 }
 
 export function initPeople(w: World, t: Town): People {
-  const pool: People = { alive: [], dead: [], next: 1, credit: 0, births: 0, losses: 0, clans: {} }
+  const pool: People = {
+    alive: [],
+    dead: [],
+    next: 1,
+    credit: 0,
+    births: 0,
+    losses: 0,
+    clans: {},
+    bank: w.tick === 0 && t.id < 4 ? t.pop * issuance : 0,
+    budget: blankBudget(),
+  }
   for (let i = 0; i < t.pop; i++) {
     // Initial pairs span several age bands. Parentage before settlement is unknown.
     const band = [20, 29, 10, 41, 52][Math.floor(i / 2) % 5]
@@ -293,6 +317,10 @@ export function resettle(t: Town) {
   indexes.delete(t.people)
   refresh(t.people)
 }
+export function upgradePeople(w: World, t: Town) {
+  upgradeAccounts(w, t)
+  resettle(t)
+}
 function befriend(w: World, pool: People) {
   const waiting: Partial<Record<Job, Person>> = {}
   const kin = census(pool)
@@ -345,14 +373,14 @@ export function route(p: Person) {
   const r = search(p.plan)
   const [prep, work, delivery] = steps[p.job]
   const who = p.friend && p.helper === p.friend ? '好友' : '亲属'
-  const labels = ['休整', '动用家产', who + '照料', prep, '向' + who + '学艺', work, '熟练' + work, delivery]
+  const labels = ['休整', '有偿休整', who + '照料', prep, '向' + who + '学艺', work, '熟练' + work, delivery]
   return { cost: r.cost, path: r.path.map((op) => ({ name: labels[op], cost: moves[op][3] })) }
 }
 function work(w: World, t: Town, p: Person) {
   const op = search(p.plan).path[0]
   const priorSkill = p.skill
   if (op <= 2) {
-    if (op === 1) p.wealth -= 4
+    if (op === 1) transfer(w, t, p, null, 4, 4)
     if (op === 2) p.health = clamp(p.health + 8)
     p.focus = clamp(p.focus + 68)
   } else if (op <= 4) {
@@ -368,7 +396,7 @@ function work(w: World, t: Town, p: Person) {
     p.phase = 0
     p.completed++
     p.skill = clamp(p.skill + 2, 48)
-    p.wealth = clamp(p.wealth + 1 + (p.job === '贸易' ? 1 : 0))
+    p.claim += pay[p.job] + (p.skill >= 24 ? 1 : 0)
   }
   if (priorSkill < 24 && p.skill >= 24) {
     remember(w, p, '熟练掌握' + p.job)
@@ -407,7 +435,9 @@ export function labor(_w: World, t: Town): Labor {
 function bury(w: World, t: Town, p: Person, cause: string) {
   const { id, name, age, sex, species, mother, father, generation, clan } = p
   const pool = t.people
-  indexes.get(pool)?.delete(id)
+  const local = census(pool)
+  local.delete(id)
+  bequest(w, t, p, local)
   const family = lineage(w, t, p)
   if (p.completed > family.best) {
     family.best = p.completed
@@ -514,6 +544,7 @@ export function live(w: World, t: Town, shortage: number, emit: Emit): void {
     n = a.length
   const kin = census(pool)
   const missed = Math.min(n, Math.ceil(shortage))
+  if (w.tick % 4 === 1) for (const p of a) p.earned = p.spent = 0
   const offset = missed ? draw(w, Math.max(1, n)) : 0
   let keep = 0,
     starved = 0,
@@ -525,7 +556,6 @@ export function live(w: World, t: Town, shortage: number, emit: Emit): void {
       if (p.fearsUntil <= w.tick) remember(w, p, '本季没领到口粮')
       p.fearsUntil = w.tick + 16
       p.hunger = clamp(p.hunger + 42)
-      p.wealth = clamp(p.wealth - 4)
       p.health -= (p.hunger >= 80 ? 27 : 9) - Math.floor(p.tolerance / 20)
     } else {
       p.hunger = clamp(p.hunger - 26)
@@ -554,6 +584,7 @@ export function live(w: World, t: Town, shortage: number, emit: Emit): void {
     a[keep++] = p
   }
   a.length = keep
+  if (w.tick % 4 === 0) annualBudget(w, t, kin)
   const s = staffing(t, pool)
   for (const p of a) {
     if (p.age < adult || p.order > w.tick) continue

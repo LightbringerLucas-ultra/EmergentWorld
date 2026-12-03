@@ -125,3 +125,15 @@
     white-space: normal;
   }
 }
+.village .vweather {
+  position: absolute;
+  right: 8px;
+  top: 10px;
+  height: 34px;
+  background: #142434ef;
+}
+@container (max-width:500px) {
+  .village .vweather {
+    display: none;
+  }
+}

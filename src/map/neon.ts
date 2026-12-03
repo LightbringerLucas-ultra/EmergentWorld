@@ -196,7 +196,7 @@ export function futuristic(c: C, x: number, y: number, id: number, role: number)
   c.restore()
 }
 
-export function neonGround(c: C, id: number, river: boolean) {
+export function neonGround(c: C, id: number, river: boolean, houses: number, bay: boolean) {
   const { r, o } = pen(c)
   c.save()
   c.globalCompositeOperation = 'multiply'
@@ -206,7 +206,7 @@ export function neonGround(c: C, id: number, river: boolean) {
   // Illuminated ramps, pavement markings and urban skyline at the tree line.
   const paths = [
     [-600, -2, 600, -2],
-    [-3, -40, -3, 35, -13, 49, -13, 180],
+    [-3, -40, -3, 35, -13, 49, -13, bay ? 120 : 180],
     [-113, -27, -113, -2],
     [112, -26, 112, -2],
     [-145, 55, -48, 55, -5, 13, 44, 56, 144, 56],
@@ -233,6 +233,7 @@ export function neonGround(c: C, id: number, river: boolean) {
     r(cyan, k, 8, 4, 1)
   }
   for (let i = -190; i <= 190; i += 38) {
+    if (((i / 38 + 5) * 7 + id) % 11 >= houses) continue
     c.save()
     c.translate(i, -82 - Math.abs(i % 23))
     c.scale(0.75, i % 3 ? 1 : 1.4)
@@ -247,8 +248,8 @@ export function neonGround(c: C, id: number, river: boolean) {
   }
   if (river)
     for (const a of [-24, -3]) {
-      r(cyan, a, 96, 1, 50)
-      for (let i = 0; i < 4; i++) glow(c, cyan, a, 101 + 13 * i, 8)
+      r(cyan, a, 96, 1, bay ? 24 : 50)
+      for (let i = 0; i < (bay ? 2 : 4); i++) glow(c, cyan, a, 101 + 13 * i, 8)
     }
   for (let i = 0; i < 4; i++) {
     r('#174764', -87, -52 + i * 6, 39, 5)
