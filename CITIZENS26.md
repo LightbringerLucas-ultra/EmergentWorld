@@ -19,7 +19,7 @@
 
 ## 复查记录
 
-`npx vitest run src/map/citizenMotion.test.ts src/core/flow.test.ts src/core/landUse.test.ts src/map/buildRoute.test.ts` 共 16 项通过。覆盖个人货量、缺席后的重分、季中复原、扩城、独立作业位置与 2.5 旧规则。
+`npx vitest run src/map/citizenMotion.test.ts src/core/flow.test.ts src/core/landUse.test.ts src/map/buildRoute.test.ts` 在加入满仓退料检查前共 16 项通过。覆盖个人货量、缺席后的重分、季中复原、扩城、独立作业位置与 2.5 旧规则。
 
 `node --import tsx bench-citizens.ts` 在 AURORA-01 启动 100 人世界，连续 45 季，在每一刻前后重建城市路径。相隔十万分之一刻的 143,890 对在城位置采样中，最大位移 0.000107 格。5,740 对换季采样的位移均为零。没有干预，排除远行人员、改换聚落的居民和仅在一端出现的人。
 
