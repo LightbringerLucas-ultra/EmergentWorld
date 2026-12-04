@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { create, step, intervene } from '../src/core'
 import { defaults, encode } from '../src/core/rules'
 
-const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?progress=1'
 const btn = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
 const tick = (p: Page) => p.getByTestId('tick')
 const frame = async (p: Page, name: string) => {

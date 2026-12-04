@@ -1,7 +1,9 @@
+import { fund, paid } from './lifeEvents'
 import { draw, hash } from './random'
 import { closed } from './industry'
 import { embargo } from './social'
 import { machineTask } from './orbit'
+import { coastTrade, fieldwork } from './landUse'
 import { habitat, initNature, grow, settleNature, disperse, type Nature } from './ecology'
 import { eras, type Town, type Labor, type World, type Emit } from './types'
 
@@ -45,6 +47,7 @@ type Loan = {
 }
 import { plan, ongoing, conclude } from './plans'
 export interface Economy {
+  fish?: { stock: number; max: number; grew: number; caught: number }
   nature: Nature
   stock: Record<Resource, number>
   tech: Partial<Record<string, number>>
@@ -421,9 +424,15 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
   s.草药 = Math.min(reserve, s.草药 + Math.ceil((g * e.trees) / e.forestMax / 9))
   if (g > 0) s.灵晶 = Math.min(reserve, s.灵晶 + 2 * e.spring)
   const equipped = t.pop > 0 && (w.industry?.cities[t.id]?.supplies ?? 0) > 0
+  const ore = e.ore,
+    coal = e.coal
   industry(t, labor.生产 + units.制造 * 2 + (equipped ? 2 : 0))
   settleNature(w, t, labor, emit, burned)
-  const base = Math.round(g * 2.5 + labor.生产 * 1.2 + labor.贸易 * 0.3 + labor.守护 * 0.5)
+  const space = Math.max(t.pop, t.capacity) * 4 + t.pop - t.food - hunt * 3 - units.农务 * 5
+  const fish = w.living ? fieldwork(w, t, ore - e.ore, coal - e.coal, g, space) : undefined
+  const catchFood = fish?.food ?? 0
+  const fieldLabor = g - (fish?.labor ?? 0)
+  const base = Math.round(fieldLabor * 2.5 + labor.生产 * 1.2 + labor.贸易 * 0.3 + labor.守护 * 0.5)
   const farming =
     (known(e, '耕作') ? 135 : 100) + (e.inventions.水车 ? 9 : 0) + (e.sails ? 5 : 0) + variants(e, '石料') * 2
   if (e.sails) e.sails--
@@ -433,11 +442,11 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
   const potential = Math.round(
     (((field * farming * climate * t.fertility * sky * blessing) / 1e10) * e.nature.multiplier) / 100,
   )
-  const room = Math.max(t.pop, t.capacity) * 4 + t.pop - t.food - hunt * 3 - units.农务 * 5
+  const room = space - catchFood
   const crops = Math.min(potential, Math.max(0, room))
   const flax = Math.min(reserve - s.纤维, Math.floor((potential - crops) / 12))
   s.纤维 += flax
-  t.harvest = crops + hunt * 3 + units.农务 * 5
+  t.harvest = crops + hunt * 3 + units.农务 * 5 + catchFood
   t.need = t.pop
   t.food += t.harvest
   e.foodNote =
@@ -447,6 +456,7 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
     ` × 生态 ${e.nature.multiplier}%` +
     (e.nature.flow.conserved ? '（休养山林）' : '') +
     `。田地产粮 ${crops}，狩猎 ${hunt * 3}，机械 ${units.农务 * 5}。` +
+    (catchFood ? `另有近海渔获 ${catchFood} 份。` : '') +
     (crops < potential ? `按仓容减种 ${potential - crops} 份，兼作纤维 ${flax}。` : '')
   e.gained =
     Math.round(Math.sqrt(labor.研究)) +
@@ -491,6 +501,7 @@ function repay(w: World, t: Town, amount: number) {
   const payment = Math.min(amount, debt.left, t.eco.cash)
   t.eco.cash -= payment
   w.towns[debt.bank].eco.cash += payment
+  if (w.living) paid(w, fund(t, '国库'), fund(w.towns[debt.bank], '国库'), payment, '金', '公库还款')
   debt.left -= payment
 }
 function settle(w: World, t: Town, emit: Emit) {
@@ -550,6 +561,7 @@ function borrow(w: World, t: Town, bank: Town, g: Good, amount: number, emit: Em
   const total = amount + Math.ceil((amount * rate) / 100)
   e.cash += amount
   bank.eco.cash -= amount
+  if (w.living) paid(w, fund(bank, '国库'), fund(t, '国库'), amount, '金', '公库借贷')
   e.borrowed++
   e.creditNote = `为购买${g}借入 ${amount} 币。双边关系 ${t.polity.relations[bank.id]}，信用 ${e.credit}，四年单利 ${rate}%，到期共还 ${total} 币。`
   const id = emit(
@@ -637,6 +649,8 @@ export function trade(w: World, emit: Emit): void {
       }
       be.cash -= price * n
       seller.eco.cash += price * n
+      if (w.living)
+        paid(w, fund(buyer, '国库'), fund(seller, '国库'), price * n, '金', '购' + k + ' ' + n + ' 份')
       if (!seller.eco.loan && seller.eco.credit < 70)
         seller.eco.credit = Math.min(70, seller.eco.credit + Math.ceil((price * n) / 4))
       repay(w, seller, price * n)
@@ -666,6 +680,7 @@ export function trade(w: World, emit: Emit): void {
       }
       book(buyer, seller, n)
       book(seller, buyer, -n)
+      if (w.living) coastTrade(w, seller, buyer, id, k, n, price * n)
       break market
     }
   }

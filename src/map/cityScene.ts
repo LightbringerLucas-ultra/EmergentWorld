@@ -16,13 +16,14 @@ type CityState = {
   layout: string
   paint: string
   art?: HTMLCanvasElement
+  unpaved?: boolean
   high: boolean
   points?: HTMLCanvasElement
   level: number
   driver?: number
   rev: number
 }
-type Visible = { city: CityState; t: Town; origin: XY; px: number }
+type Visible = { hidden?: Set<number>; city: CityState; t: Town; origin: XY; px: number }
 type Target = NonNullable<Focus>
 function locate({ people, plan }: CityState, focus: Target) {
   return 'person' in focus ? people.members.get(focus.person) : plan.hubs[focus.site]
@@ -54,7 +55,7 @@ function pick(v: Visible, p: XY): Match | undefined {
   for (let i = Math.max(0, x - radius); i <= Math.min(x + radius, plan.cols - 1); i++)
     for (let j = Math.max(0, y - radius); j <= Math.min(y + radius, plan.cols - 1); j++) {
       const id = people.occupied[i + j * plan.cols]
-      if (id < 0) continue
+      if (id < 0 || v.hidden?.has(id)) continue
       const body = people.members.get(id)!
       const n = ((p.x - body.x) * 1.3) ** 2 + (p.y - body.y) ** 2
       if (n < nearest) {
@@ -154,6 +155,8 @@ export function cityScene() {
     focus: Focus,
     driver: number | undefined,
     parcel?: number,
+    hidden?: Set<number>,
+    unpaved = false,
   ) {
     sync(w)
     visible = []
@@ -179,14 +182,15 @@ export function cityScene() {
       if (!t.pop && !w.industry?.cities[t.id]?.sites.length) continue
       const city = get(t),
         { plan, people } = city
-      visible.push({ city, t, origin, px })
+      visible.push({ city, t, origin, px, hidden })
       city.driver = controlled
       const high = px > 42,
         far = px < 25
       const changed = people.update(now, controlled, time === 0, !far)
-      if (!city.art || city.high !== high) {
+      if (!city.art || city.high !== high || city.unpaved !== unpaved) {
+        city.unpaved = unpaved
         city.high = high
-        city.art = townArt(t, plan, high)
+        city.art = townArt(t, plan, high, unpaved)
       }
       c.save()
       c.translate(origin.x, origin.y)
@@ -211,6 +215,7 @@ export function cityScene() {
         const k = unit(plan.d)
         city.level = 0
         for (const p of people.members.values()) {
+          if (hidden?.has(p.person.id)) continue
           if (p.x < l || p.x > r || p.y < top || p.y > b) continue
           actor(
             c,

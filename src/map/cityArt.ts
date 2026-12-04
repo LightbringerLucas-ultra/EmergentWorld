@@ -3,7 +3,7 @@ import { details, detailStrength } from './cityCostume'
 import { worksite } from './worksite'
 import { barrier, cart, crate, premises } from './avenue'
 import { building } from './building'
-import { colors, pen, rng, surface, tree, type C } from './draw'
+import { colors, pen, peak, rng, surface, tree, type C } from './draw'
 import type { City } from '../core/industry'
 import { machine } from './grounds'
 import { animal, herd } from './wildlife'
@@ -250,7 +250,7 @@ function lotArt(c: C, t: Town, s: Lot, q: () => number) {
   }
 }
 
-export function townArt(t: Town, g: Plan, hi: boolean) {
+export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false) {
   const { R, terrain, paths, lots, paved } = g
   const density = hi ? 100 : 28
   const side = Math.ceil(R * density)
@@ -311,6 +311,17 @@ export function townArt(t: Town, g: Plan, hi: boolean) {
   c.fillStyle = mask
   c.fillRect(-100 * R, -100 * R, 200 * R, 200 * R)
   c.globalCompositeOperation = 'source-over'
+  if (unpaved) c.clearRect(-R * 100, -R * 100, 2 * R * 100, 2 * R * 100)
+  else
+    for (let j = -5; j <= 5; j++)
+      for (let i = -5; i <= 5; i++) {
+        const k = terrain(i, j)
+        if ((k === 6 || k === 7) && i * i + j * j < 30) {
+          const rock = rng('ridge' + i + '-' + j)
+          peak(c, i * 100 - 8, j * 100, k === 7, rock)
+          peak(c, i * 100 + 18, j * 100 + 17, false, rock, true)
+        }
+      }
   for (const { x, y } of deck) {
     const { r } = pen(c, x * 100, y * 100)
     for (const h of [-1, 1]) {

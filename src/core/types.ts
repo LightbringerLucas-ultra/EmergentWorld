@@ -5,7 +5,7 @@ import type { Polity } from './polity'
 export const stride = 32
 export const maxTowns = 16
 export interface Move {
-  notes?: {tick:number;text:string}[]
+  notes?: { tick: number; text: string }[]
   departed?: number
   seaSteps?: number
   departure?: number
@@ -46,6 +46,7 @@ export type Job = '采集' | '生产' | '研究' | '贸易' | '守护'
 export type Labor = Record<Job, number> // effective worker counts
 export type Power =
   | '启用进程'
+  | '启用现场'
   | '结盟'
   | '解盟'
   | '阻路'
@@ -94,6 +95,7 @@ export type Action = {
   species?: '人类' | '森灵'
 }
 export type Setup = {
+  living?: boolean
   progressive?: boolean
   rivalry?: boolean
   drive?: '灵航' | '光帆'
@@ -117,8 +119,12 @@ export interface Log {
   parents: number[]
 }
 export interface World {
+  living?: true
+  landUse?: import('./landUse').LandUse[]
+  life?: import('./lifeEvents').LifeEvents
+  earth?: import('./earth').Earth
   progressive?: true
-  plans?:import('./plans').Plan[]
+  plans?: import('./plans').Plan[]
   version: 6
   orbit: import('./orbit').Orbit
   industry: import('./industry').Industry

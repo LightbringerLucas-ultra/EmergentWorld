@@ -1,3 +1,4 @@
+import { fund, paid, personal } from './lifeEvents'
 import type { Job, Town, World } from './types'
 import type { People, Person } from './people'
 
@@ -97,6 +98,7 @@ export function transfer(
   amount: number,
   reason: number,
   pool: People = t.people,
+  firmId?: number, // Public ledger clears this payment on behalf of this firm.
 ) {
   if (!amount) return
   if (!Number.isSafeInteger(amount) || amount < 0 || from === to || amount > (from ? from.wealth : pool.bank))
@@ -105,6 +107,7 @@ export function transfer(
   else pool.bank -= amount
   if (to) post(to, w.tick, amount, from?.id ?? -1 - t.id, reason)
   else pool.bank += amount
+  if (w.living) personal(w, t, from, to, amount, reason, reasons[reason], firmId)
 }
 
 // Compact bequests are local to avoid scanning entire worlds on every death.
@@ -150,6 +153,7 @@ export function annualBudget(w: World, t: Town, kin: Map<number, Person>) {
       b.grant = Math.min(spare, b.due - pool.bank)
       donor.people.bank -= b.grant
       pool.bank += b.grant
+      if (w.living) paid(w, fund(donor, '公账'), fund(t, '公账'), b.grant, '铜', '国内民生拨款')
     }
   }
   const available = Math.min(pool.bank, b.due)

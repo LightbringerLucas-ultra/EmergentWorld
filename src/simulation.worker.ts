@@ -1,3 +1,4 @@
+import { shifting } from './core/earth'
 import { traceLife } from './core/biography'
 import { traceCareer } from './core/career'
 import { watch, change } from './core/watch'
@@ -69,7 +70,8 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
         // A compact deterministic rollback point avoids cloning every resident before each season.
         const checkpoint = recipe(world)
         try {
-          if (seasonDelta && !command.until && n === 1 && world.setup.limit >= 1000) {
+          const oldMap = world.map
+          if (seasonDelta && !shifting(world) && !command.until && n === 1 && world.setup.limit >= 1000) {
             const start = seasonStart(world)
             step(world)
             const delta = packSeason(world, start)
@@ -86,6 +88,13 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
           for (let i = 0; i < n; i++) {
             const first = world.nextId
             step(world)
+            if (command.until === 'ocean' && world.landUse?.some((e) => e.kind === '海贸')) break
+            if (command.until === 'birth' && world.life?.births.some((b) => b.town < 16)) break
+            if (
+              command.until === 'elder' &&
+              world.life?.deaths.some((d) => d.town < 16 && d.cause.includes('年老'))
+            )
+              break
             if (watched && change(watched, watch(world, watched.id, command.family))) break
             if (command.until === 'starship' && world.orbit.flights.length) break
             if (command.until === 'starvote' && world.orbit.poll?.tick === world.tick) break
@@ -107,6 +116,7 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
             if (command.until === 'milestone' && world.history.length > history) break
             if (n >= 80 && i % 40 === 0) progress(Math.floor((i * 100) / n))
           }
+          if (world.map !== oldMap) break
           const { map, ...state } = world
           send({ id, type: 'update', state })
           return

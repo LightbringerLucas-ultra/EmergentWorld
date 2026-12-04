@@ -20,6 +20,8 @@ import { continent, siteAt } from './continent'
 import { initEco, produce, trade, develop, gift } from './economy'
 import { initPeople, labor, live, influence, processBatches } from './people'
 import { initPolity, found, politics } from './polity'
+import { beginLife } from './lifeEvents'
+import { terraform } from './earth'
 import { settlePlans } from './plans'
 import { defaults, costs, names, maxTick, maxActions, encode, type RecordFile } from './rules'
 import type { Setup, World, Log, Town, Emit, Action } from './types'
@@ -121,7 +123,9 @@ export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
     sources: {},
   }
   check(opts.progressive === undefined || typeof opts.progressive === 'boolean')
-  if (opts.progressive) w.setup.progressive = w.progressive = true
+  check(opts.living === undefined || typeof opts.living === 'boolean')
+  if (opts.progressive || opts.living) w.setup.progressive = w.progressive = true
+  if (opts.living) w.setup.living = w.living = true
   if (opts.drive !== undefined) {
     check(opts.drive === '光帆' || (magic && opts.drive === '灵航'), '星港路线与魔法规则冲突')
     w.setup.drive = opts.drive
@@ -190,6 +194,11 @@ export function step(w: World) {
   const begin = w.nextId,
     emit = recorder(w)
   w.tick++
+  if (w.living) {
+    beginLife(w)
+    w.landUse = []
+    terraform(w, emit)
+  }
   wild(w, emit)
   const food = w.towns.map((t) => t.food)
   for (const t of w.towns) produce(w, t, labor(w, t), emit)
@@ -271,6 +280,12 @@ export function intervene(w: World, action: Action) {
   const altered: [number, number][] = []
   let note = ''
   switch (power) {
+    case '启用现场':
+      check(!w.living, '已启用地图现场')
+      w.progressive = w.living = true
+      beginLife(w)
+      note = '从本季起采用现场规则。地形分季改变，沿海可以捕鱼，逐季记录收付款和居民生死。'
+      break
     case '启用进程':
       check(!w.progressive, '已启用逐季进程')
       w.progressive = true
@@ -371,11 +386,33 @@ export function intervene(w: World, action: Action) {
               : !w.towns.some((v) => v.x === i && v.y === j)
           if ((cx - i) ** 2 + (cy - j) ** 2 <= 16 && editable && old !== target) {
             altered.push([idx, old])
-            map.tiles[idx] = target
+            if (!w.living) map.tiles[idx] = target
             changed++
           }
         }
       check(changed, '这里没有可转换的土地，请选择其他位置')
+      if (w.living) {
+        check(!w.earth || w.earth.step >= w.earth.duration, '上一处地形尚未完成，请先推进季节')
+        check(w.tick + Math.min(3, changed) <= maxTick, '剩余时间不足以完成地形变化')
+        const distance = (k: number) => ((k % map.width) - cx) ** 2 + (Math.floor(k / map.width) - cy) ** 2
+        w.earth = {
+          id: w.nextId,
+          power,
+          town,
+          x: cx,
+          y: cy,
+          start: w.tick,
+          step: 0,
+          duration: Math.min(3, changed),
+          target,
+          done: 0,
+          skipped: 0,
+          area: altered.splice(0).sort(([i], [j]) => distance(i) - distance(j)),
+          recent: [],
+        }
+        note = '已圈定 ' + changed + ' 格。未来 ' + w.earth.duration + ' 季由内向外改变，保护新城址。'
+        break
+      }
       for (const v of w.towns) Object.assign(v, siteAt(map, v.id, v.x, v.y))
       note = '以 (' + cx + ', ' + cy + ') 为中心转换 ' + changed + ' 格土地，重新计算村址与肥力。'
       break

@@ -1,3 +1,5 @@
+import { newborn, deceased } from './lifeEvents'
+import type { Trip } from './migration'
 import { offworld } from './orbit'
 import { deployed } from './campaign'
 import { conclude, ongoing } from './plans'
@@ -158,6 +160,7 @@ function create(
   }
   if (m && f) {
     const clan = lineage(w, t, p)
+    if (w.living) newborn(w, t, p, m, f)
     clan.total++
     clan.generation = Math.max(clan.generation, p.generation)
     m.coParent = f.id
@@ -505,11 +508,12 @@ export function labor(w: World, t: Town): Labor {
   return result
 }
 
-function bury(w: World, t: Town, p: Person, cause: string) {
+function bury(w: World, t: Town, p: Person, cause: string, trip?: Trip) {
   const { id, name, age, sex, species, mother, father, generation, clan } = p
   const pool = t.people
   const local = census(pool)
   local.delete(id)
+  if (w.living) deceased(w, t, p, cause, local, trip)
   bequest(w, t, p, local)
   const family = lineage(w, t, p)
   if (p.completed > family.best) {
@@ -543,8 +547,8 @@ export function civilLoss(w: World, t: Town, p: Person, cause: string) {
   t.delta--
   resettle(t)
 }
-export function buryTraveler(w: World, t: Town, p: Person, cause: string) {
-  bury(w, t, p, cause)
+export function buryTraveler(w: World, t: Town, p: Person, cause: string, trip?: Trip) {
+  bury(w, t, p, cause, trip)
   t.roadDeaths++
 }
 export function compatible(a: Person, b: Person) {

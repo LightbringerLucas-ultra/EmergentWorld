@@ -1,4 +1,5 @@
 import type { World, Town, Emit, Action } from './types'
+import { fund, paid, baggage } from './lifeEvents'
 import { initEco, goods } from './economy'
 import { initPeople, resettle, live } from './people'
 import { initPolity, found } from './polity'
@@ -375,6 +376,11 @@ function launch(w: World, port: Town, emit: Emit) {
     w.catalysts[port.id],
   ])
   o.flights.push(f)
+  if (w.living) {
+    const flight = fund(port, '飞船', f.id)
+    if (f.purpose === '移民') baggage(w, port, flight, f.bank, f.cash, true, '星际携款')
+    else paid(w, fund(f.from === portId ? port : base!, '国库'), flight, f.cash, '金', '星贸预付款')
+  }
   o.last = f.id
   line(w, text + '。' + detail)
 }
@@ -471,6 +477,7 @@ function dock(w: World, f: Flight, emit: Emit) {
     t.people.alive.push(...f.people)
     t.people.bank += f.bank
     t.eco.cash += f.cash
+    if (w.living) baggage(w, t, fund(port, '飞船', f.id), f.bank, f.cash, false, '星际交存')
     t.food += f.food
     t.pop += n
     t.arrivals += n
@@ -498,6 +505,15 @@ function dock(w: World, f: Flight, emit: Emit) {
       o.imports++
     }
     o.trade += f.cash
+    if (w.living)
+      paid(
+        w,
+        fund(port, '飞船', f.id),
+        fund(f.from === portId ? t : port, '国库'),
+        f.cash,
+        '金',
+        '星贸交割 ' + manifest(f),
+      )
     text = '星贸交割 ' + manifest(f) + '，卖方收到 ' + f.cash + ' 金币'
   }
   const id = emit(

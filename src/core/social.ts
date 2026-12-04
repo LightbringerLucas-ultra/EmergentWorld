@@ -1,3 +1,4 @@
+import { fund, paid } from './lifeEvents'
 import type { World, Town, Emit, Action } from './types'
 import { jobs, remember, civilLoss, type Person } from './people'
 import { support, changeFlag } from './nations'
@@ -406,6 +407,7 @@ export function cease(w: World, c: Dispute, emit: Emit, why: string, settle: boo
     c.transfer = Math.floor(lose.eco.cash / 10)
     win.eco.cash += c.transfer
     lose.eco.cash -= c.transfer
+    if (w.living) paid(w, fund(lose, '国库'), fund(win, '国库'), c.transfer, '金', '停战赔款')
     why += lose.name + '向' + win.name + '移交 ' + c.transfer + ' 枚公库金币。'
   }
   bond(a, b, a.polity.nation === b.polity.nation ? 20 : c.peace ? 12 : -16)

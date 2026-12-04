@@ -24,6 +24,10 @@ import { places } from './grounds'
 export type StreetState = { town: number; focus: Focus; driver?: number; parcel?: number; hint?: string }
 export type { Layer } from './markers'
 
+import { cast, episodes, type Episode } from '../episodes'
+import { earthScene } from './earthScene'
+import { hearthScene } from './hearthScene'
+import { natureScene } from './natureScene'
 export function mount(
   host: HTMLElement,
   w: World,
@@ -35,6 +39,7 @@ export function mount(
     radar?: () => SVGSVGElement | null
     zoom: (level: number, factor: number, px: number) => void
     inspect: (id: number) => void
+    episode?: (id: string) => void
     process?: (target: ProcessTarget) => void
   },
 ) {
@@ -44,6 +49,71 @@ export function mount(
     processes = processScene()
   let operation: ProcessTarget | null = null
   cities.sync(w)
+  const nature = natureScene(),
+    earth = earthScene(),
+    hearth = hearthScene((town, id) => cities.position(w.towns[town], { site: id }) ?? w.towns[town])
+  let replay: Episode | undefined,
+    lockedScene = false,
+    began = performance.now(),
+    pace = 5500,
+    duration = 5500,
+    pausedAt: number | undefined,
+    frameU = 0,
+    manual = false
+  function replayClock() {
+    const still = reduced.matches && !manual
+    return {
+      progress:
+        pausedAt ??
+        (still ? (replay?.kind === '作业' ? 0.5 : 1) : Math.min(1, (performance.now() - began) / duration)),
+      paused: pausedAt !== undefined || still,
+    }
+  }
+  function episodeSeek(at: number, paused = true) {
+    manual = true
+    began = performance.now() - at * duration
+    pausedAt = paused ? at : undefined
+  }
+  function destinationOf(e: Episode) {
+    if (e.kind === '作业')
+      return {
+        point: nature.center(w, e.data.id, frameU) ?? w.towns[e.town],
+        px: e.data.kind === '海贸' ? 90 : width > 580 ? 220 : 165,
+      }
+    if (e.kind === '地形') return { point: e.data, px: Math.min(width, height) / 12 }
+    return hearth.center(w, e, width, height)
+  }
+  function replayEpisode(e?: Episode) {
+    replay = e
+    lockedScene = !!e
+    manual = false
+    duration =
+      e?.kind === '作业'
+        ? Math.max(8500, Math.min(50000, e.data.route.length * (e.data.kind === '海贸' ? 170 : 640)))
+        : e
+          ? 8500
+          : pace
+    began = performance.now()
+    pausedAt = undefined
+    if (!e) return
+    frameU = replayClock().progress
+    operation = null
+    wheel = undefined
+    pointer = keys = null
+    following = undefined
+    publish(null)
+    const match = destinationOf(e)
+    if (match) center(match.point, match.px)
+  }
+  function liveHit(x: number, y: number) {
+    if (!w.living || local?.driver !== undefined) return
+    const life = hearth.hit(x, y)
+    if (life) return life
+    const a = (!replay || replay.kind === '作业') && nature.hit(x, y)
+    if (a) return { ...a, target: 'work' + w.tick + '-' + a.target }
+    if (w.earth && earth.hit(x, y, zoomLevel() * T))
+      return { target: 'earth' + w.earth.id, hue: '#fbe295', title: w.earth.power, info: '地貌变化' }
+  }
   let local: StreetState | null = null,
     following: number | undefined
   let wheel: { f: number; x: number; y: number; stamp: number } | undefined
@@ -112,6 +182,7 @@ export function mount(
     cy = bound(cy, w.map.height)
   }
   function reset() {
+    lockedScene = false
     operation = null
     keys = null
     wheel = undefined
@@ -154,6 +225,7 @@ export function mount(
       following = undefined
       return
     }
+    lockedScene = false
     operation = null
     layer = 'migration'
     pointer = null
@@ -163,6 +235,7 @@ export function mount(
     if (trip) frame(trip.points)
   }
   function focus(id: number, moveId?: number) {
+    lockedScene = false
     operation = null
     const target = w.towns[id]
     if (!target) return
@@ -239,6 +312,7 @@ export function mount(
     const town = w.towns[id]
     if (!town) return
     if (f && 'person' in f && locateProcess(f.person)) return
+    lockedScene = false
     operation = null
     following = undefined
     const driver = local?.town === id ? local.driver : undefined
@@ -308,6 +382,7 @@ export function mount(
     return true
   }
   function followProcess(target: ProcessTarget | null) {
+    lockedScene = false
     operation = null
     if (!target) return
     const match = processes.center(w, target, reduced.matches ? 0 : performance.now() / 1000)
@@ -361,6 +436,11 @@ export function mount(
       sentFactor = factor
       feedback?.zoom(Math.log(factor) / Math.log(limit()), factor, px)
     }
+    frameU = replayClock().progress
+    if (lockedScene && replay && !drag) {
+      const match = destinationOf(replay)
+      if (match) center(match.point)
+    }
     if (operation && !drag) {
       const match = processes.center(w, operation, frameTime)
       if (match && px >= 18) {
@@ -387,7 +467,7 @@ export function mount(
     radar(px)
     const q = geo(width / 2, height / 2)
     const town =
-      px < (local ? 34 : 39) || following !== undefined || operation
+      px < (local ? 34 : 39) || following !== undefined || operation || lockedScene
         ? undefined
         : w.towns.find((t) => Math.max(Math.abs(t.x - q.x), Math.abs(t.y - q.y)) <= cityRadius(t) + 1)
     if (town?.id !== local?.town) {
@@ -399,6 +479,14 @@ export function mount(
     }
   }
   function update(world: World, id: number | null, tile: [number, number] | null = null) {
+    if (world.tick !== w.tick || w.seed !== world.seed) {
+      replay = replay?.kind === '地形' ? episodes(world).find((a) => a.key === replay?.key) : undefined
+      if (!replay) lockedScene = false
+      duration = pace
+      began = performance.now()
+      pausedAt = undefined
+      manual = false
+    }
     if (world.map !== w.map || world.seed !== w.seed || world.towns.length !== w.towns.length) {
       const same = w.map.width === world.map.width && w.seed === world.seed
       const keep = zoomLevel() * T
@@ -498,7 +586,19 @@ export function mount(
     if (px < 40) air(c, t)
     c.save()
     c.setTransform(density, 0, 0, density, 0, 0)
-    terrain.draw(c, w, point, px, width, height, t)
+    const unpaved = replay?.kind === '地形'
+    const natural = unpaved ? { ...w, towns: [] } : w
+    terrain.draw(c, natural, point, px, width, height, t)
+    earth.draw(
+      c,
+      natural,
+      point,
+      px,
+      width,
+      height,
+      replay && replay.kind !== '地形' ? 1 : frameU,
+      replay?.kind === '地形',
+    )
     c.restore()
     const eco = layer === 'ecology'
     const areas = eco || layer === 'territory' ? regions(w, selected, eco) : undefined
@@ -536,6 +636,16 @@ export function mount(
       const obstacles = markers.flatMap((m) => (m.label ? [m.body, m.label] : [m.body]))
       pins = plot(c, clock(journeys, t), active, point, width, height, obstacles, layer === 'migration')
     } else pins = []
+    const watched =
+      local?.driver ?? (local?.focus && 'person' in local.focus ? local.focus.person : undefined)
+    const livingFocus = watched !== undefined ? 'skip' : replay?.key
+    const lock = new Set<number>()
+    if (w.living && (replay || (px >= 65 && frameU < 1)))
+      for (const { e } of hearth.sync(w, livingFocus)) for (const id of cast(e)) lock.add(id)
+    const hidden = new Set(lock)
+    if (watched !== undefined) lock.add(watched)
+    const work = w.living && (!replay || replay.kind === '作业')
+    if (work) for (const id of nature.away(w, frameU, lock)) hidden.add(id)
     cities.draw(
       c,
       w,
@@ -548,6 +658,8 @@ export function mount(
       local?.focus ?? null,
       local?.driver,
       local?.parcel,
+      hidden,
+      unpaved,
     )
     travellers.draw(c, w, point, px, width, height, t, active, following)
     if (selectedTile && !local) {
@@ -575,8 +687,22 @@ export function mount(
       t,
       operation,
       reserved,
-      !local?.focus && local?.driver === undefined,
+      !lockedScene && !local?.focus && local?.driver === undefined,
     )
+    if (work)
+      nature.draw(
+        c,
+        w,
+        point,
+        px,
+        width,
+        height,
+        frameU,
+        replay?.kind === '作业' ? replay.data.id : null,
+        reserved,
+        lock,
+      )
+    hearth.draw(c, w, point, px, width, height, frameU, livingFocus)
     if (keys && canvas.matches(':focus-visible') && !local) {
       const p = cursor()
       const { x, y } = point(p.x, p.y)
@@ -598,7 +724,10 @@ export function mount(
     const target = pointer && !drag && px >= 30 ? cities.hit(pointer.x, pointer.y) : undefined
     const travelling = pointer && !drag ? travellers.hit(pointer.x, pointer.y) : undefined
     const mission = pointer && !drag ? processes.hit(pointer.x, pointer.y) : undefined
-    if (pointer && mission) {
+    const live = pointer && !drag && liveHit(pointer.x, pointer.y)
+    if (pointer && live) {
+      if (!lockedScene) tooltip(c, pointer, live.hue, live.title, '点击重看地图现场')
+    } else if (pointer && mission) {
       tooltip(c, pointer, mission.hue, mission.title, mission.info, '点击查看进程')
     } else if (pointer && travelling && px > 30) {
       const trip = w.trips.find((r) => r.id === travelling.trip)
@@ -742,12 +871,18 @@ export function mount(
       }
       if (k === 'enter') {
         const at = point(p.x, p.y)
+        const live = liveHit(at.x, at.y)
+        if (live) {
+          feedback?.episode?.(live.target)
+          return
+        }
         const hit = processes.hit(at.x, at.y)
         if (hit && feedback?.process) feedback.process(hit.target)
         else onTile(p.x, p.y)
       } else if (k === '+' || k === '=') zoom(1)
       else if (k === '-') zoom(-1)
       else if (['w', 'a', 's', 'd'].includes(k)) {
+        lockedScene = false
         operation = null
         const stride = e.shiftKey ? 10 : 1
         keys = {
@@ -785,6 +920,7 @@ export function mount(
           following = undefined
           const { x, y, d } = gesture()
           pinch = { f: factor, d, q: geo(x, y) }
+          lockedScene = false
           operation = null
           return
         }
@@ -816,6 +952,7 @@ export function mount(
           dy = e.offsetY - drag.y
         if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true
         if (drag.moved) {
+          lockedScene = false
           operation = null
           following = undefined
           cx = drag.cx - dx / zoomLevel()
@@ -826,6 +963,7 @@ export function mount(
       } else {
         pointer = e.pointerType === 'touch' ? null : { x: e.offsetX, y: e.offsetY }
         canvas.style.cursor =
+          liveHit(e.offsetX, e.offsetY) ||
           processes.hit(e.offsetX, e.offsetY) ||
           cities.hit(e.offsetX, e.offsetY) ||
           travellers.hit(e.offsetX, e.offsetY) ||
@@ -863,11 +1001,17 @@ export function mount(
       pointer = null
       canvas.style.cursor = 'grab'
       if (click) {
+        const live = liveHit(e.offsetX, e.offsetY)
+        if (live) {
+          feedback?.episode?.(live.target)
+          return
+        }
         const mission = processes.hit(e.offsetX, e.offsetY)
         if (mission && feedback?.process) {
           feedback.process(mission.target)
           return
         }
+        lockedScene = false
         operation = null
         const px = T * zoomLevel(),
           tr = travellers.hit(e.offsetX, e.offsetY),
@@ -926,7 +1070,7 @@ export function mount(
     'dblclick',
     (e) => {
       if (local?.driver !== undefined) return
-      if (processes.hit(e.offsetX, e.offsetY)) return
+      if (liveHit(e.offsetX, e.offsetY) || processes.hit(e.offsetX, e.offsetY)) return
       const tr = travellers.hit(e.offsetX, e.offsetY)
       const m = markerAt(markers, e.offsetX, e.offsetY)
       if (tr) locate(tr.person)
@@ -936,6 +1080,15 @@ export function mount(
     options,
   )
   return {
+    replayEpisode,
+    replayClock,
+    phase(id: string, p: number) {
+      return nature.phase(w, id, p)
+    },
+    episodeSeek,
+    pace(ms: number) {
+      pace = ms
+    },
     followProcess,
     enter,
     look,
@@ -943,6 +1096,7 @@ export function mount(
     locate,
     nearby,
     panTo(x: number, y: number) {
+      lockedScene = false
       operation = null
       following = undefined
       if (local) publish(null)
@@ -971,6 +1125,7 @@ export function mount(
     reset,
     destroy() {
       stopped = true
+      earth.clear()
       terrain.clear()
       cities.clear()
       travellers.clear()

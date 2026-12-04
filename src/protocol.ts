@@ -19,6 +19,9 @@ export type Command =
       person?: number
       family?: boolean
       until?:
+        | 'birth'
+        | 'ocean'
+        | 'elder'
         | 'person'
         | 'starship'
         | 'startrade'

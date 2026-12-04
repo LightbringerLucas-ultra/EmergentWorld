@@ -1,0 +1,137 @@
+.map .liveOpen,
+.livePlayer,
+.livePopup {
+  background: #152838f5;
+  color: #e7f3ed;
+  border: 1px solid #708f90;
+  border-radius: 10px;
+  box-shadow: 0 5px 20px #0b20304f;
+  font-size: 13px;
+}
+.map .liveOpen {
+  position: absolute;
+  top: 9px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  padding: 8px 12px;
+  color: #97edd4;
+}
+.livePopup {
+  position: fixed;
+  margin: auto;
+  width: min(425px, 94vw);
+  max-height: 90dvh;
+  padding: 15px;
+  overflow: auto;
+}
+.livePopup::backdrop {
+  background: #0b203042;
+}
+.liveHead,
+.liveDetails nav,
+.livePopup nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.liveHead strong,
+.liveHead b {
+  flex: 1;
+  color: #ffe5a2;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.liveHead strong {
+  font-size: 16px;
+}
+.liveDetails nav,
+.livePopup nav {
+  flex-wrap: wrap;
+  margin: 9px 0;
+}
+.livePlayer button,
+.livePopup button {
+  font-size: 13px;
+  padding: 5px 9px;
+  min-height: 28px;
+}
+.livePopup button[aria-pressed='true'] {
+  background: #277564;
+  color: white;
+}
+.livePopup > input {
+  width: 100%;
+  padding: 7px;
+}
+.liveRows {
+  overflow: auto;
+  max-height: 38dvh;
+  margin: 8px 0;
+}
+.liveRows button {
+  width: 100%;
+  margin-bottom: 4px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 12px;
+  text-align: left;
+}
+.liveRows span {
+  color: #8fe6cb;
+}
+.liveRows small {
+  grid-column: 2;
+}
+.livePlayer small,
+.livePopup small {
+  font-size: 12px;
+  color: #c3d6db;
+  line-height: 1.6;
+}
+.livePlayer {
+  position: absolute;
+  z-index: 16;
+  bottom: 10px;
+  right: 10px;
+  padding: 8px;
+  width: min(335px, 92%);
+  max-height: 68%;
+  overflow: auto;
+}
+.livePlayer input {
+  accent-color: #73dcc2;
+  flex: 1;
+  min-width: 45px;
+}
+.livePlayer .liveHead + .liveHead {
+  margin-top: 4px;
+}
+.liveDetails p {
+  margin: 4px 0;
+  line-height: 1.6;
+}
+@container (max-width:800px) {
+  .livePlayer {
+    bottom: 58px;
+  }
+  .map:has(.livePlayer) .radar {
+    display: none;
+  }
+}
+@container (max-width:500px) {
+  .map .liveOpen {
+    left: auto;
+    right: 8px;
+    top: 51px;
+    transform: none;
+  }
+  .map:has(.livePlayer) .lens {
+    visibility: hidden;
+  }
+  .livePlayer {
+    bottom: 8px;
+  }
+}

@@ -1,4 +1,6 @@
+import { baggage, fund, paid } from './lifeEvents'
 import { deployed } from './campaign'
+import { waystation } from './landUse'
 import { siteAt } from './continent'
 import { initEco } from './economy'
 import { attach } from './nations'
@@ -448,6 +450,7 @@ function depart(w: World, src: Town, site: Site, chosen: Choice, building: boole
     checked: w.actions.length,
     skills,
   })
+  if (w.living) baggage(w, src, fund(src, '旅团', id), bank, cash, true, '启程携款')
 }
 const current = (r: Trip) => r.route[r.cursor]
 const end = (r: Trip) => r.route[r.route.length - 1]
@@ -460,6 +463,7 @@ export function supplyTrip(w: World, id: number): string {
   r.supply += amount
   r.received += amount
   r.anchor = w.nextId // intervene records the intervention next.
+  if (w.living) waystation(w, r, '补给', amount, '收到神迹援粮 ' + amount + ' 份。', r.anchor)
   r.note = '队伍 #' + id + ' 获得额外口粮 ' + amount + ' 份，可供全队 2 季。'
   if (w.progressive) {
     const notes = (r.notes ??= [{ tick: r.departed, text: r.reason }])
@@ -487,6 +491,7 @@ function arrival(w: World, r: Trip, emit: Emit) {
   to.lastMove = w.tick
   to.people.bank += r.bank
   to.eco.cash += r.cash
+  if (w.living) baggage(w, to, fund(w.towns[r.from], '旅团', r.id), r.bank, r.cash, false, '旅团交存')
   to.food += r.food
   if (building) to.settlers = n
   if (r.tag === '避旱' && !r.returning) to.polity.refugees += n
@@ -616,9 +621,13 @@ function provision(w: World, r: Trip, emit: Emit) {
     source.food -= amount
     source.eco.cash += price
     r.cash -= price
+    if (w.living)
+      paid(w, fund(src, '旅团', r.id), fund(source, '国库'), price, '金', '旅团购粮 ' + amount + ' 份')
     r.food += amount
     r.received += amount
     r.lastShop = k
+    if (w.living)
+      waystation(w, r, '补给', amount, `从${source.name}获得 ${amount} 份粮，付 ${price} 金币。`, w.nextId)
     r.note += source.name + (ally ? '援粮 ' : '售粮 ') + amount + '，支付 ' + price + ' 金币。'
     emit(src, '补给', r.leaderName + '一行获得 ' + amount + ' 份口粮', r.note, false, [
       r.id,
@@ -635,6 +644,8 @@ function provision(w: World, r: Trip, emit: Emit) {
     r.food += amount
     r.received += amount
     r.gathered += amount
+    if (w.living)
+      waystation(w, r, type < 2 ? '捕鱼' : '采集', amount, `就地获得 ${amount} 份粮，补入旅团口粮。`)
     if (amount) r.note += (type < 2 ? '捕鱼' : '采集') + ' ' + amount + '。'
   }
   r.supply += r.received
@@ -662,7 +673,7 @@ function survivors(w: World, r: Trip, emit: Emit) {
     }
     if (p.age >= p.life || p.health <= 0) {
       const cause = p.health <= 0 ? '旅途缺粮' : '旅途年老'
-      buryTraveler(w, origin, p, cause)
+      buryTraveler(w, origin, p, cause, r)
       r.losses++
       r.anchor = emit(
         origin,
@@ -678,6 +689,7 @@ function survivors(w: World, r: Trip, emit: Emit) {
   if (!keep.length) {
     origin.people.bank += r.bank
     origin.eco.cash += r.cash
+    if (w.living) baggage(w, origin, fund(origin, '旅团', r.id), r.bank, r.cash, false, '旅团公款退回')
     origin.food += r.food
     emit(origin, '返程', origin.name + '收回旅团公款', '同行者全部离世，未用公款与粮食退回原城。', true, [
       r.id,

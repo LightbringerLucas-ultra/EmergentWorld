@@ -8,10 +8,11 @@ export const pigment = {
   贸易: '#e5b553',
   守护: '#529bbd',
 }
+type Appearance = Pick<Person, 'id' | 'job' | 'age' | 'species' | 'sex'>
 const trims = ['#70453b', '#46313a', '#be6b42', '#514755', '#8d6649']
 const skins = ['#ffe0a8', '#f5c289', '#c4885c', '#fed194']
 const border = '#372f38'
-function draw(c: C, p: Person, back: boolean) {
+function draw(c: C, p: Appearance, back: boolean) {
   const { r } = pen(c)
   const elf = p.species === '森灵',
     child = p.age < 64
@@ -86,7 +87,7 @@ function draw(c: C, p: Person, back: boolean) {
   }
 }
 
-function key(p: Person) {
+function key(p: Appearance) {
   return [
     p.id % 5,
     Math.floor(p.id / 32) % 4,
@@ -109,7 +110,7 @@ export function avatar(p: Person): string {
   return heads.get(id)!
 }
 const bodies = new Map<string, HTMLCanvasElement>()
-export function personSprite(c: C, p: Person, frame: number, back: boolean, working: boolean) {
+export function personSprite(c: C, p: Appearance, frame: number, back: boolean, working: boolean) {
   const id = key(p) + back
   if (!bodies.has(id)) {
     const tmp = surface(10, 13)

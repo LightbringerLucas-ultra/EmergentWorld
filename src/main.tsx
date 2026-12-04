@@ -100,11 +100,18 @@ const domains = { industry: '城市与企业', wild: '原野与流域', society:
 type Domain = keyof typeof domains
 type Modal = 'find' | Domain | 'new' | 'files' | 'help' | Exclude<Section, 'village'> | null
 const classic = new URLSearchParams(location.search).get('classic') === '1'
-const standard = classic ? defaults : { ...defaults, progressive: true }
+const liveMode = !classic && !new URLSearchParams(location.search).has('progress')
+const standard = classic
+  ? defaults
+  : { ...defaults, progressive: true, ...(liveMode ? { living: true } : {}) }
+import { episodes, type Episode } from './episodes'
+import { LiveMap } from './LiveMap'
 function App() {
   const [simple, simplify] = useState(!classic)
   const [phasePause, autoPause] = useState(true)
   const [processKey, setProcess] = useState<string>()
+  const [episodeKey, setEpisodeKey] = useState<string>()
+  const sceneClick = useRef<(key: string) => void>(() => {})
   const feedback = useRef<(t: ProcessTarget) => void>(() => {})
   const tools = useRef<HTMLDivElement>(null)
   const [guide, guiding] = useState(false)
@@ -139,7 +146,7 @@ function App() {
   const [selected, select] = useState<number | null>(null)
   const [tile, setTile] = useState<[number, number] | null>(null)
   const [playing, play] = useState(false),
-    [speed, setSpeed] = useState(classic ? 1 : 0.5)
+    [speed, setSpeed] = useState(classic ? 1 : liveMode ? 0.25 : 0.5)
   const [modal, show] = useState<Modal>(null),
     [seed, setSeed] = useState('')
   const [files, setFiles] = useState<db.Save[]>([]),
@@ -223,6 +230,8 @@ function App() {
         setRebuilding(undefined)
       }
     } else w = await run(command)
+    setEpisodeKey(undefined)
+    view.current?.replayEpisode()
     view.current?.reset()
     endWatch()
     setProcess(undefined)
@@ -252,7 +261,7 @@ function App() {
     if (m === 'files' || m === 'time') void act(refresh)
     if (m === 'new') {
       setSeed(randomSeed())
-      setSetup({ ...(world?.setup ?? defaults), progressive: standard.progressive })
+      setSetup({ ...(world?.setup ?? defaults), progressive: standard.progressive, living: standard.living })
     }
     if (m === 'history') {
       viewLog(undefined)
@@ -278,6 +287,7 @@ function App() {
       track,
       {
         street,
+        episode: (k) => sceneClick.current(k),
         process: (t) => feedback.current(t),
         radar: () => radar.current,
         inspect: (id) => see.current(id),
@@ -313,6 +323,7 @@ function App() {
     if (modal) dialog.current?.showModal()
   }, [modal])
   useEffect(() => {
+    view.current?.pace(playing ? 950 / speed : 5500)
     if (!playing) return
     // The fixed interval controls submission only. Busy ticks are skipped, never queued.
     const handle = setInterval(() => {
@@ -555,7 +566,42 @@ function App() {
     open('people')
   }
   see.current = inspect
+  const chooseEpisode = (e?: Episode, w = world) => {
+    setEpisodeKey(e?.key)
+    if (e) {
+      play(false)
+      show(null)
+      setProcess(undefined)
+      pick(null)
+      setLayer('terrain')
+      view.current?.update(w, null)
+      view.current?.track(null)
+    }
+    view.current?.replayEpisode(e)
+  }
+  sceneClick.current = (k) => chooseEpisode(episodes(world).find((e) => e.key === k))
+  const waitScene = (kind: 'birth' | 'elder' | 'ocean' | 'step') =>
+    void act(async () => {
+      play(false)
+      const w = await run({
+        type: 'advance',
+        count: Math.min(kind === 'step' ? 1 : 320, maxTick - tick),
+        until: kind === 'step' ? undefined : kind,
+      })
+      setWorld(w)
+      const list = episodes(w)
+      const e = list.find((a) =>
+        kind === 'birth'
+          ? a.kind === '出生'
+          : kind === 'elder'
+            ? a.kind === '离世' && a.data.cause.includes('年老')
+            : a.kind === '作业' && (kind === 'step' || a.data.kind === '海贸'),
+      )
+      chooseEpisode(e ?? list.find((a) => a.kind === '地形'), w)
+      if (!e) tell('已推进 ' + (w.tick - tick) + ' 季，暂未遇到，可以继续等待。')
+    })
   function chooseFlow(f?: Flow, w = world!, target?: ProcessTarget) {
+    if (episodeKey) chooseEpisode()
     if (f) play(false)
     side.current?.scrollTo(0, 0)
     setProcess(f?.key)
@@ -609,17 +655,24 @@ function App() {
   const apply = (action: Action) => {
     play(false)
     void act(async () => {
-      if (action.power === '启用进程') {
+      if (action.power === '启用进程' || action.power === '启用现场') {
         const parent = Number(await db.save(world, branch.current, true))
         const w = await run({ type: 'act', action })
         branch.current = { parent, fork: world.tick }
         setWorld(w)
-        tell('已保存原进度，从本季启用逐季进程。')
+        tell(w.living ? '已保存原进度，推进一季看地图现场。' : '已保存原进度，从本季启用逐季进程。')
         return
       }
       const w = await run({ type: 'act', action })
       setWorld(w)
       learned('act')
+      if (w.earth && w.earth.id !== world.earth?.id) {
+        chooseEpisode(
+          episodes(w).find((e) => e.kind === '地形'),
+          w,
+        )
+        return
+      }
       if (action.power === '修路' || action.power === '复电') learned('repair')
       if (action.power !== '援粮') {
         setTracked(null)
@@ -906,6 +959,19 @@ function App() {
             </nav>
             <div className="map panel">
               <div ref={host} className="canvas" />
+              {world.living && (
+                <LiveMap
+                  w={world}
+                  map={view.current}
+                  current={episodeKey ? episodes(world).find((e) => e.key === episodeKey) : undefined}
+                  choose={chooseEpisode}
+                  seek={waitScene}
+                  busy={busy || tick >= maxTick}
+                  inspect={inspect}
+                  pause={() => play(false)}
+                />
+              )}
+
               {village && near && view.current ? (
                 <Village
                   wait={waitPerson}
@@ -1252,7 +1318,8 @@ function App() {
                 viewLog(id)
               }}
               follow={(id) => focusResident(world, id)}
-              enable={() => apply({ power: '启用进程', town: current.id })}
+              liveMode={liveMode}
+              enable={() => apply({ power: liveMode ? '启用现场' : '启用进程', town: current.id })}
             />
           ) : (
             <>
@@ -1786,10 +1853,26 @@ function App() {
                   <input
                     type="checkbox"
                     checked={!!setup.progressive}
-                    onChange={(e) => setSetup({ ...setup, progressive: e.target.checked })}
+                    onChange={(e) =>
+                      setSetup({
+                        ...setup,
+                        progressive: e.target.checked,
+                        living: e.target.checked && liveMode,
+                      })
+                    }
                   />
                   逐季进程（关闭后采用 2.2 规则）
                 </label>
+                {liveMode && setup.progressive && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!!setup.living}
+                      onChange={(e) => setSetup({ ...setup, living: e.target.checked })}
+                    />
+                    地图现场与地貌作业（关闭后采用 2.3 规则）
+                  </label>
+                )}
                 <SetupPanel value={setup} change={setSetup} />
               </details>
               <p>相同种子和规则会重现同一世界。生成后，当前未保存的进度将丢失。</p>

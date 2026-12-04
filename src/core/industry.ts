@@ -1,4 +1,5 @@
 import type { Action, Emit, Town, World } from './types'
+import { fund, paid } from './lifeEvents'
 import { remember, type Person } from './people'
 import { transfer } from './household'
 import { hash } from './random'
@@ -175,8 +176,8 @@ const adult = (p: Person) => p.age >= 64 && p.health >= 35
 // Wealth cushions the four-coin risk. Cautious, poor residents abstain.
 const investor = (p: Person) =>
   adult(p) && p.wealth >= 8 && p.traits[1] + p.traits[3] + Math.min(24, p.wealth) >= 84
-function join(w: World, t: Town, p: Person, id: number) {
-  transfer(w, t, p, null, 4, 14)
+function join(w: World, t: Town, p: Person, id: number, opening = false) {
+  transfer(w, t, p, null, 4, 14, t.people, opening ? id : undefined)
   remember(w, p, '以 4 铜入股' + t.name + '工坊 #' + id + '，取得一半分配权。')
 }
 const builder = (t: Town, absent?: Set<number>) =>
@@ -479,7 +480,7 @@ function incorporate(w: World, t: Town, c: City, emit: Emit) {
     lease: 6,
     batches: 0,
   })
-  for (const p of owners) join(w, t, p, id)
+  for (const p of owners) join(w, t, p, id, true)
   t.people.bank -= 8
   t.people.bank += 6
   firm.cash -= 6
@@ -502,6 +503,14 @@ function incorporate(w: World, t: Town, c: City, emit: Emit) {
   if (c.notes.length > 4) c.notes.shift()
   c.bank -= 10
   firm.cash += 10
+  if (w.living) {
+    const company = fund(t, '企业', id),
+      bank = fund(t, '银行'),
+      city = fund(t, '公账')
+    paid(w, company, city, 6, '铜', '厂房租权')
+    paid(w, city, bank, 12, '铜', '银行存款')
+    paid(w, bank, company, 10, '铜', '工坊借款 #' + n.id)
+  }
   const note = record(
     w,
     c,
@@ -533,6 +542,7 @@ function settleDeposit(w: World, t: Town, c: City, n: Note) {
   )
   c.bad += n.writeoff
   t.people.bank += c.bank
+  if (w.living) paid(w, fund(t, '银行'), fund(t, '公账'), c.bank, '铜', '银行兑付')
   c.bank = c.deposit = 0
 }
 function payNote(w: World, c: City, n: Note, available: number) {
@@ -544,12 +554,17 @@ function payNote(w: World, c: City, n: Note, available: number) {
   f.cash -= amount
   n.paid += amount
   c.bank += amount
+  if (w.living) {
+    const t = w.towns[w.industry.cities.indexOf(c)]
+    paid(w, fund(t, '企业', f.id), fund(t, '银行'), amount, '铜', '工坊还款 #' + n.id)
+  }
 }
 const latest = (c: City) => c.orders[c.orders.length - 1]
 function giveBack(w: World, t: Town, c: City, o: Order) {
   o.status = '退货'
   o.end = w.tick
   t.people.bank += o.escrow
+  if (w.living) paid(w, fund(t, '托管', o.id), fund(t, '公账'), o.escrow, '铜', '退货退款')
   o.escrow = 0
   c.stock += o.quantity
   c.batch = o.batch
@@ -563,6 +578,7 @@ function liquidate(w: World, t: Town, c: City, n: Note, emit: Emit) {
   const buyout = Math.min(t.people.bank, 2 + c.stock / 2)
   t.people.bank -= buyout
   f.cash += buyout
+  if (w.living) paid(w, fund(t, '公账'), fund(t, '企业', f.id), buyout, '铜', '回购租权与余货')
   c.supplies += c.stock
   c.rescued += c.stock
   c.stock = 0
@@ -612,7 +628,8 @@ function distribute(w: World, t: Town, c: City, amount: number) {
         }
       }
     }
-    if (p) transfer(w, t, null, p, part, 16)
+    if (p) transfer(w, t, null, p, part, 16, t.people, f.id)
+    else if (w.living) paid(w, fund(t, '企业', f.id), fund(t, '公账'), part, '铜', '空置席位分配')
   }
   if (amount)
     record(
@@ -642,6 +659,7 @@ function receive(w: World, t: Town, c: City, o: Order) {
   o.end = w.tick
   const f = c.firm!
   f.cash += o.escrow
+  if (w.living) paid(w, fund(t, '托管', o.id), fund(t, '企业', f.id), o.escrow, '铜', '工料入库')
   f.profit += o.escrow
   o.escrow = 0
   c.supplies += o.quantity
@@ -692,7 +710,8 @@ function order(w: World, t: Town, c: City) {
     f.cash -= 7
     f.profit -= 7
     t.people.bank += 7
-    transfer(w, t, null, employee, 5, 15)
+    if (w.living) paid(w, fund(t, '企业', f.id), fund(t, '公账'), 2, '铜', '购纤维 2 份')
+    transfer(w, t, null, employee, 5, 15, t.people, f.id)
     f.batches++
     if (f.batches === 1)
       remember(w, employee, '为工坊 #' + f.id + ' 加工首批工料，订单 #' + w.industry.next + '，实收 5 铜。')
@@ -718,6 +737,7 @@ function order(w: World, t: Town, c: City) {
     batch: c.batch,
   }
   c.orders.push(o)
+  if (w.living) paid(w, fund(t, '公账'), fund(t, '托管', o.id), o.escrow, '铜', '工料预付款')
   if (c.orders.length > 6) c.orders.shift()
   c.stock = 0
   c.status = '发货，公库已付托管金'
