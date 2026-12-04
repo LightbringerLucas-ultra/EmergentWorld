@@ -1,6 +1,7 @@
 import type { Town } from '../core/types'
 import { details, detailStrength } from './cityCostume'
-import { worksite } from './worksite'
+import { worksite, layCourses } from './worksite'
+import { builtFraction } from './buildRoute'
 import { barrier, cart, crate, premises } from './avenue'
 import { building } from './building'
 import { colors, pen, peak, rng, surface, tree, type C } from './draw'
@@ -372,14 +373,22 @@ export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false) {
   for (const s of order) {
     c.save()
     c.translate(Math.round(100 * s.x), Math.round(100 * s.y))
-    lotArt(c, t, s, q)
+    lotArt(c, t, s, s.parcel === undefined || !g.homes.length ? q : rng(t.name + s.parcel))
     c.restore()
   }
   return c.canvas
 }
 type XYPoint = { x: number; y: number }
 
-export function animateTown(c: C, t: Town, p: Plan, street: City | undefined, time: number, season: number) {
+export function animateTown(
+  c: C,
+  t: Town,
+  p: Plan,
+  street: City | undefined,
+  time: number,
+  season: number,
+  phase?: number,
+) {
   c.save()
   c.scale(0.01, 0.01)
   const { x, y } = p.hubs[5],
@@ -414,7 +423,15 @@ export function animateTown(c: C, t: Town, p: Plan, street: City | undefined, ti
     if (build)
       for (const s of build.sites) {
         const a = parcelPos(s.tile)
-        worksite(c, a.x * 100, a.y * 100, s, build.stage, !!build.pause)
+        if (phase === undefined) worksite(c, a.x * 100, a.y * 100, s, build.stage, !!build.pause)
+        else {
+          c.save()
+          c.translate(a.x * 100, a.y * 100)
+          layCourses(c, s, builtFraction(street, s, phase), build, t.era, () => {
+            lotArt(c, t, { ...a, site: 0, kind: s.type, hx: 0, hy: 0 }, rng(t.name + s.tile))
+          })
+          c.restore()
+        }
       }
     if (street.block >= 0) {
       const a = parcelPos(street.block)

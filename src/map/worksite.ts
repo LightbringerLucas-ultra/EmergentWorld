@@ -1,5 +1,74 @@
 import { pen, type C, surface } from './draw'
-import type { Planned } from '../core/industry'
+import type { Planned, Project } from '../core/industry'
+
+// Reveal the same pixels used by the completed town. Fences and scaffolds
+// disappear as the last courses go up; there are no on-map progress bars.
+export function layCourses(
+  c: C,
+  site: Planned,
+  built: number,
+  project: Project,
+  era: number,
+  finish: () => void,
+) {
+  const { r, o } = pen(c)
+  const active = site === project.sites[0],
+    road = site.type === '道路'
+  c.save()
+  c.globalAlpha *= Math.min(1, (1 - built) * 5)
+  const plank = (x: number, y: number, w: number, h: number) => {
+    r('#574038', x, y, w, h)
+    r('#cd8049', x, y, w - 1, h - 1)
+    r('#ffcd79', x, y, h > w ? 1 : w - 1, h > w ? h - 1 : 1)
+  }
+  o(active ? '#6943349c' : '#55433a54', 0, 3, 22, 12)
+  if (active) {
+    r('#b78254', -19, -10, 37, 23)
+    for (let k = 0; k < 9; k++)
+      r(k % 2 ? '#915837' : '#d6a771', -17 + ((13 * k) % 30), -8 + ((5 * k) % 18), 6, 2)
+    if (built < 0.25) {
+      for (let i = 0; i < project.wood; i++) plank(-17 + i, -2 + i * 4, 15, 3)
+      for (let i = 0; i < project.stone; i++) {
+        const x = [2, 10, 6][i],
+          y = i === 2 ? -4 : 1
+        r('#584652', x, y, 8, 7)
+        r('#98969a', x, y, 7, 6)
+        r('#d9cbb6', x, y, 6, 3)
+      }
+    }
+    if (built > 0 && !road) {
+      const h = Math.min(20, Math.ceil(built * 42))
+      r('#968475', -15, -9, 31, 19)
+      r('#d7b998', -14, -9, 29, 3)
+      for (const x of [-14, 11]) {
+        plank(x, -8 - h, 3, h + 18)
+        plank(x, 10 - h, 3, h)
+      }
+      plank(-15, -8 - h, 31, 3)
+      plank(-15, 9 - h, 31, 3)
+    }
+  }
+  for (const x of [-20, 17]) for (const y of [-10, 13]) plank(x, y - 6, 3, 7)
+  if (active) {
+    plank(-20, -22, 3, 9)
+    r(project.pause ? '#c05145' : '#ed9822', -18, -22, 10, 6)
+    r('#ffe198', -18, -22, 10, 1)
+    r('#fff3bd', -16, -20, 3, 3)
+  }
+  c.restore()
+  if (built <= 0) return
+  c.save()
+  c.beginPath()
+  if (road) c.rect(-25, -19, Math.ceil(50 * built), 38)
+  else {
+    const height = era === 0 ? 32 : era < 3 ? 42 : 57
+    const level = Math.floor(16 - height * built - Math.max(0, built - 0.9) * 200)
+    c.rect(-34, level, 68, 24 - level)
+  }
+  c.clip()
+  finish()
+  c.restore()
+}
 
 const cache = new Map<string, HTMLCanvasElement>()
 export function worksite(c: C, x: number, y: number, s: Planned, phase: string, paused: boolean) {

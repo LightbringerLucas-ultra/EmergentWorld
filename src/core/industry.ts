@@ -15,6 +15,15 @@ export type Site = {
   project?: number
 }
 export type Planned = Pick<Site, 'tile' | 'type' | 'cost'> & { work: number; need: number }
+// The itinerary survives completion so the foreman and helpers can walk home.
+export type Shift = {
+  tick: number
+  project: number
+  people: number[]
+  jobs: { phase: number; tile: number; person: number }[]
+  supply?: { depot: number; wood: number; stone: number; unloaded: boolean }
+  stopped?: boolean
+}
 export type Project = {
   id: number
   title: '主街' | '住宅'
@@ -71,6 +80,7 @@ export type Note = {
   end: number
 }
 export type City = {
+  shift?: Shift
   project?: Project
   projects?: Project[]
   road: number[]
@@ -399,14 +409,7 @@ function construct(w: World, t: Town, c: City, emit: Emit) {
       next.type + ' #' + next.tile + ' +' + delta + (complete ? '，验收付 ' + next.cost + ' 铜' : ''),
     )
     if (!complete) continue
-    const { tile, type, cost } = p.sites.shift()!
-    transfer(w, t, null, worker, cost, 13)
-    p.paid += cost
-    c.sites.push({ tile, type, cost, tick: w.tick, builder: worker.id, project: p.id })
-    if (type === '道路') c.road.push(tile)
-    if (type === '住宅') c.houses++
-    if (type === '仓库') c.warehouse = tile
-    if (type === '工坊') c.workshop = tile
+    completeSite(w, t, c, p, worker)
   }
   trace(
     w,
@@ -427,6 +430,20 @@ function construct(w: World, t: Town, c: City, emit: Emit) {
       result.join('。') +
       '。',
   )
+  finishProject(w, t, c, p, emit)
+}
+
+function completeSite(w: World, t: Town, c: City, p: Project, worker: Person) {
+  const { tile, type, cost } = p.sites.shift()!
+  transfer(w, t, null, worker, cost, 13)
+  p.paid += cost
+  c.sites.push({ tile, type, cost, tick: w.tick, builder: worker.id, project: p.id })
+  if (type === '道路') c.road.push(tile)
+  if (type === '住宅') c.houses++
+  if (type === '仓库') c.warehouse = tile
+  if (type === '工坊') c.workshop = tile
+}
+function finishProject(w: World, t: Town, c: City, p: Project, emit: Emit) {
   if (p.title === '主街') c.status = '主街施工 ' + p.done + ' / ' + p.total + ' 工'
   if (p.sites.length) return
   p.stage = '启用'
@@ -457,6 +474,167 @@ function construct(w: World, t: Town, c: City, emit: Emit) {
   ;(c.projects ??= []).push(p)
   delete c.project
 }
+function suspend(w: World, c: City, reason: string) {
+  const p = c.project!
+  if (c.shift) c.shift.stopped = true
+  p.pause = reason
+  if (p.title === '主街') c.status = '主街停工 · ' + reason
+  trace(w, p, '停工 · ' + reason)
+}
+function obstacle(t: Town, c: City) {
+  if (c.block >= 0) return '道路 #' + c.block + ' 阻断'
+  const reserve = c.project!.cost - c.project!.paid + 12
+  if (t.people.bank < reserve) return '民生公账需至少 ' + reserve + ' 铜'
+}
+
+// 2.6: commit a season's roster after extraction has reserved its workers.
+// Only the beats listed in jobs can change materials, land or balances.
+export function planShifts(w: World) {
+  for (const t of w.towns) {
+    const c = w.industry.cities[t.id]
+    if (!c) continue
+    delete c.shift
+    const p = c.project
+    if (!p || w.tick <= p.id) continue
+    p.pause = ''
+    const absent = deployed(w, t.id)
+    for (const x of w.landUse ?? []) {
+      if (x.town !== t.id || x.tick !== w.tick) continue
+      if (x.person !== undefined) absent.add(x.person)
+      for (const m of x.crew ?? []) absent.add(m.person)
+    }
+    const crew: Person[] = []
+    const leader =
+      t.people.alive.find((r) => r.id === p.builder && adult(r) && !absent.has(r.id)) ?? builder(t, absent)
+    p.builder = leader?.id ?? 0
+    if (!leader) {
+      suspend(w, c, t.pop ? '缺少能出工的成年人' : '城址无人，待复居')
+      continue
+    }
+    const issue = obstacle(t, c)
+    if (issue) {
+      suspend(w, c, issue)
+      continue
+    }
+    crew.push(leader)
+    for (const r of t.people.alive) {
+      if (adult(r) && !absent.has(r.id) && r.id !== leader.id && r.job === '生产') crew.push(r)
+      if (crew.length === 4) break
+    }
+    // Two base units can be shared even in a hamlet where all skilled
+    // workers are away mining. Prefer a trader for the second carrying job.
+    if (crew.length === 1) {
+      const available = (r: Person) => adult(r) && !absent.has(r.id) && r.id !== leader.id
+      const carrier =
+        t.people.alive.find((r) => r.job === '贸易' && available(r)) ?? t.people.alive.find(available)
+      if (carrier) crew.push(carrier)
+    }
+    const s: Shift = { tick: w.tick, project: p.id, people: [], jobs: [] }
+    c.shift = s
+    const m = materials(p)
+    if (p.wood < m.wood || p.stone < m.stone) {
+      p.stage = '备料'
+      const depot = c.warehouse >= 0 ? c.warehouse : p.sites.find((v) => v.type === '仓库')!.tile
+      s.supply = { depot, wood: 0, stone: 0, unloaded: false }
+      const n = p.wood < m.wood && p.stone < m.stone ? 2 : 1
+      s.people = crew.slice(0, n).map((r) => r.id)
+      for (const person of s.people) {
+        s.jobs.push({ phase: 12, tile: depot, person }, { phase: 14, tile: p.sites[0].tile, person })
+      }
+      if (p.title === '主街') c.status = '主街正在备料'
+      continue
+    }
+    p.stage = '施工'
+    const skilled = crew.filter((r) => r.job === '生产').length
+    const capacity = 2 + skilled + Number(leader.skill >= 24 && leader.job === '生产') + Math.min(2, t.era)
+    const strain = t.food === 0 || leader.hunger > 60
+    const work = Math.min(p.total - p.done, strain ? Math.ceil(capacity / 2) : capacity)
+    s.people = crew.slice(0, work).map((r) => r.id)
+
+    // Up to five sessions. Never cross between sites during a single session.
+    // Each unit belongs to a named worker. All members attend the current site.
+    let i = 0,
+      remaining = p.sites[0].need - p.sites[0].work
+    const blocks = Math.min(5, work)
+    for (let j = 0; j < blocks && s.jobs.length < work; j++) {
+      const phase = blocks === 1 ? 10 : 6 + 2 * Math.round((4 * j) / (blocks - 1))
+      const n = Math.min(remaining, Math.ceil((work - s.jobs.length) / (blocks - j)))
+      for (let k = 0; k < n; k++) {
+        const person = s.people[s.jobs.length % s.people.length]
+        s.jobs.push({ phase, tile: p.sites[i].tile, person })
+      }
+      remaining -= n
+      if (remaining === 0) remaining = p.sites[++i]?.need ?? 0
+    }
+  }
+}
+
+export function buildBeat(w: World, phase: number, emit: Emit) {
+  if (phase < 6 || phase > 14 || phase % 2) return
+  for (const t of w.towns) {
+    const c = w.industry.cities[t.id],
+      s = c?.shift,
+      p = c?.project
+    if (!s || s.stopped || !p || s.project !== p.id) continue
+    const jobs = s.jobs.filter((j) => j.phase === phase)
+    if (!jobs.length) continue
+    const cart = s.supply,
+      stock = t.eco.stock
+    const staff = s.people.map((id) => t.people.alive.find((a) => a.id === id && adult(a)))
+    const issue = obstacle(t, c) ?? (staff.some((r) => !r) ? '本季有人无法继续出工' : '')
+    if (issue) {
+      if (cart && !cart.unloaded) {
+        stock.木材 += cart.wood
+        stock.石料 += cart.stone
+        cart.wood = cart.stone = 0
+      }
+      suspend(w, c, issue)
+      continue
+    }
+    if (cart) {
+      if (phase === 12) {
+        const m = materials(p)
+        cart.wood = Math.min(m.wood - p.wood, stock.木材, 2)
+        cart.stone = Math.min(m.stone - p.stone, stock.石料, 2)
+        if (!cart.wood && !cart.stone) {
+          suspend(w, c, '仓内缺少所需材料')
+          continue
+        }
+        stock.木材 -= cart.wood
+        stock.石料 -= cart.stone
+        trace(w, p, '第 12 刻从仓库领木材 ' + cart.wood + '、石料 ' + cart.stone + '。')
+      } else {
+        cart.unloaded = true
+        p.wood += cart.wood
+        p.stone += cart.stone
+        trace(w, p, '第 14 刻 ' + staff.map((r) => r!.name).join('、') + ' 将材料送到工地。')
+      }
+      continue
+    }
+    const site = p.sites[0]
+    site.work += jobs.length
+    p.done += jobs.length
+    if (phase === s.jobs[0].phase) for (const a of staff) a!.focus = Math.max(0, a!.focus - 2)
+    const complete = site.work === site.need
+    const leader = staff[0]!
+    trace(
+      w,
+      p,
+      '第 ' +
+        phase +
+        ' 刻 ' +
+        site.type +
+        ' #' +
+        site.tile +
+        ' · ' +
+        jobs.map((j) => staff[s.people.indexOf(j.person)]!.name + ' +1 工').join('、') +
+        (complete ? '，验收付领工 ' + leader.name + ' ' + site.cost + ' 铜。' : '。'),
+    )
+    if (complete) completeSite(w, t, c, p, leader)
+    finishProject(w, t, c, p, emit)
+  }
+}
+
 // Public deposits back the street bank in full. One note is shared by debtor
 // and creditor. Cash in escrow or the bank is never part of council cash.
 function incorporate(w: World, t: Town, c: City, emit: Emit) {
@@ -774,9 +952,10 @@ function cityTurn(w: World, t: Town, c: City, emit: Emit) {
     }
   }
   if (w.progressive === true) {
-    if (t.pop && !c.project) plan(w, t, c)
+    if (t.pop && !c.project && !c.shift) plan(w, t, c)
     const street = c.project?.title === '主街'
-    if (c.project) construct(w, t, c, emit)
+    if (c.project && !w.flow?.individual) construct(w, t, c, emit)
+    if (c.shift && !c.project && c.projects?.at(-1)?.title === '主街') return
     if (street || !c.road.length) return
   }
   if (c.block < 0 && t.pop) {
