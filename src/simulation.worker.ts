@@ -1,5 +1,6 @@
 import { traceLife } from './core/biography'
 import { traceCareer } from './core/career'
+import { watch, change } from './core/watch'
 import { create, step, replay, intervene, resumeLocal, type World } from './core'
 import { packSeason, seasonStart } from './delta'
 import { recipe, maxTick, brushes } from './core/rules'
@@ -62,6 +63,8 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
         const n = command.count
         if (!world || !Number.isInteger(n) || n < 1 || n > maxTick - world.tick)
           throw Error('最多推演至第 10,001 年春')
+        const watched = command.until === 'person' ? watch(world, command.person ?? -1) : undefined
+        if (watched && !watched.alive) throw Error('请选择仍在世的居民')
         // A compact deterministic rollback point avoids cloning every resident before each season.
         const checkpoint = recipe(world)
         try {
@@ -82,6 +85,7 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
           for (let i = 0; i < n; i++) {
             const first = world.nextId
             step(world)
+            if (watched && change(watched, watch(world, watched.id))) break
             if (command.until === 'starship' && world.orbit.flights.length) break
             if (command.until === 'starvote' && world.orbit.poll?.tick === world.tick) break
             if (command.until === 'dawn' && !world.orbit.flights.some((f) => f.id === departure)) break

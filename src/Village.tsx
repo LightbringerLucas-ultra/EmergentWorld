@@ -22,7 +22,11 @@ export function Village({
   local,
   eco,
   industry,
+  wait,
+  locked,
 }: {
+  wait: (id: number) => void
+  locked: boolean
   w: World
   t: Town
   apply: (a: Action) => void
@@ -172,6 +176,14 @@ export function Village({
                   </button>
                 )}
               </div>
+              {!driver && (
+                <>
+                  <button className="vwait" disabled={locked} onClick={() => wait(chosen.id)}>
+                    等此人变化
+                  </button>
+                  <small>推进全世界，最多 40 季。转职、指派到期、成年、迁居或死亡时暂停。</small>
+                </>
+              )}
               {driver && driver.age >= 64 && driver !== chosen && (
                 <>
                   <div className="vrow">
@@ -395,7 +407,7 @@ function Decision({ w, t, p }: { w: World; t: Town; p: Person }) {
       <summary>查看择业依据</summary>
       {expanded && (
         <>
-          {last && (!record || last[0] > record.tick || !last[1].startsWith('选择')) && (
+          {last && (!record || record.tick !== w.tick || !last[1].startsWith('选择')) && (
             <small>{entry(last)}</small>
           )}
           {percent >= 0 ? (
@@ -406,7 +418,7 @@ function Decision({ w, t, p }: { w: World; t: Town; p: Person }) {
             )
           )}
           {error && <small>{error}</small>}
-          {record && (
+          {record && record.tick === w.tick && (
             <div className="vrecord">
               <small>
                 截至 {stamp(record.tick)}

@@ -16,7 +16,9 @@ export type Command =
   | {
       type: 'advance'
       count: number
+      person?: number
       until?:
+        | 'person'
         | 'starship'
         | 'startrade'
         | 'starvote'

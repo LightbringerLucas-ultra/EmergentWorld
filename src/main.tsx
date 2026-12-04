@@ -45,6 +45,7 @@ import { EcologyPanel } from './EcologyPanel'
 import { HouseholdPanel } from './HouseholdPanel'
 import { EconomyPanel } from './EconomyPanel'
 import { PeoplePanel } from './PeoplePanel'
+import { watch, change as personalChange } from './core/watch'
 import { Village } from './Village'
 import { Ambience } from './Ambience'
 import './observatory.css'
@@ -140,6 +141,16 @@ function App() {
   const dialog = useRef<HTMLDialogElement>(null)
   const view = useRef<ReturnType<typeof mount> | null>(null)
   const locked = useRef(false)
+  const stopWatching = useRef(false)
+  const [waiting, waitFor] = useState(false)
+  const [receipt, report] = useState<{
+    id: number
+    name: string
+    tick: number
+    seasons: number
+    text: string
+  }>()
+  const side = useRef<HTMLElement>(null)
   const timer = useRef<number>(0)
   function tell(s: string) {
     message(s)
@@ -193,6 +204,7 @@ function App() {
       }
     } else w = await run(command)
     view.current?.reset()
+    report(undefined)
     remembered.current = {}
     branch.current = link
     if (command.type === 'restore') learned('restore')
@@ -370,6 +382,56 @@ function App() {
     view.current?.layers(mode)
     view.current?.focus(id, move)
   }
+  function focusResident(w: World, id: number) {
+    if (
+      w.orbit.flights.some((f) => f.people.some((p) => p.id === id)) ||
+      w.orbit.colony?.people.alive.some((p) => p.id === id)
+    ) {
+      open('orbit')
+      setSpaceTarget(id)
+    } else if (watch(w, id).alive) {
+      show(null)
+      view.current?.update(w, selected, tile)
+      view.current?.locate(id)
+    } else inspect(id)
+  }
+  const waitPerson = (id: number) =>
+    act(async () => {
+      let now = world
+      const before = watch(now, id)
+      if (!before.alive || tick >= maxTick) return
+      const send = (text: string) =>
+        report({ id, name: before.name, tick: now.tick, seasons: now.tick - tick, text })
+      stopWatching.current = false
+      play(false)
+      waitFor(true)
+      send('正在等候 · 每 8 季可停')
+      side.current?.scrollTo(0, 0)
+      const end = Math.min(tick + 40, maxTick)
+      try {
+        let event = ''
+        while (now.tick < end && !stopWatching.current) {
+          now = await run({
+            type: 'advance',
+            until: 'person',
+            person: id,
+            count: Math.min(8, end - now.tick),
+          })
+          event = personalChange(before, watch(now, id))
+          if (event) break
+          send('正在等候 · 每 8 季可停')
+        }
+        send(event || (stopWatching.current ? '已停止等候' : '未出现所等变化'))
+        setWorld(now)
+        if (watch(now, id).alive) focusResident(now, id)
+      } catch (e) {
+        send('等候中断 · ' + errorText(e))
+        setWorld(now)
+      } finally {
+        play(false)
+        waitFor(false)
+      }
+    })
   const seek = (until: Until | Shortcut) => {
     play(false)
     void act(async () => {
@@ -638,6 +700,8 @@ function App() {
               <div ref={host} className="canvas" />
               {village && near && view.current ? (
                 <Village
+                  wait={waitPerson}
+                  locked={busy || tick >= maxTick}
                   map={view.current}
                   local={near}
                   industry={() => {
@@ -830,7 +894,46 @@ function App() {
             </button>
           </footer>
         </div>
-        <aside>
+        <aside ref={side}>
+          {receipt && (
+            <section className="panel watch-note" aria-label="居民观察">
+              <h2>
+                {receipt.name} <small>#{receipt.id}</small>
+                <div className="spacer" />
+                {!waiting && (
+                  <button className="plain" title="结束观察" onClick={() => report(undefined)}>
+                    <X />
+                  </button>
+                )}
+              </h2>
+              <div aria-live="polite">
+                <small>
+                  {date(receipt.tick)} · 经过 {receipt.seasons} 季
+                </small>
+                <p>{receipt.text}</p>
+              </div>
+              {waiting ? (
+                <button
+                  onClick={() => {
+                    stopWatching.current = true
+                  }}
+                >
+                  停止等候
+                </button>
+              ) : (
+                <div className="line">
+                  <button onClick={() => focusResident(world, receipt.id)}>
+                    {watch(world, receipt.id).alive ? '找到本人' : '查看故人'}
+                  </button>
+                  {watch(world, receipt.id).alive && (
+                    <button disabled={busy || tick >= maxTick} onClick={() => waitPerson(receipt.id)}>
+                      继续等候
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
           <section className="panel">
             <h2>
               <Globe2 />

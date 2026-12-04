@@ -123,6 +123,21 @@
   height: 27px;
   image-rendering: pixelated;
 }
+.watch-note.panel {
+  border-color: #b99155;
+}
+.watch-note p {
+  margin: 6px 0;
+  color: #ffdf97;
+}
+.watch-note .line {
+  margin: 0;
+}
+.village button.vwait {
+  color: #ffdf97;
+  background: #473d2d;
+  border-color: #ad8653;
+}
 .vpanel .vplan {
   color: #ffdf97;
   border-left: 2px solid;
@@ -137,6 +152,10 @@
 .vdecision summary,
 .vdecision strong {
   color: #b7ebd8;
+}
+.vdecision strong {
+  font: inherit;
+  font-weight: bold;
 }
 .vdecision summary {
   cursor: pointer;
