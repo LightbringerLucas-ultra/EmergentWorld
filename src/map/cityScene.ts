@@ -4,7 +4,7 @@ import type { Focus } from './street'
 import type { XY } from './travel'
 import { cityPlan, cityRadius, cityZoom, squared, parcelPos, type Plan } from './cityPlan'
 import { crowd, type Crowd, type Body } from './cityPeople'
-import { actor, animateTown, townArt, dots } from './cityArt'
+import { actor, animateTown, townArt, dots, campStage, pitchCamp } from './cityArt'
 import { nextStop } from './nextStop'
 import { units } from './processData'
 
@@ -16,6 +16,7 @@ type CityState = {
   layout: string
   paint: string
   art?: HTMLCanvasElement
+  camp?: boolean
   unpaved?: boolean
   high: boolean
   points?: HTMLCanvasElement
@@ -194,17 +195,23 @@ export function cityScene() {
         far = px < 25
       const own = !!w.flow?.individual && controlled === undefined
       const changed = !own && people.update(now, controlled, time === 0, !far)
-      if (!city.art || city.high !== high || city.unpaved !== unpaved) {
+      const stage = w.flow?.individual ? campStage(t.founded, w.tick, phase) : 1
+      const camp = stage < 1
+      if (!city.art || city.high !== high || city.unpaved !== unpaved || city.camp !== camp) {
+        city.camp = camp
         city.unpaved = unpaved
         city.high = high
-        city.art = townArt(t, plan, high, unpaved)
+        city.art = townArt(t, plan, high, unpaved, camp)
       }
       c.save()
       c.translate(origin.x, origin.y)
       c.scale(px, px)
       c.imageSmoothingEnabled = px < (high ? 62 : 22)
+      c.save()
+      c.globalAlpha *= Math.min(1, stage * 2.8)
       c.drawImage(city.art, -R, -R, 2 * R, 2 * R)
       c.imageSmoothingEnabled = false
+      if (camp) pitchCamp(c, t, plan, stage)
       if (!far)
         animateTown(
           c,
@@ -215,6 +222,7 @@ export function cityScene() {
           w.tick % 4,
           w.flow?.individual ? phase : undefined,
         )
+      c.restore()
       if (own) {
         // Individually routed residents are drawn across town boundaries in citizenScene.
       } else if (far) {

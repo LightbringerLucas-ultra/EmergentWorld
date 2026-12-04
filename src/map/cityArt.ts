@@ -251,7 +251,45 @@ function lotArt(c: C, t: Town, s: Lot, q: () => number) {
   }
 }
 
-export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false) {
+// Founding changes the roster at 22. Tie the initial camp's visual
+// assembly to the same world clock through the following season.
+export function campStage(founded: number, tick: number, phase: number) {
+  if (!founded) return 1
+  return Math.max(0, Math.min(1, ((tick - founded) * 24 + phase - 22) / 4))
+}
+const campLot = (s: Lot) =>
+  !s.pending && !s.kind && !s.tree && !s.field && !s.crates && (s.site < 5 || s.site === 6)
+
+export function pitchCamp(c: C, t: Town, g: Plan, stage: number) {
+  c.save()
+  c.scale(0.01, 0.01)
+  const lots = g.lots.filter(campLot).sort((a, b) => a.y - b.y)
+  for (const s of lots) {
+    const delay = 0.12 + (s.site === 6 ? 0.05 : 0.16) + 0.014 * (s.y + g.R)
+    const progress = Math.max(0, Math.min(1, (stage - delay) / 0.52))
+    if (!progress) continue
+    c.save()
+    c.translate(Math.round(s.x * 100), Math.round(s.y * 100))
+    if (progress < 1) {
+      const { r } = pen(c)
+      const dx = Math.round(s.hx * 76),
+        height = Math.round(s.hy * 82 * Math.min(1, progress * 3))
+      for (const x of [-dx, dx]) {
+        r('#66443b', x, 9 - height, 4, height)
+        r('#ffd695', x, 9 - height, 2, height)
+      }
+      if (progress > 0.21) r('#e7b578', -dx, 9 - height, dx * 2, 2)
+      c.beginPath()
+      c.rect(-80, (42 - 120 * progress) * 2 * s.hy, 160, 200)
+      c.clip()
+    }
+    lotArt(c, t, s, rng(t.name))
+    c.restore()
+  }
+  c.restore()
+}
+
+export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false, camp = false) {
   const { R, terrain, paths, lots, paved } = g
   const density = hi ? 100 : 28
   const side = Math.ceil(R * density)
@@ -371,6 +409,7 @@ export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false) {
     .slice()
     .sort((a, b) => Number(b.kind === '道路') - Number(a.kind === '道路') || a.y - b.y)
   for (const s of order) {
+    if (camp && campLot(s)) continue
     c.save()
     c.translate(Math.round(100 * s.x), Math.round(100 * s.y))
     lotArt(c, t, s, s.parcel === undefined || !g.homes.length ? q : rng(t.name + s.parcel))
