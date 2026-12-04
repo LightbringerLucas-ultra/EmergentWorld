@@ -8,6 +8,14 @@
 
 [打开单文件离线版](https://lightbringerlucas-ultra.github.io/EmergentWorld/%E6%96%87%E6%98%8E%E6%B6%8C%E7%8E%B0.html) · [试玩场景](WALKS_SAVES.md) · [本机运行与部署](DEPLOY.md)
 
+## 游戏截图
+
+[![大陆全景，首批聚落分布在沿海、林地和山脉之间](docs/screenshots/continent.png)](docs/screenshots/continent.png)
+
+| 云汀居民在林地伐木 | 望舒迁民同船渡海 |
+| --- | --- |
+| [![四名居民在森林地块分别伐木](docs/screenshots/forestry.png)](docs/screenshots/forestry.png) | [![九名迁民乘船沿航线前往新聚落](docs/screenshots/migration.png)](docs/screenshots/migration.png) |
+
 ## 先试一趟伐木
 
 1. 滚轮放大，在地图上点任意一位居民。镜头跟随本人，信息卡只显示名字、当前动作和携带物。点「详情」才展开更多选项。人群重叠时可在卡片里换人。点左上「世界」看整个大陆。
