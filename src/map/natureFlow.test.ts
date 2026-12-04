@@ -21,7 +21,11 @@ it('第0刻起代表离城。第8刻才有货。第12刻交付且重新显示城
   advancePhase(w, 0)
   const log = w.landUse!.find((r) => r.kind === '伐木')!
   const site = location(log.tile, w.map.width)
-  const pose = (p: number) => motion(active(w).find((v) => v.log.id === log.id)!, p)
+  const pose = (p: number) =>
+    motion(
+      active(w).find((v) => v.log.id === log.id)!,
+      p,
+    )
   expect(scene.away(w, 0).has(log.person!)).toBe(true)
   advancePhase(w, 6)
   expect(pose(6.5)).toMatchObject({ q: site, harvesting: true, loaded: false })
@@ -65,7 +69,12 @@ it('耗尽的格子不再画现货，即使工人离开仍保留树桩与鱼群�
     expect(level(stockAt(w, tile, kind)!, 16)).toBe(0)
   }
   advancePhase(w, 8)
-  expect(motion(active(w).find((a) => a.log.tile === wood)!, 8)).toMatchObject({
+  expect(
+    motion(
+      active(w).find((a) => a.log.tile === wood)!,
+      8,
+    ),
+  ).toMatchObject({
     loaded: false,
     phase: '空返',
   })
@@ -100,5 +109,8 @@ it('跨季商船在途保持同一编号，第24刻与下季0刻位置相同，�
   expect(scene.phase(w, id, 24)).toBe('交货')
   expect(scene.center(w, id, 24)).toEqual(location(ocean.route.at(-1)!, w.map.width))
   advancePhase(w, 0)
-  expect(scene.center(w, id, 0)).toBeUndefined()
+  // A late delivery remains visible for five beats, even across rollover.
+  expect(scene.center(w, id, 0)).toEqual(location(ocean.route.at(-1)!, w.map.width))
+  advancePhase(w, 5)
+  expect(scene.center(w, id, 5)).toBeUndefined()
 })
