@@ -1,7 +1,8 @@
 import { influence } from './people'
 import { draw } from './random'
 import { maxTowns, type World, type Town, type Emit } from './types'
-import { nations, distance, support, succession } from './nations'
+import { dispute, canDispute, pending, embargo } from './social'
+import { nations, distance, succession } from './nations'
 export { unionName } from './names'
 
 import { initialCouncil, choose, assembly, type Council } from './council'
@@ -216,12 +217,6 @@ function govern(w: World, t: Town, emit: Emit) {
           ? '共用食物储备'
           : '本年制度贡献 ' + bonus + ' 知识'
 }
-function strength(t: Town) {
-  const guards = t.people.alive.filter((r) => r.age >= 64 && r.job === '守护').length
-  return Math.floor(
-    (guards * 5 + t.machines * 2 + t.pop / 5) * (1 + t.era * 0.25) * (t.polity.system === '王国' ? 1.25 : 1),
-  )
-}
 function meet(w: World, a: Town, b: Town, emit: Emit) {
   const p = a.polity,
     q = b.polity
@@ -235,16 +230,31 @@ function meet(w: World, a: Town, b: Town, emit: Emit) {
     }
     return
   }
+  if (pending(w, a, b) || embargo(w, a, b)) return
   // Dormant distant contacts do not create new annual negotiations.
   // Established treaties and tensions still receive an occasional review.
-  const nearby = distance(a, b) <= 48
+  const separation = distance(a, b)
+  const pressure =
+    w.setup.rivalry && separation <= 150
+      ? Math.max(1, 8 - Math.floor(separation / 32)) +
+        (Math.abs(a.fertility - b.fertility) >= 10 ? 3 : 0) +
+        (a.pop > a.capacity / 2 || b.pop > b.capacity / 2 ? 3 : 0) +
+        (a.eco.stock.木材 < 4 || b.eco.stock.木材 < 4 ? 3 : 0)
+      : 0
+  const nearby = separation <= 48 || pressure > 0
   const review = (w.tick / 4 + a.id + b.id) % 8 === 0 && (before !== 0 || p.treaties[b.id] > 0)
   if (!contact && !nearby && !review && before > -78) return
   const capitals = w.towns[p.nation].polity.relations[q.nation]
   const influence = a.id === p.nation && b.id === q.nation ? 0 : capitals >= 60 ? 2 : capitals < -50 ? -2 : 0
   const stress = a.food < a.pop || b.food < b.pop || p.unity < 40 || q.unity < 40
   const delta =
-    influence + (p.cult === q.cult ? 2 : -1) + Math.min(contact, 5) + (stress ? -7 : 1) + draw(w, 7) - 3
+    influence -
+    pressure +
+    (p.cult === q.cult ? 2 : -1) +
+    Math.min(contact, 5) +
+    (stress ? -7 : 1) +
+    draw(w, 7) -
+    3
   let bond = clamp(before + delta, -100, 100)
   const note = a.name + '与' + b.name
   const reason =
@@ -254,6 +264,7 @@ function meet(w: World, a: Town, b: Town, emit: Emit) {
     (stress ? '粮食或凝聚力不足' : '局势稳定') +
     '，首都外交影响 ' +
     influence +
+    (pressure ? '，资源争夺扣 ' + pressure : '') +
     '，关系从 ' +
     before +
     ' 变为 ' +
@@ -266,34 +277,12 @@ function meet(w: World, a: Town, b: Town, emit: Emit) {
     p.last = q.last = note + text + '。' + why
   }
   if (bond <= -78) {
-    const aidA = support(w, a),
-      aidB = support(w, b)
-    const sa = strength(a) + aidA,
-      sb = strength(b) + aidB
-    const [winner, loser] = sa >= sb ? [a, b] : [b, a]
-    const tax = Math.floor(loser.eco.cash / 10)
-    winner.eco.cash += tax
-    loser.eco.cash -= tax
-    loser.polity.unity = clamp(loser.polity.unity - 12)
-    p.conflicts++
-    q.conflicts++
-    treaty(
-      '爆发边境冲突',
-      '动员力 ' +
-        sa +
-        ' 对 ' +
-        sb +
-        '，其中国内协防 ' +
-        aidA +
-        ' 对 ' +
-        aidB +
-        '。' +
-        loser.name +
-        '支付 ' +
-        tax +
-        ' 钱，凝聚力受损。停战后关系恢复至 -16。',
-    )
-    bond = -16
+    if (canDispute(w, a) && canDispute(w, b)) {
+      treaty('发生边境争端', '四季交涉后仍未和解将进入战事。')
+      dispute(w, a, b, p.treaties[b.id] - 1)
+      return
+    }
+    bond = -77
   } else if (before >= -50 && bond < -50) treaty('互相禁运', '关系低于 -50，贸易暂停。')
   else if (before < -50 && bond >= -50) treaty('恢复贸易', '双方解除禁运。')
   else if (before < 60 && bond >= 60) {

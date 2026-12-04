@@ -1,0 +1,125 @@
+.samples {
+  padding: 9px;
+  background: #203540;
+  border-radius: 6px;
+  margin-top: 12px;
+}
+.samples > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+.samples button small {
+  display: block;
+  color: #9ed2bd;
+}
+.samples > div button {
+  display: block;
+  text-align: left;
+}
+.skyStrip > div {
+  display: flex;
+  justify-content: space-between;
+  color: #d8dcec;
+  margin: 6px;
+}
+.skyStrip span {
+  color: #ffde8e;
+}
+.domains,
+.domainTime,
+.stars .line {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 8px 0 12px;
+}
+.domains button {
+  font-size: 13px;
+  min-width: 52px;
+  padding: 7px 2px;
+  gap: 3px;
+  flex: 1;
+  justify-content: center;
+}
+.domains button svg {
+  width: 15px;
+  height: 15px;
+  color: #a7dfbc;
+}
+.domainTime b {
+  margin-right: auto;
+  color: #ffd788;
+}
+.domainTime button {
+  font-size: 13px;
+  padding: 6px;
+}
+.stars canvas {
+  width: 100%;
+  display: block;
+  image-rendering: pixelated;
+  border-radius: 7px;
+  border: 1px solid #475774;
+}
+.stars .planet {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr);
+  margin: 1rem 0;
+}
+.stars .planet canvas {
+  cursor: crosshair;
+}
+.stars details {
+  padding: 8px 12px;
+  margin: 7px 0;
+  background: #16212c;
+}
+.stars button {
+  margin: 2px;
+}
+.stars summary {
+  cursor: pointer;
+}
+.stars .skyStrip {
+  margin: 10px 0;
+}
+.stars {
+  overflow-wrap: anywhere;
+}
+.stars .cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.cards section {
+  flex: 1;
+  background: #1d313b;
+  padding: 10px;
+}
+.cards b {
+  display: block;
+  color: #edcb87;
+}
+.branches {
+  max-height: 240px;
+  overflow: auto;
+}
+.branches button {
+  margin: 3px 4px;
+  white-space: normal;
+}
+@media (max-width: 680px) {
+  .stars .planet {
+    display: block;
+  }
+  .domainTime {
+    gap: 3px;
+  }
+  .domainTime button {
+    padding: 5px 3px;
+  }
+}

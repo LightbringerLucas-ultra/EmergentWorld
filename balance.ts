@@ -1,10 +1,65 @@
-import { create, step, type Setup, type World } from './src/core'
+import * as current from './src/core'
+import * as previous from './src/v13'
+import type { Setup, World } from './src/core'
 import { defaults } from './src/core/rules'
-import { sumMoney } from './src/core/household'
+import { sumGold, sumMoney } from './src/core/household'
+const v13 = process.argv.includes('--v13')
+const create = v13 ? (previous.create as unknown as typeof current.create) : current.create
+const step = v13 ? (previous.step as unknown as typeof current.step) : current.step
 
 // Run sequentially. One JSON record per 4,000-season window, no world files.
-const length = 4000
 const seeds = ['AURORA-01', 'RIVER-02']
+const sample = (i: number) => seeds[i] ?? 'G' + String(i + 1).padStart(3, '0')
+const settings = (i: number): Setup => ({
+  ...defaults,
+  magic: i % 2 === 0,
+  climate: i % 4 < 2 ? '温和' : '严酷',
+})
+function extra(w: World) {
+  if (!w.industry) return {}
+  const cities = w.industry.cities
+  const population = w.towns
+    .flatMap((t) => t.people.alive)
+    .concat(
+      w.orbit.colony?.people.alive ?? [],
+      w.orbit.flights.flatMap((f) => f.people),
+      w.trips.flatMap((t) => t.people),
+    )
+  const money = population.map((p) => p.wealth).sort((a, b) => a - b)
+  const all = money.reduce((sum, v) => sum + v, 0) * money.length
+  const alive = new Set<number>()
+  for (const zone of w.wild.patches)
+    for (const s of zone.moths) if (s.traits.some((n) => n > 0)) alive.add(s.species)
+  const colony = w.orbit.colony
+  const stagnant = w.towns.filter(
+    (t) =>
+      t.pop &&
+      t.era < 4 &&
+      t.founded + 600 < w.tick &&
+      !w.history.some((e) => e.town === t.id && e.kind === '科技' && e.tick > w.tick - 600),
+  )
+  return {
+    population: population.length,
+    gini: all ? money.reduce((a, v, i) => a + v * (2 * i + 1 - money.length), 0) / all : null,
+    vacant: w.towns.filter((t) => !t.pop).length,
+    species: w.wild.species.length,
+    extinctMoths: w.wild.species.length - alive.size,
+    wolves: w.towns.reduce((s, t) => s + t.eco.nature.wolves, 0),
+    deer: w.towns.reduce((s, t) => s + t.eco.animals, 0),
+    human: population.filter((p) => p.species === '人类').length,
+    spirit: population.filter((p) => p.species === '森灵').length,
+    colony: colony?.pop ?? 0,
+    independent: w.orbit.independent,
+    mode: w.orbit.mode,
+    route: w.orbit.routeNote,
+    firms: cities.filter((c) => c.firm).length,
+    production: cities.reduce((s, c) => s + c.made, 0),
+    liquidations: w.history.filter((e) => e.kind === '清算').length,
+    loanLoss: cities.reduce((s, c) => s + c.bad, 0),
+    stagnant: stagnant.map((t) => [t.id, t.era, t.pop]),
+    phase: w.towns.map((t) => t.era),
+  }
+}
 function check(ok: boolean, reason: string) {
   if (!ok) throw Error(reason)
 }
@@ -12,7 +67,7 @@ function institutions(w: World) {
   const count = (field: 'borrowed' | 'defaults') => w.towns.reduce((s, t) => s + t.eco[field], 0)
   return { loans: count('borrowed'), defaults: count('defaults') }
 }
-function run(seed: string, options: Setup, windows = 1) {
+function run(seed: string, options: Setup, windows = 1, length = 4000) {
   const w = create(seed, options)
   const first: [number | null, number | null, number | null, number | null] = [null, null, null, null]
   const copper = sumMoney(w)
@@ -43,6 +98,10 @@ function run(seed: string, options: Setup, windows = 1) {
       largest = 0,
       united = 0
     const before = w.towns.map((t) => ({ births: t.people.births, losses: t.people.losses }))
+    let peak = period === 1 ? options.start : 0,
+      drawdown = 0,
+      extinction = false,
+      fall: number[] = []
     for (let i = 0; i < length; i++) {
       const cities = w.towns.length
       step(w)
@@ -64,14 +123,10 @@ function run(seed: string, options: Setup, windows = 1) {
         }
       }
       check(receipts === cities, 'seasonal ledgers lost')
-      let cash = 0,
-        pop = 0
-      for (const r of w.trips) {
-        cash += r.cash
-        pop += r.people.length
-      }
+      const cash = sumGold(w)
+      let pop = (w.orbit?.colony?.pop ?? 0) + (w.orbit?.flights.reduce((s, f) => s + f.people.length, 0) ?? 0)
+      for (const r of w.trips) pop += r.people.length
       for (const t of w.towns) {
-        cash += t.eco.cash
         pop += t.pop
         demand += t.need
         crops += t.harvest
@@ -83,7 +138,13 @@ function run(seed: string, options: Setup, windows = 1) {
         }
       }
       check(cash === 960 && pop <= options.limit, 'cash or population cap')
-      if (w.tick % 40 === 0) check(sumMoney(w) === copper, 'copper not conserved')
+      peak = Math.max(pop, peak)
+      if (!pop) extinction = true
+      if (peak > 0 && (peak - pop) / peak > drawdown) {
+        drawdown = (peak - pop) / peak
+        fall = [w.tick, peak, pop]
+      }
+      if (!v13 || w.tick % 40 === 0) check(sumMoney(w) === copper, 'copper not conserved')
       if (w.tick % 4) continue
       const group = new Map<number, number>()
       for (const t of w.towns)
@@ -118,7 +179,7 @@ function run(seed: string, options: Setup, windows = 1) {
     const pct = (a: number, b: number) => (b ? Number(((100 * a) / b).toFixed(3)) : null)
     console.log(
       JSON.stringify({
-        run: windows > 1 ? 'long' : 'matrix',
+        run: length === 1200 ? 'sample' : windows > 1 ? 'long' : 'matrix',
         seed,
         pace: options.pace ?? 1,
         climate: options.climate,
@@ -159,12 +220,32 @@ function run(seed: string, options: Setup, windows = 1) {
         departures: count('出发'),
         sea: count('渡海'),
         back: count('返程'),
+        rivalry: !!options.rivalry,
+        wars: count('战事'),
+        abandoned: count('废城'),
+        lost: count('亡国'),
+        drawdown,
+        fall,
+        extinction,
+        ...extra(w),
         check: [w.rng, w.nextId],
       }),
     )
   }
 }
-const only = process.argv[2]
+const only = process.argv.slice(2).find((a) => a !== '--v13')
+if (only === '--sample' || only === '--millennium') {
+  const list = process.argv.slice(2).filter((s) => !s.startsWith('--'))
+  const ids = list.length
+    ? list.map(Number)
+    : only === '--sample'
+      ? Array.from({ length: 100 }, (_, i) => i + 1)
+      : [1]
+  for (const n of ids) {
+    check(Number.isSafeInteger(n) && n >= 1 && n <= 100, '样本序号范围 1 至 100')
+    run(sample(n - 1), settings(n - 1), 1, only === '--sample' ? 1200 : 4000)
+  }
+}
 if (!only || only === '--matrix') {
   for (const seed of seeds)
     for (const pace of [1, 20, 80] as const)
@@ -182,4 +263,13 @@ if (!only || only === '--epic') {
     )
   }
 }
-if (only && !['--matrix', '--long', '--epic'].includes(only)) throw Error('未知参数')
+if (only === '--slow') {
+  for (const seed of seeds)
+    for (const pace of [20, 80] as const) {
+      run(seed, { ...defaults, pace })
+      for (const rivalry of [false, true])
+        run(seed, { ...defaults, pace, magic: false, climate: '严酷', rivalry })
+    }
+}
+if (only && !['--matrix', '--long', '--epic', '--sample', '--millennium', '--slow'].includes(only))
+  throw Error('未知参数')

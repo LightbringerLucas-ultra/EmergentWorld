@@ -1,4 +1,7 @@
 import { draw, hash } from './random'
+import { closed } from './industry'
+import { embargo } from './social'
+import { machineTask } from './orbit'
 import { habitat, initNature, grow, settleNature, disperse, type Nature } from './ecology'
 import { eras, type Town, type Labor, type World, type Emit } from './types'
 
@@ -290,6 +293,11 @@ function pay(e: Economy, cost: Cost) {
 function dispatch(w: World, t: Town) {
   const e = t.eco,
     s = e.stock
+  if ((w.orbit?.seat[t.id]?.outage ?? 0) > 0) {
+    e.active = e.generated = 0
+    for (const u of e.units) u.task = '休眠'
+    return { 农务: 0, 演算: 0, 制造: 0, 休眠: e.units.length }
+  }
   const demand = Math.min(reserve - s.能量, Math.max(0, 64 + t.machines - s.能量))
   const wind =
     [21, 12, 30, 24][w.tick % 4] + (e.inventions.风轮 ? 8 : 0) + (e.sails ? 5 : 0) + variants(e, '金属') * 2
@@ -312,11 +320,8 @@ function dispatch(w: World, t: Town) {
     unit.task =
       i >= e.active
         ? '休眠'
-        : t.food < t.pop && i % 3 !== 2
-          ? '农务'
-          : i % 2 === 0 && t.machines < unitLimit
-            ? '制造'
-            : '演算'
+        : (machineTask(w, t, unit.id) ??
+          (t.food < t.pop && i % 3 !== 2 ? '农务' : i % 2 === 0 && t.machines < unitLimit ? '制造' : '演算'))
     counts[unit.task]++
     if (unit.task !== '休眠') unit.wear++
   }
@@ -414,7 +419,8 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
   s.纤维 = Math.min(reserve, s.纤维 + Math.ceil(g / 6))
   s.草药 = Math.min(reserve, s.草药 + Math.ceil((g * e.trees) / e.forestMax / 9))
   if (g > 0) s.灵晶 = Math.min(reserve, s.灵晶 + 2 * e.spring)
-  industry(t, labor.生产 + units.制造 * 2)
+  const equipped = t.pop > 0 && (w.industry?.cities[t.id]?.supplies ?? 0) > 0
+  industry(t, labor.生产 + units.制造 * 2 + (equipped ? 2 : 0))
   settleNature(w, t, labor, emit, burned)
   const base = Math.round(g * 2.5 + labor.生产 * 1.2 + labor.贸易 * 0.3 + labor.守护 * 0.5)
   const farming =
@@ -423,9 +429,13 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
   const field = Math.min((t.capacity * w.setup.limit) / 500, base)
   const climate = [99, 115, 151, 58][season]
   const blessing = t.blessing ? 130 : 100
-  const crops = Math.round(
+  const potential = Math.round(
     (((field * farming * climate * t.fertility * sky * blessing) / 1e10) * e.nature.multiplier) / 100,
   )
+  const room = Math.max(t.pop, t.capacity) * 4 + t.pop - t.food - hunt * 3 - units.农务 * 5
+  const crops = Math.min(potential, Math.max(0, room))
+  const flax = Math.min(reserve - s.纤维, Math.floor((potential - crops) / 12))
+  s.纤维 += flax
   t.harvest = crops + hunt * 3 + units.农务 * 5
   t.need = t.pop
   t.food += t.harvest
@@ -435,7 +445,8 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
     (t.blessing ? ' × 繁荣 130%' : '') +
     ` × 生态 ${e.nature.multiplier}%` +
     (e.nature.flow.conserved ? '（休养山林）' : '') +
-    `。田地产粮 ${crops}，狩猎 ${hunt * 3}，机械 ${units.农务 * 5}。`
+    `。田地产粮 ${crops}，狩猎 ${hunt * 3}，机械 ${units.农务 * 5}。` +
+    (crops < potential ? `按仓容减种 ${potential - crops} 份，兼作纤维 ${flax}。` : '')
   e.gained =
     Math.round(Math.sqrt(labor.研究)) +
     units.演算 +
@@ -443,7 +454,7 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
     variants(e, '灵晶') +
     e.nature.flow.study
   e.knowledge += e.gained
-  e.shipping = Math.ceil(3 * labor.贸易 * (e.credit < 50 ? 0.5 : 1))
+  e.shipping = closed(w, t) ? 0 : Math.ceil((3 * labor.贸易 + (equipped ? 2 : 0)) * (e.credit < 50 ? 0.5 : 1))
 }
 
 function quantity(t: Town, k: Good) {
@@ -484,10 +495,7 @@ function repay(w: World, t: Town, amount: number) {
 function settle(w: World, t: Town, emit: Emit) {
   const e = t.eco
   const debt = e.loan
-  if (!debt) {
-    if (e.credit < 70 && w.tick % 8 === 0) e.credit++
-    return
-  }
+  if (!debt) return
   if (w.tick < debt.due && debt.left) return
   repay(w, t, e.cash)
   const bank = w.towns[debt.bank]
@@ -525,6 +533,7 @@ function creditor(w: World, t: Town, active: Town[]) {
     if (
       v === t ||
       v.eco.cash < threshold ||
+      embargo(w, t, v) ||
       v.eco.loan ||
       t.polity.contacts[v.id] < 2 ||
       Math.min(t.polity.relations[v.id], v.polity.relations[t.id]) < 15
@@ -556,7 +565,7 @@ function borrow(w: World, t: Town, bank: Town, g: Good, amount: number, emit: Em
 export function trade(w: World, emit: Emit): void {
   disperse(w, emit)
   for (const t of w.towns) settle(w, t, emit)
-  const active = w.towns.filter((t) => t.pop)
+  const active = w.towns.filter((t) => t.pop && !closed(w, t))
   if (active.length < 2) return
   const wanted = w.towns.map((t) => targets(w, t))
   // Rotate market priority and fill at most one buy order per town per season.
@@ -571,14 +580,24 @@ export function trade(w: World, emit: Emit): void {
     if (!orders.length) continue
     const bank = be.cash < 12 ? creditor(w, buyer, active) : undefined
     if (!be.cash && !bank) continue
+    const exports = bank
+      ? be.deals.reduce(
+          (n, d) => n + (w.tick - d.tick <= 16 && d.quantity < 0 ? -d.quantity * d.price : 0),
+          0,
+        )
+      : 0
     market: for (const { k, woven } of orders) {
       const target = woven ? 6 : wanted[buyer.id][k]!
       const short = woven ? 6 : target - quantity(buyer, k)
       if (short <= 0) continue
+      const limit = Math.min(48, Math.max(!be.borrowed && k === '粮食' ? 24 : 0, Math.floor(exports / 2)))
+      const budget = be.cash + (bank ? Math.min(bank.eco.cash, limit) : 0)
+      if (!budget) continue
       let best: { seller: Town; n: number; price: number; spare: number } | undefined
       for (const seller of active) {
         if (
           seller === buyer ||
+          embargo(w, buyer, seller) ||
           !seller.pop ||
           buyer.polity.relations[seller.id] < -50 ||
           seller.polity.relations[buyer.id] < -50
@@ -594,7 +613,6 @@ export function trade(w: World, emit: Emit): void {
         const price = woven
           ? 2 + Math.min(3, Math.floor(seller.eco.cash / 120))
           : Math.max(1, prices[k] + (short > spare ? 1 : spare > 2 * target ? -1 : 0))
-        const budget = be.cash + (bank ? 48 : 0)
         const n = Math.min(short, spare, be.shipping + seller.eco.shipping, Math.floor(budget / price))
         if (woven && n !== 6) continue
         if (
@@ -618,7 +636,9 @@ export function trade(w: World, emit: Emit): void {
       }
       be.cash -= price * n
       seller.eco.cash += price * n
-      repay(w, seller, Math.ceil((price * n) / 2))
+      if (!seller.eco.loan && seller.eco.credit < 70)
+        seller.eco.credit = Math.min(70, seller.eco.credit + Math.ceil((price * n) / 4))
+      repay(w, seller, price * n)
       const used = Math.min(be.shipping, n)
       be.shipping -= used
       seller.eco.shipping -= n - used

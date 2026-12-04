@@ -4,7 +4,7 @@ import { previewLife } from './client'
 import type { World } from './core'
 import { date } from './Observatory'
 
-export function LifeBook({ w, id }: { w: World; id?: number }) {
+export function LifeBook({ w, id, openLog }: { w: World; id?: number; openLog?: (id: number) => void }) {
   const [query, setQuery] = useState(id === undefined ? '' : String(id)),
     [bio, setBio] = useState<Biography>()
   const [percent, progress] = useState<number>(),
@@ -107,7 +107,13 @@ export function LifeBook({ w, id }: { w: World; id?: number }) {
               .map((v, i) => (
                 <li key={i}>
                   <small>
-                    {date(v.tick)}　{Math.floor(v.age / 4)} 岁　{v.event !== undefined && '事件 #' + v.event}
+                    {date(v.tick)}　{Math.floor(v.age / 4)} 岁　
+                    {v.event !== undefined &&
+                      (openLog ? (
+                        <button onClick={() => openLog(v.event!)}>事件 #{v.event}</button>
+                      ) : (
+                        '事件 #' + v.event
+                      ))}
                   </small>
                   <strong>{v.kind}</strong>
                   <p>{v.text}</p>

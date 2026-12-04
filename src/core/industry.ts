@@ -1,0 +1,591 @@
+import type { Action, Emit, Town, World } from './types'
+import { remember, type Person } from './people'
+import { transfer } from './household'
+import { hash } from './random'
+
+export type Building = '住宅' | '工坊' | '道路' | '仓库'
+export type Site = { tile: number; type: Building; cost: number; tick: number; builder: number }
+type Share = { id: number; name: string }
+type Firm = {
+  id: number
+  opened: number
+  holders: Share[]
+  cash: number
+  profit: number
+  paid: number
+  lease: number
+  batches: number
+}
+export type Order = {
+  id: number
+  firm: number
+  buyer: number
+  tick: number
+  worker: Share
+  wages: number
+  input: number
+  quantity: number
+  price: number
+  escrow: number
+  cell: number
+  wait: number
+  status: '在途' | '滞留' | '入库' | '退货'
+  end: number
+  batch: number
+}
+export type Note = {
+  id: number
+  firm: number
+  tick: number
+  principal: number
+  interest: number
+  due: number
+  paid: number
+  payments: [number, number][]
+  writeoff: number
+  end: number
+}
+export type City = {
+  road: number[]
+  sites: Site[]
+  value: number[]
+  ground: number[]
+  block: number
+  broken: number
+  anchor: number
+  supplies: number
+  hiring: number
+  warehouse: number
+  workshop: number
+  houses: number
+  made: number
+  used: number
+  rescued: number
+  stock: number
+  batch: number
+  firm: Firm | null
+  orders: Order[]
+  ledger: { tick: number; text: string }[]
+  bank: number
+  deposit: number
+  notes: Note[]
+  bad: number
+  freeze: number
+  status: string
+  defaulted: number
+}
+export type Industry = { next: number; cities: City[] }
+function local(w: World, t: Town): City {
+  const ground: number[] = [],
+    value: number[] = []
+  const { width, height, tiles } = w.map
+  for (let j = 0; j < 63; j++) {
+    // Each parcel is within a town. Neighbouring landscape influences material
+    // access and the cost of levelling the plot.
+    const x = t.x + Math.round(((j % 9) - 4) / 2),
+      y = t.y + Math.round((Math.floor(j / 9) - 3) / 2)
+    const g = (ground[j] = x < 0 || y < 0 || x >= width || y >= height ? 1 : tiles[y * width + x])
+    value[j] =
+      1 + (hash(w.seed + '/' + t.id + '/' + j) % 3) + (g <= 1 || g === 7 ? 4 : g === 5 || g === 6 ? 2 : 0)
+  }
+  return {
+    road: [],
+    sites: [],
+    value,
+    ground,
+    block: -1,
+    broken: -1,
+    anchor: -1,
+    supplies: 0,
+    hiring: 0,
+    warehouse: -1,
+    workshop: -1,
+    houses: 0,
+    made: 0,
+    used: 0,
+    rescued: 0,
+    stock: 0,
+    batch: 0,
+    firm: null,
+    orders: [],
+    ledger: [],
+    bank: 0,
+    deposit: 0,
+    notes: [],
+    bad: 0,
+    freeze: 0,
+    status: '等待议会勘选地块',
+    defaulted: 0,
+  }
+}
+export const initIndustry = (w: World): Industry => ({ next: 1, cities: w.towns.map((t) => local(w, t)) })
+export const closed = (w: World, t: Town) => (w.industry?.cities[t.id]?.block ?? -1) >= 0
+export function industryPower(w: World, t: Town, a: Action) {
+  const city = w.industry.cities[t.id]
+  if (!city || !city.road.includes(a.target ?? -1)) throw Error('请在街区选中已建成的道路')
+  if (a.power === '阻路') {
+    if (city.block >= 0) throw Error('请先修复原先受损的道路')
+    city.block = a.target!
+    city.broken = w.tick
+    city.hiring = -6
+    city.status = '街道中断，暂停接单和城际贸易'
+  } else {
+    if (a.power !== '修路' || a.target !== city.block) throw Error('请选择损坏的路段')
+    city.block = -1
+    city.hiring = 0
+    city.status = '道路恢复，等待开工'
+  }
+  return record(w, city, '地块 ' + a.target + '，' + city.status + '。')
+}
+function record(w: World, c: City, text: string) {
+  c.ledger.push({ tick: w.tick, text })
+  if (c.ledger.length > 12) c.ledger.shift()
+  return text
+}
+const share = (p: Person): Share => ({ id: p.id, name: p.name })
+const adult = (p: Person) => p.age >= 64 && p.health >= 35
+// Wealth cushions the four-coin risk. Cautious, poor residents abstain.
+const investor = (p: Person) =>
+  adult(p) && p.wealth >= 8 && p.traits[1] + p.traits[3] + Math.min(24, p.wealth) >= 84
+function join(w: World, t: Town, p: Person, id: number) {
+  transfer(w, t, p, null, 4, 14)
+  remember(w, p, '以 4 铜入股' + t.name + '工坊 #' + id + '，取得一半分配权。')
+}
+const builder = (t: Town) =>
+  t.people.alive.find((p) => adult(p) && p.job === '生产') ?? t.people.alive.find(adult)
+function build(w: World, t: Town, c: City, p: Person, type: Building, tile: number) {
+  const cost = c.value[tile]
+  if (type === '住宅') transfer(w, t, null, p, cost, 13)
+  c.sites.push({ tile, type, tick: w.tick, cost, builder: p.id })
+}
+function buildStreet(w: World, t: Town, c: City, emit: Emit) {
+  const s = t.eco.stock
+  c.status = '筹建主街，需木材 3、石料 3、成年居民与公库铜币'
+  if (s.木材 < 3 || s.石料 < 3) return
+  const p = builder(t)
+  if (!p) return
+  let best = Infinity,
+    road: number[] = [],
+    warehouse = -1,
+    workshop = -1
+  // Compare 48 plans. Opening at opposite ends keeps the street traversable.
+  for (let y = 2; y <= 4; y++)
+    for (let x = 1; x <= 2; x++)
+      for (let z = 6; z <= 7; z++) {
+        const r = Array.from({ length: z - x + 1 }, (_, i) => 9 * y + x + i)
+        const cost = r.reduce((n, k) => n + c.value[k], 0)
+        for (const a of [-9, 9])
+          for (const b of [-9, 9]) {
+            const f = r[0] + a,
+              h = r[r.length - 1] + b,
+              price = cost + c.value[f] + c.value[h]
+            if (price + 12 > t.people.bank) continue
+            const score = price + (z - x) - (c.ground[f] === 4 ? 5 : 0) - (c.ground[h] === 8 ? 5 : 0)
+            if (score >= best) continue
+            best = score
+            road = r
+            warehouse = h
+            workshop = f
+          }
+      }
+  if (!road.length) return
+  c.road = road
+  c.warehouse = warehouse
+  c.workshop = workshop
+  const pre = t.people.bank
+  s.木材 -= 3
+  s.石料 -= 3
+  build(w, t, c, p, '仓库', warehouse)
+  build(w, t, c, p, '工坊', workshop)
+  for (const j of road) build(w, t, c, p, '道路', j)
+  transfer(
+    w,
+    t,
+    null,
+    p,
+    c.sites.reduce((sum, b) => sum + b.cost, 0),
+    13,
+  )
+  const note = record(
+    w,
+    c,
+    '议会取木材 3、石料 3，支付 ' +
+      p.name +
+      ' #' +
+      p.id +
+      ' 整地及建造费 ' +
+      (pre - t.people.bank) +
+      ' 铜。方案评分 ' +
+      best +
+      '，临林与临河各减 5。',
+  )
+  c.anchor = emit(t, '街区', t.name + '主街落成', note, true)
+}
+function housing(w: World, t: Town, c: City) {
+  if (w.tick % 4 || t.eco.stock.木材 < 2 || c.houses >= 8 || t.pop <= c.houses * 20) return
+  const p = builder(t)
+  if (!p) return
+  let cost = Infinity,
+    plot = -1
+  for (const k of c.road)
+    for (const tile of [k - 9, k + 9]) {
+      if (c.sites.some((b) => b.tile === tile)) continue
+      if (c.value[tile] < cost) {
+        cost = c.value[tile]
+        plot = tile
+      }
+    }
+  if (t.people.bank < cost + 12) return
+  build(w, t, c, p, '住宅', plot)
+  t.eco.stock.木材 -= 2
+  c.houses++
+  record(
+    w,
+    c,
+    '议会用木材 2，按地价付 ' + p.name + ' #' + p.id + ' ' + cost + ' 铜，住宅落在地块 ' + plot + '。',
+  )
+}
+// Public deposits back the street bank in full. One note is shared by debtor
+// and creditor. Cash in escrow or the bank is never part of council cash.
+function incorporate(w: World, t: Town, c: City, emit: Emit) {
+  c.status = w.tick < c.freeze ? '清算后暂停出租' : '待两名愿冒险的居民各入股 4 铜，公库需 28 铜'
+  if (t.people.bank < 28 || w.tick < c.freeze) return
+  const owners: Person[] = []
+  for (const p of t.people.alive)
+    if (investor(p)) {
+      owners.push(p)
+      if (owners.length === 2) break
+    }
+  if (owners.length < 2) return
+  const id = w.industry.next++
+  const firm = (c.firm = {
+    id,
+    opened: w.tick,
+    holders: owners.map(share),
+    cash: 8,
+    profit: 0,
+    paid: 0,
+    lease: 6,
+    batches: 0,
+  })
+  for (const p of owners) join(w, t, p, id)
+  t.people.bank -= 8
+  t.people.bank += 6
+  firm.cash -= 6
+  c.deposit = 12
+  t.people.bank -= 12
+  c.bank = 12
+  const n: Note = {
+    id: w.industry.next++,
+    firm: id,
+    tick: w.tick,
+    principal: 10,
+    interest: c.defaulted ? 2 : 1,
+    due: w.tick + 20,
+    paid: 0,
+    payments: [],
+    writeoff: 0,
+    end: -1,
+  }
+  c.notes.push(n)
+  if (c.notes.length > 4) c.notes.shift()
+  c.bank -= 10
+  firm.cash += 10
+  const note = record(
+    w,
+    c,
+    '工坊 #' +
+      id +
+      '，' +
+      owners.map((p) => p.name + ' #' + p.id).join('、') +
+      ' 各出资 4，付公库租权 6。公库存 12，银行贷 10，借据 #' +
+      n.id +
+      '。',
+  )
+  emit(t, '企业', t.name + '工坊 #' + id + ' 开业', note, c.notes.length === 1, [c.anchor])
+}
+function settleDeposit(w: World, t: Town, c: City, n: Note) {
+  n.end = w.tick
+  n.writeoff = n.principal + n.interest - n.paid
+  record(
+    w,
+    c,
+    '借据 #' +
+      n.id +
+      ' 收 ' +
+      n.paid +
+      '，核销 ' +
+      n.writeoff +
+      '。公库取回存款及净收益共 ' +
+      c.bank +
+      ' 铜。',
+  )
+  c.bad += n.writeoff
+  t.people.bank += c.bank
+  c.bank = c.deposit = 0
+}
+function payNote(w: World, c: City, n: Note, available: number) {
+  const f = c.firm!
+  const amount = Math.min(Math.max(available, 0), n.principal + n.interest - n.paid)
+  if (!amount) return
+  n.payments.push([w.tick, amount])
+  f.profit -= Math.max(0, n.paid + amount - Math.max(n.principal, n.paid))
+  f.cash -= amount
+  n.paid += amount
+  c.bank += amount
+}
+const latest = (c: City) => c.orders[c.orders.length - 1]
+function giveBack(w: World, t: Town, c: City, o: Order) {
+  o.status = '退货'
+  o.end = w.tick
+  t.people.bank += o.escrow
+  o.escrow = 0
+  c.stock += o.quantity
+  c.batch = o.batch
+  o.cell = c.workshop
+  record(w, c, '订单 #' + o.id + ' 撤回，货归工坊，公库收回 ' + o.price + ' 铜预付款。')
+}
+function liquidate(w: World, t: Town, c: City, n: Note, emit: Emit) {
+  const f = c.firm!,
+    o = latest(c)
+  if (o?.escrow) giveBack(w, t, c, o)
+  const buyout = Math.min(t.people.bank, 2 + c.stock / 2)
+  t.people.bank -= buyout
+  f.cash += buyout
+  c.supplies += c.stock
+  c.rescued += c.stock
+  c.stock = 0
+  if (n.end < 0) {
+    payNote(w, c, n, f.cash)
+    settleDeposit(w, t, c, n)
+    if (n.writeoff) c.defaulted++
+  }
+  distribute(w, t, c, f.cash)
+  const note = record(
+    w,
+    c,
+    '公库以 ' +
+      buyout +
+      ' 铜回购租权和余货。借据 #' +
+      n.id +
+      ' 核销 ' +
+      n.writeoff +
+      '，余款归股东，空置份额归公库。',
+  )
+  c.firm = null
+  c.freeze = w.tick + 32
+  c.hiring = -6
+  c.status = '清算完毕，公库接管厂房'
+  emit(t, '清算', t.name + '工坊 #' + f.id + ' 清算', note, true, [c.anchor, w.catalysts[t.id]])
+}
+// Shares are cooperative membership seats. A departed member's seat reverts
+// to the council at the next dividend; joining residents purchase it at par.
+function distribute(w: World, t: Town, c: City, amount: number) {
+  const f = c.firm!
+  f.cash -= amount
+  f.paid += amount
+  t.people.bank += amount
+  for (let j = 0; j < 2; j++) {
+    const h = f.holders[j],
+      part = Math.floor((amount + j) / 2)
+    let p = t.people.alive.find((a) => a.id === h.id)
+    if (!p) {
+      if (h.id) record(w, c, '#' + h.id + ' 已离开本城或去世，社员席位转公库。')
+      f.holders[j] = { id: 0, name: '公库' }
+      if (f.cash) {
+        p = t.people.alive.find((a) => investor(a) && a.id !== f.holders[1 - j].id)
+        if (p) {
+          join(w, t, p, f.id)
+          f.holders[j] = share(p)
+          record(w, c, p.name + ' #' + p.id + ' 付 4 铜认购空置席位。')
+        }
+      }
+    }
+    if (p) transfer(w, t, null, p, part, 16)
+  }
+  if (amount)
+    record(
+      w,
+      c,
+      '工坊 #' +
+        f.id +
+        ' 分配 ' +
+        amount +
+        ' 铜予 ' +
+        f.holders.map((h) => h.name + ' #' + h.id).join('、') +
+        '。',
+    )
+}
+function receive(w: World, t: Town, c: City, o: Order) {
+  if (c.block >= o.cell && c.block <= o.cell + 2) {
+    o.cell = Math.max(o.cell, c.block - 1)
+    o.status = '滞留'
+    if (++o.wait >= 6) giveBack(w, t, c, o)
+    return
+  }
+  o.status = '在途'
+  o.cell += 2
+  if (o.cell < c.road[c.road.length - 1]) return
+  o.cell = c.warehouse
+  o.status = '入库'
+  o.end = w.tick
+  const f = c.firm!
+  f.cash += o.escrow
+  f.profit += o.escrow
+  o.escrow = 0
+  c.supplies += o.quantity
+  record(w, c, '订单 #' + o.id + ' 入库，工坊 #' + f.id + ' 收 ' + o.price + ' 铜。')
+}
+function order(w: World, t: Town, c: City) {
+  const f = c.firm!
+  if (c.block >= 0) {
+    c.status = '街道中断，新单暂停'
+    return
+  }
+  if (latest(c)?.escrow) {
+    c.status = '等候议会验收'
+    return
+  }
+  if (c.supplies >= 5) {
+    c.status = '议会备货充足'
+    return
+  }
+  if (t.people.bank < 11) {
+    c.status = '公库采购资金不足'
+    return
+  }
+  if (!c.stock && (t.eco.stock.纤维 < 2 || f.cash < 7)) {
+    c.status = '需纤维 2 和周转金 7 铜'
+    return
+  }
+  const old = latest(c)
+  let worker: Share
+  const input = c.stock ? 0 : 2
+  if (input) {
+    const all = t.people.alive
+    let employee: Person | undefined
+    for (let i = 0; i < all.length; i++) {
+      const p = all[(i + f.batches) % all.length]
+      if (adult(p) && (p.job === '生产' || p.job === '贸易')) {
+        employee = p
+        break
+      }
+    }
+    if (!employee) {
+      c.status = '招募生产或贸易工人'
+      return
+    }
+    worker = share(employee)
+    t.eco.stock.纤维 -= 2
+    f.cash -= 7
+    f.profit -= 7
+    t.people.bank += 7
+    transfer(w, t, null, employee, 5, 15)
+    f.batches++
+    if (f.batches === 1)
+      remember(w, employee, '为工坊 #' + f.id + ' 加工首批工料，订单 #' + w.industry.next + '，实收 5 铜。')
+    c.batch = w.industry.next
+    c.made += 4
+  } else worker = old.worker
+  t.people.bank -= 11
+  const o: Order = {
+    id: w.industry.next++,
+    firm: f.id,
+    buyer: t.id,
+    tick: w.tick,
+    worker,
+    wages: input ? 5 : 0,
+    input,
+    quantity: 4,
+    price: 11,
+    escrow: 11,
+    cell: c.road[0],
+    wait: 0,
+    status: '在途',
+    end: -1,
+    batch: c.batch,
+  }
+  c.orders.push(o)
+  if (c.orders.length > 6) c.orders.shift()
+  c.stock = 0
+  c.status = '发货，公库已付托管金'
+  record(
+    w,
+    c,
+    '订单 #' +
+      o.id +
+      '，工坊付公库 ' +
+      input +
+      ' 铜购料，付 #' +
+      worker.id +
+      ' 工资 ' +
+      o.wages +
+      ' 铜，公库托管 11 铜。',
+  )
+}
+function cityTurn(w: World, t: Town, c: City, emit: Emit) {
+  if (t.pop && c.supplies) {
+    c.used++
+    c.supplies--
+  }
+  if (!c.road.length) {
+    if (t.pop) buildStreet(w, t, c, emit)
+    if (!c.road.length) return
+  }
+  if (c.block >= 0 && w.tick - c.broken >= 28 && t.eco.stock.石料 >= 2 && t.people.bank >= 4) {
+    const b = builder(t)
+    if (b) {
+      t.eco.stock.石料 -= 2
+      transfer(w, t, null, b, 4, 13)
+      record(w, c, '议会调石料 2、付 #' + b.id + ' 4 铜修复 #' + c.block + '。')
+      c.block = -1
+    }
+  }
+  if (c.block < 0 && t.pop) {
+    housing(w, t, c)
+    if (!c.firm) incorporate(w, t, c, emit)
+  }
+  const f = c.firm
+  if (!f) {
+    c.hiring = c.block >= 0 || w.tick < c.freeze ? -6 : 0
+    return
+  }
+  const o = latest(c),
+    n = c.notes[c.notes.length - 1]
+  if (!t.pop) {
+    liquidate(w, t, c, n, emit)
+    return
+  }
+  if (o?.escrow) receive(w, t, c, o)
+  if (n.end < 0) {
+    const due = w.tick >= n.due
+    if (due || f.profit > 0) payNote(w, c, n, due ? f.cash : Math.max(0, f.cash - 8))
+    if (n.paid === n.principal + n.interest) settleDeposit(w, t, c, n)
+    else if (w.tick >= n.due + 4) {
+      liquidate(w, t, c, n, emit)
+      return
+    }
+  }
+  if (n.end >= 0) {
+    if (f.cash < 7 && !latest(c)?.escrow && !c.stock) {
+      liquidate(w, t, c, n, emit)
+      return
+    }
+    if (f.cash >= 16) distribute(w, t, c, 2 * Math.floor((f.cash - 10) / 2))
+  }
+  order(w, t, c)
+  c.hiring =
+    c.block >= 0 ? -6 : c.status.startsWith('招募') ? 8 : w.tick - (latest(c)?.tick ?? -100) <= 6 ? 5 : 0
+}
+export function industry(w: World, emit: Emit) {
+  const state = w.industry
+  for (const t of w.towns) {
+    const c = state.cities[t.id] ?? (state.cities[t.id] = local(w, t))
+    cityTurn(w, t, c, emit)
+    const o = latest(c),
+      n = c.notes[c.notes.length - 1]
+    if (c.made !== c.supplies + c.used + c.stock + (o?.escrow ? o.quantity : 0))
+      throw Error('工料的库存、在途与领用数量不符')
+    if (n && n.end < 0 && c.deposit !== c.bank + n.principal - n.paid) throw Error('借据与银行流水不符')
+  }
+}

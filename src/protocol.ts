@@ -7,14 +7,27 @@ export type Preview =
   | { type: 'life'; data: ReturnType<typeof recipe>; person: number }
   | { type: 'ballots'; data: ReturnType<typeof recipe>; poll: Poll }
 export type Command =
-  | { type: 'rewind'; tick: number }
+  | { type: 'rewind'; tick: number; data?: ReturnType<typeof recipe> }
   | { type: 'act'; action: Action }
   | { type: 'create'; seed: string; setup?: Setup }
   | { type: 'restore'; data: unknown; snapshot?: World }
   | {
       type: 'advance'
       count: number
-      until?: 'era' | 'milestone' | 'frontier' | 'nation' | 'split' | 'move' | 'trip' | 'sea' | 'vote'
+      until?:
+        | 'starship'
+        | 'startrade'
+        | 'starvote'
+        | 'dawn'
+        | 'era'
+        | 'milestone'
+        | 'frontier'
+        | 'nation'
+        | 'split'
+        | 'move'
+        | 'trip'
+        | 'sea'
+        | 'vote'
     }
 // Older clients can omit the capability and keep receiving full updates.
 export type Request = { id: number; command: Command | Preview; seasonDelta?: boolean }

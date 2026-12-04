@@ -1,0 +1,483 @@
+import { initNature, ecoPower } from './ecology'
+import { initialCouncil } from './council'
+import { upgradePeople } from './people'
+import { replay as oldReplay } from '../frozen/v11'
+import { encode as oldEncode } from '../frozen/v11/rules'
+import { maxTowns } from './types'
+import { succession } from './nations'
+import { replay as replay12 } from '../v12'
+import { encode as encode12 } from '../v12/rules'
+import { migrate, travel, supplyTrip } from './migration'
+import { encounter } from './encounter'
+import { hash } from './random'
+import { continent, siteAt } from './continent'
+import { initEco, produce, trade, develop, gift } from './economy'
+import { initPeople, labor, live, influence } from './people'
+import { initPolity, found, politics } from './polity'
+import { defaults, costs, names, maxTick, maxActions, encode, type RecordFile } from './rules'
+import type { Setup, World, Log, Town, Emit, Action } from './types'
+export type { Terrain } from './terrain'
+export * from './types'
+
+type Listener = (event: Readonly<Log>) => void
+const listeners = new WeakMap<World, Set<Listener>>()
+export function subscribe(w: World, fn: Listener) {
+  const set = listeners.get(w) ?? new Set<Listener>()
+  listeners.set(w, set)
+  set.add(fn)
+  return () => set.delete(fn)
+}
+function flush(w: World, start: number) {
+  const set = listeners.get(w)
+  if (set?.size)
+    for (const e of w.events.filter((e) => e.id >= start)) for (const fn of [...set]) fn(structuredClone(e))
+  if (w.events.length > 160) w.events.splice(0, w.events.length - 160)
+}
+function recorder(w: World): Emit {
+  return (t, kind, text, cause, permanent = false, links = []) => {
+    const id = w.nextId++
+    const parents = [
+      ...new Set([...links, t.polity.founder].filter((i) => Number.isInteger(i) && i >= 0 && i < id)),
+    ]
+    const e: Log = { id, tick: w.tick, town: t.id, kind, text, cause, parents }
+    if (
+      permanent &&
+      ((kind === '建村' && t.id === 3) ||
+        ['建国', '扩张', '迁都', '分裂', '亡国', '废城', '复居'].includes(kind))
+    )
+      e.borders = w.towns.map((v) => [v.polity.nation, v.pop, v.era])
+    if (permanent) {
+      const keep = (key: number) => {
+        if (w.sources[key]) return
+        const source = w.events.find((log) => log.id === key)
+        if (!source || w.history.includes(source)) return
+        w.sources[key] = source
+        source.parents.forEach(keep)
+      }
+      parents.forEach(keep)
+      w.history.push(e)
+    }
+    w.events.push(e)
+    return id
+  }
+}
+function check(ok: unknown, message = '无效的世界设置或存档数据'): asserts ok {
+  if (!ok) throw Error(message)
+}
+function sample(w: World) {
+  const get = (key: 'pop' | 'food' | 'machines') => w.towns.map((t) => t[key])
+  w.series.push({
+    tick: w.tick,
+    inTransit: w.trips.reduce((n, r) => n + r.people.length, 0),
+    provisions: w.trips.reduce((n, r) => n + r.food, 0),
+    pop: get('pop'),
+    food: get('food'),
+    machines: get('machines'),
+  })
+}
+export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
+  check(typeof seed === 'string' && seed.trim() && seed.length <= 64, '种子需为 1 至 64 个字符')
+  const { start, limit, climate, magic, faith } = opts
+  check(
+    (limit === 1000 || limit === 10000) &&
+      Number.isInteger(start) &&
+      start % 4 === 0 &&
+      start >= 40 &&
+      start <= limit,
+  )
+  check(['温和', '严酷'].includes(climate) && typeof magic === 'boolean' && typeof faith === 'boolean')
+  const { species = '混居', pace = 1 } = opts
+  check(['混居', '分居', '人类', '森灵'].includes(species) && [1, 20, 80].includes(pace))
+  const w: World = {
+    seed,
+    version: 5,
+    trips: [],
+    polls: [],
+    moves: [],
+    tick: 0,
+    rng: hash(seed),
+    nextId: 0,
+    map: continent(seed),
+    towns: [],
+    events: [],
+    history: [],
+    setup: { limit, start, climate, magic, faith },
+    actions: [],
+    series: [],
+    devotion: 60,
+    catalysts: [-1, -1, -1, -1],
+    sources: {},
+  }
+  if (pace !== 1) w.setup.pace = pace
+  if (species !== '混居') w.setup.species = species
+  for (let id = 0; id < 4; id++) {
+    const t = {
+      id,
+      name: names[id],
+      expedition: 0,
+      origin: -1,
+      founded: 0,
+      settlers: start / 4,
+      departures: 0,
+      roadDeaths: 0,
+      arrivals: 0,
+      lastMove: -1000,
+      ...siteAt(w.map, id),
+      pop: start / 4,
+      food: start / 2,
+      weather: '天候平稳',
+      harvest: 0,
+      need: 0,
+      delta: 0,
+      era: 0,
+      machines: 0,
+      drought: 0,
+      blessing: 0,
+    } as Town
+    if (pace !== 1) t.effort = pace
+    t.polity = initPolity(w, t)
+    t.eco = initEco(w, t)
+    t.people = initPeople(w, t)
+    found(w, t)
+    w.towns.push(t)
+    t.polity.anchor = t.polity.founder = recorder(w)(
+      t,
+      '建村',
+      t.name + '建村，' + t.pop + ' 人定居',
+      '村址位于' +
+        t.site +
+        '，土地肥力 ' +
+        t.fertility +
+        '%。居民带来 ' +
+        t.food +
+        ' 份粮食，推举 ' +
+        t.polity.name +
+        ' 为首领。',
+      true,
+    )
+  }
+  sample(w)
+  return w
+}
+export function step(w: World) {
+  check(w.tick < maxTick, '已到达一万年推演上限，请回溯或创建新世界')
+  const begin = w.nextId,
+    emit = recorder(w)
+  w.tick++
+  const food = w.towns.map((t) => t.food)
+  for (const t of w.towns) produce(w, t, labor(w, t), emit)
+  trade(w, emit)
+  const offset = w.towns.length > 4 ? w.tick % w.towns.length : 0
+  for (let i = 0; i < w.towns.length; i++) {
+    const t = w.towns[(i + offset) % w.towns.length]
+    const pop = t.pop
+    const balance = t.food - t.need
+    const shortage = Math.max(0, -balance),
+      waste = Math.max(0, balance - Math.max(pop, t.capacity) * 4)
+    t.food = Math.max(0, balance - waste)
+    if (shortage) t.polity.hungry++
+    live(w, t, shortage, emit)
+    t.delta = t.pop - pop
+    const pre = t.food
+    if (t.pop) develop(w, t, emit)
+    const change = t.delta ? '，人口 ' + (t.delta > 0 ? '+' : '') + t.delta : ''
+    const last = t.eco.lastTrade
+    emit(
+      t,
+      '收支',
+      t.name + (shortage ? '缺粮 ' + shortage : '存粮 ' + t.food) + change,
+      '季初 ' +
+        food[t.id] +
+        '，收获 ' +
+        t.harvest +
+        '，需求 ' +
+        t.need +
+        '，溢仓 ' +
+        waste +
+        '，研发消耗 ' +
+        (pre - t.food) +
+        '。' +
+        t.eco.foodNote +
+        ' 结算后居民 ' +
+        t.pop +
+        ' 人。',
+      false,
+      [
+        last >= begin ? last : -1,
+        w.catalysts[t.id],
+        t.polity.anchor,
+        t.polity.council.anchor,
+        t.eco.nature.anchor,
+        t.polity.crisis,
+        t.eco.inventions.水车?.id ?? -1,
+        t.eco.tech.耕作 ?? -1,
+        t.eco.tech.机械生命 ?? -1,
+      ],
+    )
+    t.drought = Math.max(0, t.drought - 1)
+    t.blessing = Math.max(0, t.blessing - 1)
+  }
+  politics(w, emit)
+  travel(w, emit)
+  if (w.tick % 4 === 0) migrate(w, emit)
+  if (w.tick % 20 === 0) sample(w)
+  flush(w, begin)
+}
+
+export function intervene(w: World, action: Action) {
+  const { town, power, person, job, x, y, species } = action
+  check(
+    Number.isInteger(town) && town >= 0 && town < w.towns.length && Object.hasOwn(costs, power),
+    '未知的干预指令',
+  )
+  check(w.actions.length < maxActions, '已到达一万次干预上限')
+  const t = w.towns[town]
+  const cost = w.setup.faith ? costs[power] : 0
+  check(w.devotion >= cost, '神力不足，推进到来年春季可恢复')
+  const a: Action = { town, power }
+  const prior = t.pop
+  const altered: [number, number][] = []
+  let note = ''
+  switch (power) {
+    case '援粮':
+      check(
+        w.trips.some((r) => r.from === town && r.id === action.target),
+        '未找到这支在途队伍',
+      )
+      a.target = action.target!
+      note = supplyTrip(w, a.target)
+      break
+    case '祈雨':
+    case '净化':
+    case '放鹿':
+    case '引狼':
+      note = ecoPower(w, t, power)
+      break
+    case '赐粮': {
+      const amount = Math.max(15, t.pop)
+      t.food += amount
+      note = '增加 ' + amount + ' 份粮食。超出仓容的部分会在下季扣除。'
+      break
+    }
+    case '干旱':
+      t.drought = 8
+      t.blessing = 0
+      note = '未来八季干旱，取消繁荣。'
+      break
+    case '繁荣':
+      t.blessing = 8
+      t.drought = 0
+      note = '未来八季增产，取消干旱。'
+      break
+    case '矿脉':
+    case '灵泉':
+      check(power !== '灵泉' || w.setup.magic, '本世界没有魔法')
+      note = gift(w, t, power)
+      break
+    case '造山':
+    case '水域':
+    case '造陆':
+    case '植林':
+    case '开垦': {
+      const cx = x ?? t.x,
+        cy = y ?? t.y
+      const map = w.map
+      check(
+        Number.isInteger(cx) &&
+          Number.isInteger(cy) &&
+          cx >= 0 &&
+          cy >= 0 &&
+          cx < map.width &&
+          cy < map.height,
+      )
+      a.x = cx
+      a.y = cy
+      let changed = 0
+      const target = { 植林: 4, 开垦: 3, 造陆: 3, 造山: 6, 水域: 1 }[power]
+      for (let j = Math.max(0, cy - 4); j <= Math.min(map.height - 1, cy + 4); j++)
+        for (let i = Math.max(0, cx - 4); i <= Math.min(map.width - 1, cx + 4); i++) {
+          const idx = j * map.width + i,
+            old = map.tiles[idx]
+          const editable =
+            power === '开垦' || power === '植林'
+              ? [3, 4, 5].includes(old)
+              : !w.towns.some((v) => v.x === i && v.y === j)
+          if ((cx - i) ** 2 + (cy - j) ** 2 <= 16 && editable && old !== target) {
+            altered.push([idx, old])
+            map.tiles[idx] = target
+            changed++
+          }
+        }
+      check(changed, '这里没有可转换的土地，请选择其他位置')
+      for (const v of w.towns) Object.assign(v, siteAt(map, v.id, v.x, v.y))
+      note = '以 (' + cx + ', ' + cy + ') 为中心转换 ' + changed + ' 格土地，重新计算村址与肥力。'
+      break
+    }
+    case '相助':
+    case '结友':
+    case '切磋': {
+      a.person = person
+      a.target = action.target
+      note = encounter(w, t, a)
+      break
+    }
+    case '指派':
+    case '迁入':
+    case '疫病':
+      if (power === '指派') {
+        check(Number.isInteger(person) && job && ['采集', '生产', '研究', '贸易', '守护'].includes(job))
+        a.person = person
+        a.job = job
+      }
+      if (power === '迁入' && species !== undefined) {
+        check(['人类', '森灵'].includes(species))
+        a.species = species
+      }
+      note = influence(w, t, a)
+      t.delta += t.pop - prior
+      break
+  }
+  w.devotion -= cost
+  w.actions.push({ ...a, tick: w.tick })
+  const start = w.nextId
+  w.catalysts[town] = recorder(w)(
+    t,
+    '干预',
+    t.name + ' · ' + power,
+    note + (cost ? ' 消耗神力 ' + cost + '。' : ''),
+    true,
+    [w.catalysts[town], power === '援粮' ? a.target! : -1],
+  )
+  if (altered.length) w.history.at(-1)!.altered = altered
+  if (power === '疫病' || power === '迁入') succession(w, recorder(w))
+  flush(w, start)
+}
+
+/** Only called with a separate snapshot obtained from our own IndexedDB, never JSON uploads. */
+export function resumeLocal(data: unknown, w: World): World | undefined {
+  if (w.version !== 5 || JSON.stringify(encode(w)) !== JSON.stringify(data)) return undefined
+  return w
+}
+function upgrade(data: unknown, target?: number, progress?: (n: number) => void) {
+  let w: World
+  if ((data as { version: number }).version === 3) {
+    const old = oldReplay(data, target, progress)
+    const source = structuredClone(oldEncode(old))
+    w = old as unknown as World
+    w.source = source
+    for (const t of w.towns) {
+      t.polity.council = initialCouncil()
+      t.eco.nature = initNature(w, t)
+      upgradePeople(w, t)
+    }
+  } else {
+    const old = replay12(data, target, progress)
+    const source = structuredClone(encode12(old))
+    w = old as unknown as World
+    w.source = source
+  }
+  w.version = 5
+  w.trips = []
+  w.polls = []
+  for (const t of w.towns) {
+    t.roadDeaths = 0
+    t.polity.pollAfter = 0
+    t.polity.pollLosses = 0
+  }
+  const begin = w.nextId
+  recorder(w)(
+    w.towns[0],
+    '接续',
+    '世界进入 1.3 规则',
+    '旧历保留至本季。此后迁徙逐季行进，独立须经公投。',
+    true,
+  )
+  flush(w, begin)
+  return w
+}
+export function replay(
+  data: unknown,
+  target?: number,
+  progress?: (n: number) => void,
+  observe?: (world: World) => boolean | void,
+): World {
+  const f = data as RecordFile
+  if ([3, 4].includes((data as { version: number })?.version)) return upgrade(data, target, progress)
+  check(f?.version === 5, '存档规则版本不兼容，请用生成它的 1.0 或阶段 1 游戏打开。')
+  check(typeof f.seed === 'string' && f.setup && Number.isInteger(f.tick) && f.tick >= 0 && f.tick <= maxTick)
+  if (target === undefined) {
+    check(
+      typeof f.digest === 'string' &&
+        /^[0-9a-f]{1,8}$/.test(f.digest) &&
+        Array.isArray(f.check) &&
+        f.check.length === 2 &&
+        f.check.every(Number.isSafeInteger),
+    )
+    check(
+      Array.isArray(f.summary) &&
+        f.summary.length >= 4 &&
+        f.summary.length <= maxTowns &&
+        f.summary.every(
+          (s) =>
+            s &&
+            typeof s.system === 'string' &&
+            [s.pop, s.food, s.cash, s.machines, s.era].every(Number.isSafeInteger),
+        ),
+    )
+  }
+  const end = target ?? f.tick
+  check(
+    Number.isInteger(end) &&
+      end >= 0 &&
+      end <= f.tick &&
+      Array.isArray(f.actions) &&
+      f.actions.length <= maxActions,
+  )
+  let previous = 0
+  for (const a of f.actions) {
+    check(a && Number.isInteger(a.tick) && a.tick >= previous && a.tick <= f.tick)
+    previous = a.tick
+  }
+  if (f.source !== undefined) {
+    check(
+      [3, 4].includes(f.source?.version) &&
+        f.tick >= f.source.tick &&
+        f.seed === f.source.seed &&
+        JSON.stringify(f.setup) === JSON.stringify(f.source.setup) &&
+        Array.isArray(f.source.actions) &&
+        JSON.stringify(f.actions.slice(0, f.source.actions.length)) === JSON.stringify(f.source.actions),
+    )
+    check(!f.actions[f.source.actions.length] || f.actions[f.source.actions.length].tick >= f.source.tick)
+    if (end < f.source.tick) return upgrade(f.source, end, progress)
+  }
+  const w = f.source
+    ? upgrade(f.source, undefined, (n) => progress?.(Math.floor((n * f.source!.tick) / Math.max(1, end))))
+    : create(f.seed, f.setup)
+  let i = w.actions.length
+  for (;;) {
+    // Read-only inspectors can finish early at an explicit rewind target.
+    // A full import always runs to completion and validates the digest.
+    if (observe?.(w) === false && target !== undefined) return w
+    while (f.actions[i]?.tick === w.tick) {
+      intervene(w, f.actions[i++])
+      if (observe?.(w) === false && target !== undefined) return w
+    }
+    if (w.tick === end) break
+    step(w)
+    if (w.tick % 80 === 0) progress?.(Math.floor((w.tick / end) * 100))
+  }
+  if (target === undefined) {
+    const result = encode(w)
+    check(
+      result.summary.length === f.summary.length &&
+        result.digest === f.digest &&
+        JSON.stringify(result.check) === JSON.stringify(f.check) &&
+        result.summary.every((s, i) =>
+          Object.entries(s).every(([key, v]) => f.summary[i][key as keyof typeof s] === v),
+        ),
+      '回放结果不匹配，可能是存档损坏或规则版本不同',
+    )
+  }
+  return w
+}
+export const validate = (data: unknown) => replay(data)

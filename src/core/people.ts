@@ -1,3 +1,5 @@
+import { offworld } from './orbit'
+import { vows, intention, fulfill, blankVow, type PromiseFields } from './social'
 import { draw } from './random'
 import { annualBudget, bequest, blankBudget, issuance, pay, transfer, upgradeAccounts } from './household'
 export { sumMoney, issuance } from './household'
@@ -27,32 +29,33 @@ export type Kin = {
   clan: number
 }
 export type Ancestor = Kin & { tick: number; cause: string }
-export type Person = Kin & {
-  job: Job
-  phase: number
-  traits: number[]
-  life: number
-  wealth: number
-  claim: number
-  earned: number
-  spent: number
-  journal: number[]
-  hunger: number
-  health: number
-  skill: number
-  order: number
-  birthAfter: number
-  fearsUntil: number
-  focus: number
-  plan: number
-  helper: number
-  coParent: number
-  grownChild: number
-  completed: number
-  friend: number
-  tolerance: number
-  memories: [number, string][]
-}
+export type Person = Kin &
+  PromiseFields & {
+    job: Job
+    phase: number
+    traits: number[]
+    life: number
+    wealth: number
+    claim: number
+    earned: number
+    spent: number
+    journal: number[]
+    hunger: number
+    health: number
+    skill: number
+    order: number
+    birthAfter: number
+    fearsUntil: number
+    focus: number
+    plan: number
+    helper: number
+    coParent: number
+    grownChild: number
+    completed: number
+    friend: number
+    tolerance: number
+    memories: [number, string][]
+  }
 export type People = {
   alive: Person[]
   dead: Ancestor[]
@@ -81,7 +84,7 @@ const names = '清知雨青舟予庭云玉星文清言禾书棠竹冬晚枝晓�
 const surnames = '沈谢顾温李任林赵江贺许常陆祝姚石程苏梁秦徐方颜白莫时叶尹杨罗唐余'
 const clamp = (n: number, hi = 100) => Math.min(hi, Math.max(0, n))
 const adult = 64
-function remember(w: World, p: Person, text: string) {
+export function remember(w: World, p: Person, text: string) {
   if (p.memories.length >= 5) p.memories.shift()
   p.memories.push([w.tick, text])
 }
@@ -115,6 +118,8 @@ function create(
       : draw(w, 100)
   const tolerance = m && f ? clamp((draw(w, 2) ? m : f).tolerance + draw(w, 31) - 15, 99) : draw(w, 100)
   const p: Person = {
+    ...blankVow(),
+    creed: line?.creed ?? -1,
     id,
     name,
     age,
@@ -178,7 +183,7 @@ function create(
   return p
 }
 
-type Staffing = { count: number[]; target: number[]; scale: number }
+type Staffing = { count: number[]; target: number[]; scale: number; city: number }
 function staffing(t: Town, pool: People): Staffing {
   const count = [0, 0, 0, 0, 0]
   let total = 0
@@ -189,7 +194,12 @@ function staffing(t: Town, pool: People): Staffing {
   }
   const weights =
     t.food < pool.alive.length ? [63, 16, 9, 6, 6] : t.era === 0 ? [53, 19, 12, 9, 7] : [46, 21, 14, 10, 9]
-  return { count, target: weights.map((x) => (x * total) / 100), scale: 600 / Math.max(total, 12) }
+  return {
+    city: t.id,
+    count,
+    target: weights.map((x) => (x * total) / 100),
+    scale: 600 / Math.max(total, 12),
+  }
 }
 function need(w: World, p: Person, j: number) {
   if (j === 0) return Math.floor(p.hunger / 4) + (w.tick < p.fearsUntil ? 9 : 0)
@@ -207,6 +217,7 @@ function utility(w: World, p: Person, j: number, s: Staffing) {
     Math.floor(p.traits[j] / 3) +
     affinity(p, j) +
     need(w, p, j) +
+    intention(w, p, j, s.city) +
     (same ? Math.floor(p.skill / 4) : 0)
   )
 }
@@ -216,7 +227,7 @@ export function choices(w: World, t: Town, p: Person) {
     const score = utility(w, p, j, s)
     const trait = Math.floor(p.traits[j] / 3),
       species = affinity(p, j)
-    const desire = need(w, p, j),
+    const desire = need(w, p, j) + intention(w, p, j, s.city),
       skill = p.job === job ? Math.floor(p.skill / 4) : 0
     return { job, score, trait, species, desire, skill, gap: score - trait - species - desire - skill }
   })
@@ -395,6 +406,7 @@ function work(w: World, t: Town, p: Person) {
   } else {
     p.phase = 0
     p.completed++
+    if (p.calling >= 0 && p.job === jobs[p.calling]) fulfill(w, p, census(t.people))
     p.skill = clamp(p.skill + 2, 48)
     p.claim += pay[p.job] + (p.skill >= 24 ? 1 : 0)
   }
@@ -463,6 +475,13 @@ function bury(w: World, t: Town, p: Person, cause: string) {
   // Amortized removal. IDs and clan numbers survive even after old names expire.
   if (pool.dead.length > w.setup.limit / 2) pool.dead.splice(0, w.setup.limit / 8)
 }
+export function civilLoss(w: World, t: Town, p: Person, cause: string) {
+  bury(w, t, p, cause)
+  t.people.alive.splice(t.people.alive.indexOf(p), 1)
+  t.pop--
+  t.delta--
+  resettle(t)
+}
 export function buryTraveler(w: World, t: Town, p: Person, cause: string) {
   bury(w, t, p, cause)
   t.roadDeaths++
@@ -491,10 +510,17 @@ function eligible(w: World, p: Person) {
 // refreshed. Use the living roster here, and the committed counts elsewhere.
 export function localSpace(w: World, t: Town) {
   const reserved = w.trips.reduce((n, r) => n + (r.to === t.id || r.from === t.id ? r.people.length : 0), 0)
-  return Math.max(0, w.setup.limit / 4 - t.people.alive.length - reserved)
+  const room =
+    t.id === 16
+      ? Math.min(
+          w.setup.limit / 4,
+          t.capacity - (w.orbit?.flights.reduce((n, r) => n + r.people.length, 0) ?? 0),
+        )
+      : w.setup.limit / 4
+  return Math.max(0, room - t.people.alive.length - reserved)
 }
 export function space(w: World, t: Town) {
-  let available = w.setup.limit - w.trips.reduce((n, r) => n + r.people.length, 0)
+  let available = w.setup.limit - offworld(w, t) - w.trips.reduce((n, r) => n + r.people.length, 0)
   for (const v of w.towns) if (v.id !== t.id) available -= v.pop
   return Math.max(0, Math.min(localSpace(w, t), available - t.people.alive.length))
 }
@@ -509,7 +535,7 @@ function breed(w: World, t: Town, shortage: number, humans: number) {
   // With colonies, older towns could otherwise replace every loss locally
   // and monopolise the world's remaining places. At 96% of the world limit
   // slow birth accumulation in towns above 1.4 times an equal living share.
-  let occupied = n + w.trips.reduce((s, r) => s + r.people.length, 0),
+  let occupied = n + offworld(w, t) + w.trips.reduce((s, r) => s + r.people.length, 0),
     towns = 1
   for (const v of w.towns)
     if (v.id !== t.id && v.pop) {
@@ -592,7 +618,10 @@ export function live(w: World, t: Town, shortage: number, emit: Emit): void {
     a[keep++] = p
   }
   a.length = keep
-  if (w.tick % 4 === 0) annualBudget(w, t, kin)
+  if (w.tick % 4 === 0) {
+    annualBudget(w, t, kin)
+    vows(w, t, kin)
+  }
   const s = staffing(t, pool)
   for (const p of a) {
     if (p.age < adult || p.order > w.tick) continue

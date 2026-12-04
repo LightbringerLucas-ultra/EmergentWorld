@@ -82,9 +82,9 @@ export function EcologyPanel({
   const y = (i: number) => 86 - (76 * rows[i][selected]) / max
   const line = rows.map((_, i) => x(i) + ',' + y(i)).join(' ')
   const moves = [
-    `降水 +${f.rain} · 河流与水车 +${f.spring} · 蒸散及用水 −${f.drain} · 溢流 −${f.runoff}`,
-    `恢复 +${f.soilGain} · 退化 −${f.erosion} · 本季地力趋向 ${f.soilTarget}`,
-    `排放 +${f.smog} · 自净 −${f.dispersed} · 设施 −${f.filtered} · 休养政策 −${f.protected} · 超出量表 −${f.spill}`,
+    `降水 +${f.rain} · 补水 +${f.spring} · 流失及用水 −${f.drain} · 溢流 −${f.runoff}（含流域影响 ${f.basinWater ?? 0}）`,
+    `恢复 +${f.soilGain} · 退化 −${f.erosion} · 本季地力趋向 ${f.soilTarget}（含流域影响 ${f.basinSoil ?? 0}）`,
+    `污染增加 +${f.smog}（其中流域 ${f.drift ?? 0}）· 自净 −${f.dispersed} · 设施 −${f.filtered} · 休养政策 −${f.protected} · 超出量表 −${f.spill}`,
     `生长 +${f.treeGrowth} · 采伐 −${f.wood} · 啃食 −${f.browsed} · 地貌损失 −${f.lostTrees}`,
     `生长 +${f.grassGrowth} · 鹿群采食 −${f.grazed} · 地貌损失 −${f.lostGrass}`,
     `出生 +${f.deerBorn} · 饿死 −${f.deerStarved} · 其他死亡 −${f.deerDied} · 狼捕 −${f.predation} · 狩猎 −${f.hunt} · 净迁入 ${f.deerMoves - f.lostDeer}`,

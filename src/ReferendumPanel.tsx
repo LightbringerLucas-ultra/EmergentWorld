@@ -17,7 +17,7 @@ const signed = (n: number) => (n > 0 ? '+' : '') + n
 const result = (v: Poll) => (v.passed ? '通过' : v.yes === v.no ? '平票留国' : '否决')
 
 function reasons(p: Poll, family: Vote[]) {
-  const names = [...sharedLabels, ...voterLabels]
+  const names = [...sharedLabels, ...voterLabels.slice(0, p.individual.length)]
   const positive = [
     '对原国效忠较低',
     '新首都更近',
@@ -29,6 +29,7 @@ function reasons(p: Poll, family: Vote[]) {
     '饥饿或积蓄少',
     '亲友和家族联系',
     '抚养负担',
+    '信仰或战事经历倾向脱离',
   ]
   const negative = [
     '对原国仍有效忠',
@@ -41,6 +42,7 @@ function reasons(p: Poll, family: Vote[]) {
     '有一定积蓄',
     '亲友和家族联系',
     '照顾未成年人',
+    '信仰或战事经历倾向留国',
   ]
   return [true, false]
     .map((yes) => {
@@ -161,6 +163,12 @@ function Ballots({ w, p, inspect }: { w: World; p: Poll; inspect?: Visit }) {
                   </div>
                   <p>
                     本城 {signed(shared)}　
+                    {v.community && (
+                      <>
+                        {v.community}
+                        <br />
+                      </>
+                    )}
                     {v.factors.map((n, j) => voterLabels[j] + ' ' + signed(n)).join('　')}
                   </p>
                   <small>

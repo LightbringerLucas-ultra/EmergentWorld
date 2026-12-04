@@ -1,0 +1,156 @@
+.ip {
+  font-size: 14px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.ip header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  background: none;
+  border: none;
+  padding: 0;
+}
+.ip header b {
+  font-size: 17px;
+  white-space: nowrap;
+}
+.ip header span,
+.ip .ip-strong {
+  color: #f4d591;
+}
+.ip .ip-cols {
+  display: grid;
+  grid-template-columns: 1.12fr 1fr;
+  gap: 14px;
+}
+.ip p {
+  font-size: 13px;
+  color: #c1d1d6;
+  margin: 6px 0;
+}
+.ip h3 {
+  margin: 16px 0 6px;
+  font-size: 16px;
+}
+.ip .ip-map {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  overflow: hidden;
+  isolation: isolate;
+  border: 3px solid #405564;
+  border-radius: 5px;
+}
+.ip .ip-map button {
+  position: relative;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: auto;
+  border-radius: 0;
+  line-height: 0;
+  aspect-ratio: 1;
+  display: block;
+}
+.ip .ip-map svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  shape-rendering: crispEdges;
+  pointer-events: none;
+}
+.ip-map button:hover,
+.ip-map button[aria-pressed='true'] {
+  outline: 3px solid #fff6b9;
+  outline-offset: -2px;
+  box-shadow: 0 0 0 2px #50432c;
+  z-index: 1;
+}
+.ip-map button:focus-visible {
+  outline: 3px solid white;
+  outline-offset: -2px;
+}
+.ip .ip-legend {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #c1d1d6;
+}
+.ip .ip-card {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #101e2a;
+  padding: 14px;
+  margin-top: 10px;
+}
+.ip .ip-cols .ip-card,
+.ip .ip-card > h3:first-child {
+  margin-top: 0;
+}
+.ip .ip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.ip .ip-actions button,
+.ip button.ip-link {
+  padding: 6px 10px;
+  height: auto;
+  font-size: 13px;
+  min-height: 32px;
+}
+.ip button.ip-link {
+  color: #a9ecdd;
+  display: inline-flex;
+  vertical-align: middle;
+}
+.ip .ip-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ip .ip-legend span:not(:last-child)::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  background: #c67060;
+}
+.ip .ip-legend span:nth-child(2)::before {
+  background: #66bbb4;
+}
+.ip .ip-legend span:nth-child(3)::before {
+  background: #fbbb48;
+}
+.ip .ip-actions button[aria-pressed='true'],
+.ip button.ip-change {
+  border-color: #f0c47e;
+  color: #ffe2ae;
+  background-color: #372e23;
+}
+.ip .ip-detail {
+  border-left: 3px solid #547e86;
+  padding-left: 10px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+@media (max-width: 700px) {
+  .ip .ip-cols {
+    grid-template-columns: 1fr;
+  }
+  .ip header {
+    align-items: start;
+  }
+  .ip .ip-legend {
+    justify-content: flex-start;
+  }
+}

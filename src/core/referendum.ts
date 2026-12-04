@@ -4,6 +4,7 @@ import { stride, type World, type Town, type Emit, type Job } from './types'
 export const maxDetailedPolls = 20,
   maxBallots = 5000
 export type Vote = {
+  community?: string
   id: number
   name: string
   age: number
@@ -43,7 +44,7 @@ export type Poll = {
   votes?: Vote[]
 }
 export const sharedLabels = ['效忠', '首都距离', '国内援助', '生计压力', '施政差异']
-export const voterLabels = ['性格', '职业', '个人处境', '亲友与家系', '抚养负担']
+export const voterLabels = ['性格', '职业', '个人处境', '亲友与家系', '抚养负担', '结社与战事']
 const jobScore: Record<Job, number> = { 采集: 1, 生产: 1, 研究: -1, 贸易: -5, 守护: -3 }
 const total = (values: number[]) => values.reduce((a, b) => a + b, 0)
 const dist = (a: Town, b: Town) => Math.round(Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2))
@@ -78,7 +79,7 @@ export function countVotes(w: World, t: Town, head: Town, seat: Town, location =
     policyGap,
   ]
   const shared = total(common),
-    individual = [0, 0, 0, 0, 0],
+    individual = [0, 0, 0, 0, 0, 0],
     votes: Vote[] = []
   let yes = 0,
     no = 0,
@@ -103,18 +104,24 @@ export function countVotes(w: World, t: Town, head: Town, seat: Town, location =
       }
       const root = w.towns[r.clan % stride]
       const roots = root === t || root === head ? 1 : root.pop && root.polity.nation === seat.id ? -2 : 0
+      const guild = w.society.guilds[r.creed]
+      const match = (u: Town) => (guild?.cult === u.polity.cult ? 3 : 0)
+      const conviction = match(head) - match(seat)
+      const scar = r.trauma > w.tick ? (r.victimized === seat.id ? 6 : r.victimized === head.id ? -6 : 0) : 0
       const factors = [
         Math.floor((courage - 50) / 4) + Math.floor((50 - social) / 8),
         jobScore[r.job],
         (r.wealth < 4 ? 3 : r.wealth >= 40 ? -1 : 0) + Math.floor(r.hunger / 20),
         roots + 2 * joined - 3 * left,
         0 - Math.min(3, children),
+        conviction + scar,
       ]
       const score = shared + total(factors)
       if (score > 0) yes++
       else no++
       for (let i = 0; i < factors.length; i++) individual[i] += factors[i]
       votes.push({
+        community: (guild?.name ?? '未入社') + '，信仰倾向 ' + conviction + '，战事记忆 ' + scar,
         id: r.id,
         name: r.name,
         job: r.job,

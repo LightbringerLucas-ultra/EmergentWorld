@@ -4,11 +4,38 @@ import { defaults } from './rules'
 import type { Emit, Labor } from './types'
 import { checkEco, develop, discoveries, gift, goods, initEco, produce, requirements, trade } from './economy'
 import { initPolity } from './polity'
+import { sumGold } from './household'
 
 const idle: Labor = { 采集: 0, 生产: 0, 贸易: 0, 研究: 0, 守护: 0 }
 const silent: Emit = () => 0
 
 describe('regional economy', () => {
+  it('满仓田地兼作纤维，保留当季需求与冬储', () => {
+    const w = create(),
+      t = w.towns[0]
+    t.food = Math.max(t.capacity, t.pop) * 4
+    const start = t.food
+    t.eco.tech.耕作 = 0
+    t.eco.stock.纤维 = 0
+    produce(w, t, { ...idle, 采集: 100 }, silent)
+    expect(t.eco.foodNote).toContain('按仓容减种')
+    expect(t.eco.stock.纤维).toBeGreaterThan(Math.ceil(100 / 6))
+    expect(t.food - t.need).toBe(start)
+  })
+  it('违约后无收入不能靠等待恢复信用，有偿出口才能恢复', () => {
+    const w = create(),
+      [a, b] = w.towns
+    a.eco.credit = 35
+    for (const t of w.towns) t.food = t.need = t.pop
+    w.tick = 160
+    trade(w, silent)
+    expect(a.eco.credit).toBe(35)
+    a.food = 2 * a.pop + 10
+    a.eco.shipping = 10
+    b.food = 0
+    trade(w, silent)
+    expect(a.eco.credit).toBeGreaterThan(35)
+  })
   it('does not mint founders’ money and scales creditor eligibility as new cities join', () => {
     const w = create()
     for (let i = 4; i < 8; i++) {
@@ -52,12 +79,7 @@ describe('regional economy', () => {
     expect(phases).toEqual(new Set([0, 1, 2, 3, 4]))
     expect(w.towns.some((t) => t.machines > 1)).toBe(true)
     expect(w.towns.some((t) => t.eco.tech['灵能机'] !== undefined)).toBe(magic)
-    expect(
-      w.towns.reduce(
-        (sum, t) => sum + t.eco.cash,
-        w.trips.reduce((s, r) => s + r.cash, 0),
-      ),
-    ).toBe(960)
+    expect(sumGold(w)).toBe(960)
     const tech = w.history.filter((e) => e.kind === '科技')
     for (const t of w.towns.filter((t) => t.era === 4)) {
       const milestone = tech.find((e) => e.id === t.eco.tech['机械生命'])!
@@ -164,12 +186,7 @@ describe('regional economy', () => {
     for (let i = 0; i < 400; i++) step(w)
     expect(total()).toBeGreaterThan(count)
     expect(w.towns.reduce((n, t) => n + t.eco.assembled, 0)).toBeGreaterThan(assembled)
-    expect(
-      w.towns.reduce(
-        (n, t) => n + t.eco.cash,
-        w.trips.reduce((s, r) => s + r.cash, 0),
-      ),
-    ).toBe(960)
+    expect(sumGold(w)).toBe(960)
     for (const t of w.towns) checkEco(w, t)
     const designs = w.history.filter((x) => x.kind === '发明')
     expect(designs.length).toBeGreaterThan(0)

@@ -24,7 +24,7 @@ const columns = [
   'coParent',
   'grownChild',
   'completed',
-  'friend',
+  'friend', 'creed','calling','vowed','sponsor','kept','progress','trauma','victimized',
 ] as const
 type Static =
   'name' | 'sex' | 'species' | 'mother' | 'father' | 'generation' | 'clan' | 'traits' | 'life' | 'tolerance'
@@ -84,7 +84,15 @@ export function packSeason(w: World, start: SeasonDelta['start']): SeasonDelta {
   }
   // Departure can coincide with a birth or mastery. Include clans that
   // changed even though their owners aren't in a town's roster this season.
-  for (const r of w.trips) for (const p of r.people) touch(p.clan)
+  for (const r of [...w.trips,...w.orbit.flights]) for (const p of r.people) touch(p.clan)
+  const off = w.orbit.colony?.people
+  if (off) {
+    for (const p of off.alive) if (p.clan % idStride < towns.length && (p.age===0 || p.memories.at(-1)?.[0]===w.tick)) touch(p.clan)
+    for (let i=off.dead.length-1;i>=0 && off.dead[i].tick===w.tick;i--) {
+      const clan=off.dead[i].clan
+      if (clan%idStride<towns.length) touch(clan)
+    }
+  }
   const updates = towns.map((t): TownDelta => {
     const { people, ...fields } = t
     const { alive, dead, clans: _, ...stats } = people

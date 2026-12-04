@@ -13,7 +13,7 @@ async function snapshot(p: Page) {
   await button(p, '关闭').click()
   return data
 }
-for (const url of [file, 'http://127.0.0.1:4191']) {
+for (const url of [file, 'http://127.0.0.1:' + (process.env.TEST_PORT || 4191)]) {
   test(
     (url === file ? '离线文件' : '网站构建') + ' · Worker、存档与精确续跑',
     async ({ page: p, context, browser }) => {
@@ -110,7 +110,8 @@ test('JSON 导入与拒绝损坏的快照', async ({ page: p }) => {
   await button(p, '存档').click()
   await expect(button(p, '导入')).toBeEnabled()
   await upload({ ...w, version: 900 })
-  await expect(p.locator('.notice')).toBeVisible()
+  await expect(p.locator('.notice')).toContainText('版本不兼容')
+  await expect(button(p, '导入')).toBeEnabled()
   await expect(p.getByTestId('tick')).toHaveText('0')
   await upload(encode(w))
   await expect(p.getByTestId('tick')).toHaveText('1')

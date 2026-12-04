@@ -7,6 +7,63 @@
   color: #f6efde;
   font-size: 13px;
 }
+.village .vstreet {
+  position: absolute;
+  left: 7px;
+  top: 55px;
+  background: #17293ff2;
+  color: #ffd783;
+}
+.village.avenue {
+  container-type: size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(#247177, #152334);
+}
+.avenue .parcels {
+  width: min(100cqw, calc(179.5cqh - 198px));
+  background-size: 100% 100%;
+  image-rendering: pixelated;
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  box-shadow: 0 10px 32px #0d202b89;
+}
+.avenue .parcels button {
+  position: relative;
+  height: auto;
+  background: transparent;
+  border: 1px solid #fefcf313;
+  border-radius: 0;
+  min-width: 0;
+}
+.parcels button:hover,
+.parcels button[aria-pressed='true'] {
+  border: 2px solid #fff68f;
+  box-shadow: inset 0 0 0 1px #1e2742;
+}
+.parcels button span {
+  position: absolute;
+  bottom: -3px;
+  background: #182734db;
+  color: #ffeccd;
+  padding: 0 3px;
+  border-radius: 3px;
+  pointer-events: none;
+}
+.avenue .vbottom {
+  width: max-content;
+  white-space: normal;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+@container (max-width:500px) {
+  .parcels button span {
+    font-size: 9px;
+    bottom: -5px;
+  }
+}
 .village canvas {
   display: block;
   width: 100%;

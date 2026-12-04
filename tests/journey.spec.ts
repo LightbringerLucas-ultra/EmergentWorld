@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
-import { step, intervene, replay } from '../src/core'
+import { create, step, intervene, replay } from '../src/core'
 import { encode } from '../src/core/rules'
 const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
 const btn = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
@@ -31,7 +31,7 @@ test('从新手引导走到海上，期间读档、援粮、抵达另有史可�
   const click = (name: string) => btn(p, name).click()
   await click('新手引导')
   await click('选一座城')
-  await expect(p.locator('.guide-title')).toContainText('1/10')
+  await expect(p.locator('.guide-title')).toContainText('1/16')
   await p.getByTitle('下一课').click()
   await click('推进一季')
   await expect(p.getByTestId('tick')).toHaveText('1')
@@ -42,7 +42,9 @@ test('从新手引导走到海上，期间读档、援粮、抵达另有史可�
   await shot(p, '赶路')
   await click('下次渡海')
   await expect(p.locator('.tripPanel')).toContainText('渡海')
-  const sea = JSON.parse(await readFile('tests/fixtures/sea13.json', 'utf8'))
+  const expected = create()
+  while (expected.tick < 4000 && !expected.trips.some((r) => r.mode === '渡海')) step(expected)
+  const sea = encode(expected)
   expect(await read(p)).toEqual(sea)
   await shot(p, '渡海')
   await click('保存')

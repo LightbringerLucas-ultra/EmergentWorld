@@ -3,6 +3,7 @@ import type { Person } from '../core/people'
 import { places, ground, life } from './grounds'
 import { intention, activity } from './activity'
 import { network, districts, walk, type Point, distance, clamp } from './walking'
+import {reducedMotion} from './motion'
 import { conditions } from './environment'
 import { weather, homes, wetSite } from './biome'
 import { herd, animal, type Animal } from './wildlife'
@@ -28,7 +29,7 @@ export function street(
 ) {
   const ctx = canvas.getContext('2d')!
   const scale = Math.min(2, window.devicePixelRatio || 1)
-  const prefersStill = window.matchMedia('(prefers-reduced-motion: reduce)')
+  const prefersStill = reducedMotion()
   type Actor = Point & {
     person: Person
     back: boolean

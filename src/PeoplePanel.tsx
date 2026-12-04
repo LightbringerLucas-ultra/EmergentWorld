@@ -1,3 +1,4 @@
+import { aspirations, customs } from './core/social'
 import { LifeBook } from './LifeBook'
 import { stride } from './core/types'
 import { useEffect, useState } from 'react'
@@ -29,11 +30,15 @@ function Portrait({ k }: { k: RecordPerson }) {
 
 function Family({ w, t, k, jump }: { w: World; t: Town; k: RecordPerson; jump: (p: RecordPerson) => void }) {
   const all = w.towns.flatMap((v) => [...v.people.alive, ...v.people.dead])
-  for (const r of w.trips) all.push(...r.people)
+  const base = w.orbit.colony
+  if (base) all.push(...base.people.alive, ...base.people.dead)
+  for (const r of [...w.trips, ...w.orbit.flights]) all.push(...r.people)
   const c = lineage(w, t, k)
   const social = 'job' in k ? [k.coParent, k.friend] : []
   const home = (p: RecordPerson) =>
-    w.towns.find((v) => ('job' in p ? v.people.alive.includes(p) : v.people.dead.includes(p)))!
+    (base ? w.towns.concat(base) : w.towns).find((v) =>
+      'job' in p ? v.people.alive.includes(p) : v.people.dead.includes(p),
+    )!
   const children = all.filter((p) => p.mother === k.id || p.father === k.id)
   const card = (p: RecordPerson) => (
     <button key={p.id} onClick={() => jump(p)}>
@@ -87,7 +92,12 @@ function Clans({ w, t, jump }: { w: World; t: Town; jump: (p: Person) => void })
   const [q, setQ] = useState('')
   const [offset, setOffset] = useState(0)
   const live = new Map<number, { count: number; first: Person }>()
-  for (const pool of [...w.towns.map((t) => t.people.alive), ...w.trips.map((r) => r.people)])
+  for (const pool of [
+    ...w.towns.map((t) => t.people.alive),
+    ...w.trips.map((r) => r.people),
+    ...(w.orbit.colony ? [w.orbit.colony.people.alive] : []),
+    ...w.orbit.flights.map((r) => r.people),
+  ])
     for (const r of pool) {
       const row = live.get(r.clan)
       if (row) row.count++
@@ -162,7 +172,7 @@ function Mind({ w, t, p, apply }: { w: World; t: Town; p: Person; apply: Apply }
             <table>
               <thead>
                 <tr>
-                  {['职业', '缺口', '性格', '物种', '需求', '经验', '合计'].map((k) => (
+                  {['职业', '缺口', '性格', '物种', '动机', '经验', '合计'].map((k) => (
                     <th key={k}>{k}</th>
                   ))}
                 </tr>
@@ -179,7 +189,10 @@ function Mind({ w, t, p, apply }: { w: World; t: Town; p: Person; apply: Apply }
               </tbody>
             </table>
           </div>
-          <p>每轮工作结束时选择得分最高的职业。缺口依据聚落需要和其他居民的分工计算。转职会清空当前经验。</p>
+          <p>
+            每轮工作结束时选择得分最高的职业。缺口依据聚落需要和其他居民的分工计算。转职会清空当前经验。动机包括生计、社团习俗、长期志向、战事记忆和工坊招工（本城{' '}
+            {w.industry.cities[t.id]?.hiring ?? 0}）。
+          </p>
           <div className="pp-bar">
             <select value={job} aria-label="指派职业" onChange={(e) => setJob(e.target.value as Job)}>
               {jobs.map((j) => (
@@ -273,6 +286,31 @@ function Daily({ p, w, t, jump }: { p: Person; w: World; t: Town; jump: (p: Pers
             {line}
           </div>
         ))}
+      <h4>志向与信仰</h4>
+      <p>
+        {p.creed < 0
+          ? '未入社'
+          : w.society.guilds[p.creed].name +
+            ' · ' +
+            customs[w.society.guilds[p.creed].rite] +
+            '（' +
+            jobs[w.society.guilds[p.creed].rite] +
+            ' +2）'}
+      </p>
+      {p.calling >= 0 ? (
+        <p>
+          {date(p.vowed)} {p.sponsor ? '向 #' + p.sponsor + ' 承诺' : '自愿'}
+          {aspirations[p.calling]}。{jobs[p.calling]}交付 {p.progress}/6，生涯已践约 {p.kept} 次。
+          {p.progress < 6 ? '当前志向 +' + (7 + Math.min(3, p.kept)) + ' 分。' : '本期已践约。'}
+        </p>
+      ) : (
+        <p>成年后的春季决定志向。</p>
+      )}
+      {p.trauma > w.tick && (
+        <p>
+          受与{w.towns[p.victimized].name}的战事影响，守护 +8，余 {p.trauma - w.tick} 季。
+        </p>
+      )}
       {p.fearsUntil > w.tick && <p>缺粮经历使采集评分增加 9 分，还将持续 {p.fearsUntil - w.tick} 季。</p>}
     </>
   )
@@ -284,12 +322,16 @@ export function PeoplePanel({
   apply,
   person,
   wallet,
+  remember,
+  openLog,
   visit,
 }: {
   w: World
   t: Town
   apply: Apply
   person?: number
+  openLog?: (id: number) => void
+  remember?: (id: number, wallet: boolean) => void
   wallet?: boolean
   visit?: (town: number, id: number) => void
 }) {
@@ -347,6 +389,9 @@ export function PeoplePanel({
   const start = Math.min(page, last) * size
   const batch = matches.slice(start, start + size)
   const k = batch.find((p) => p.id === id) ?? batch[0]
+  useEffect(() => {
+    if (k) remember?.(k.id, view === '账目')
+  }, [k?.id, view])
   return (
     <div className="pp">
       <div className="pp-bar">
@@ -366,7 +411,7 @@ export function PeoplePanel({
         </button>
       </div>
       {tab === '传记' ? (
-        <LifeBook w={w} id={id} key={id} />
+        <LifeBook openLog={openLog} w={w} id={id} key={id} />
       ) : tab === '家族' ? (
         <Clans
           w={w}

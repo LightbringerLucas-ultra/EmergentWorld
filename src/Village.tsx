@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useMemo } from 'react'
 import { ArrowLeft, ChevronLeft, ChevronRight, X, User, Footprints, Leaf } from 'lucide-react'
 import { conditions } from './map/environment'
 import { eras, type Town, type World, type Action, type Job } from './core/types'
@@ -7,6 +7,7 @@ import { places } from './map/grounds'
 import { avatar } from './map/resident'
 import { street, type Focus } from './map/street'
 import { activity, intention } from './map/activity'
+import { blockArt, X as tileWidth, Y } from './map/avenue'
 import './map/village.css'
 
 export function Village({
@@ -16,6 +17,7 @@ export function Village({
   inspect,
   exit,
   eco,
+  industry,
 }: {
   w: World
   t: Town
@@ -23,7 +25,9 @@ export function Village({
   inspect: (person: number) => void
   exit: () => void
   eco?: () => void
+  industry?: () => void
 }) {
+  const [mainStreet, streetMode] = useState(false)
   const canvas = useRef<HTMLCanvasElement>(null)
   const [driverId, drive] = useState<number>()
   const [focus, look] = useState<Focus>(null)
@@ -55,6 +59,9 @@ export function Village({
     drive(undefined)
     setSheet(0)
     select(null)
+  }, [t.id, w.seed])
+  useEffect(() => {
+    if (mainStreet) return
     const c = street(
       canvas.current!,
       () => snapshot.current,
@@ -66,7 +73,7 @@ export function Village({
       c.destroy()
       controller.current = null
     }
-  }, [t.id, w.seed])
+  }, [t.id, w.seed, mainStreet])
   useEffect(() => {
     if (driverId !== undefined && !driver) {
       drive(undefined)
@@ -82,6 +89,7 @@ export function Village({
     apply({ town: t.id, power: '指派', person: p.id, job })
     setJob(undefined)
   }
+  if (mainStreet) return <Avenue key={t.id} w={w} t={t} back={() => streetMode(false)} industry={industry} />
   return (
     <div className="village">
       <canvas ref={canvas} tabIndex={0} aria-label={t.name + '近景，WASD 移动，E 互动'} />
@@ -152,6 +160,9 @@ export function Village({
           {t.site} · {env.label}
         </button>
       )}
+      <button className="vstreet" onClick={() => streetMode(true)} title="查看实际建设与货车位置">
+        主街实景
+      </button>
       {(chosen || site >= 0) && (
         <div className="vpanel">
           <button className="vclose" title="收起" onClick={() => select(null)}>
@@ -271,10 +282,86 @@ export function Village({
         ) : (
           <span>
             {hint ||
-              (!t.pop ? '此处暂无居民' : '点击居民、建筑或动物查看' + (n > 1 ? ' · 居民分组展示' : ''))}
+              (!t.pop ? '此处暂无居民' : '活动示意 · 点击居民、地点或动物' + (n > 1 ? ' · 分组展示' : ''))}
           </span>
         )}
       </div>
+    </div>
+  )
+}
+
+function Avenue({ w, t, back, industry }: { w: World; t: Town; back: () => void; industry?: () => void }) {
+  const b = w.industry.cities[t.id]
+  const [selected, set] = useState(-1)
+  const art = useMemo(() => (b ? blockArt(t, b, w.tick % 4) : ''), [t, b, w.tick])
+  const cart = b?.orders.at(-1)
+  const index = selected >= 0 ? selected : cart?.escrow ? cart.cell : (b?.road[0] ?? 31)
+  const parcel = b?.sites.find((p) => p.tile === index)
+  return (
+    <div className="village avenue">
+      <div className="vstrip vtop">
+        <button onClick={back}>
+          <ArrowLeft />
+          居民活动
+        </button>
+        <b>{t.name} · 主街</b>
+        {industry && <button onClick={industry}>街区账本</button>}
+      </div>
+      {b && (
+        <>
+          <div
+            className="parcels"
+            role="group"
+            aria-label="主街实景 · 方向键选地块"
+            style={{ backgroundImage: 'url(' + art + ')', aspectRatio: (tileWidth * 9) / (Y * 7) }}
+          >
+            {b.value.map((_, i) => {
+              const type = b.sites.find((p) => p.tile === i)?.type
+              const truck = !!cart?.escrow && cart.cell === i
+              const name = b.block === i ? '断路' : truck ? '货车' : (type ?? '空地')
+              return (
+                <button
+                  key={i}
+                  aria-label={'地块 ' + i + ' · ' + name}
+                  aria-pressed={i === index}
+                  tabIndex={i === index ? 0 : -1}
+                  onClick={() => set(i)}
+                  onKeyDown={(e) => {
+                    const offset = (
+                      { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -9, ArrowDown: 9 } as Record<string, number>
+                    )[e.key]
+                    if (!offset) return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    const j = (i + offset + 63) % 63
+                    set(j)
+                    ;(e.currentTarget.parentElement!.children[j] as HTMLButtonElement).focus()
+                  }}
+                >
+                  {['工坊', '仓库', '货车', '断路'].includes(name) && <span>{name}</span>}
+                </button>
+              )
+            })}
+          </div>
+          <div className="vstrip vbottom" aria-live="polite">
+            <b>
+              #{index} {parcel?.type ?? '空地'} · 地价 {b.value[index]} 铜
+            </b>
+            <span>
+              {!b.road.length
+                ? b.status
+                : b.block === index
+                  ? '道路阻断'
+                  : cart?.cell === index && cart.escrow
+                    ? '订单 #' + cart.id + ' · ' + cart.status
+                    : parcel
+                      ? '建于第 ' + parcel.tick + ' 季'
+                      : '点击地块或用方向键查看'}
+            </span>
+            {cart?.escrow ? <button onClick={() => set(-1)}>跟随货车</button> : null}
+          </div>
+        </>
+      )}
     </div>
   )
 }

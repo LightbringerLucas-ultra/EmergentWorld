@@ -1,3 +1,9 @@
+import { initOrbit, orbit, orbitPower, offworld } from './orbit'
+import { initWild, wild, wildPower, rezone } from './wild'
+import { initSociety, social, socialPower } from './social'
+import { initIndustry, industry, industryPower } from './industry'
+import { replay as replay13 } from '../v13'
+import { encode as encode13 } from '../v13/rules'
 import { initNature, ecoPower } from './ecology'
 import { initialCouncil } from './council'
 import { upgradePeople } from './people'
@@ -43,7 +49,7 @@ function recorder(w: World): Emit {
     if (
       permanent &&
       ((kind === '建村' && t.id === 3) ||
-        ['建国', '扩张', '迁都', '分裂', '亡国', '废城', '复居'].includes(kind))
+        ['易帜', '建国', '扩张', '迁都', '分裂', '亡国', '废城', '复居'].includes(kind))
     )
       e.borders = w.towns.map((v) => [v.polity.nation, v.pop, v.era])
     if (permanent) {
@@ -68,6 +74,7 @@ function sample(w: World) {
   const get = (key: 'pop' | 'food' | 'machines') => w.towns.map((t) => t[key])
   w.series.push({
     tick: w.tick,
+    offworld: offworld(w),
     inTransit: w.trips.reduce((n, r) => n + r.people.length, 0),
     provisions: w.trips.reduce((n, r) => n + r.food, 0),
     pop: get('pop'),
@@ -90,7 +97,11 @@ export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
   check(['混居', '分居', '人类', '森灵'].includes(species) && [1, 20, 80].includes(pace))
   const w: World = {
     seed,
-    version: 5,
+    version: 6,
+    orbit: initOrbit(),
+    industry: undefined!,
+    wild: undefined!,
+    society: undefined!,
     trips: [],
     polls: [],
     moves: [],
@@ -108,6 +119,12 @@ export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
     catalysts: [-1, -1, -1, -1],
     sources: {},
   }
+  if (opts.drive !== undefined) {
+    check(opts.drive === '光帆' || (magic && opts.drive === '灵航'), '星港路线与魔法规则冲突')
+    w.setup.drive = opts.drive
+  }
+  check(opts.rivalry === undefined || typeof opts.rivalry === 'boolean')
+  if (opts.rivalry) w.setup.rivalry = true
   if (pace !== 1) w.setup.pace = pace
   if (species !== '混居') w.setup.species = species
   for (let id = 0; id < 4; id++) {
@@ -156,14 +173,21 @@ export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
       true,
     )
   }
+  initialize(w)
   sample(w)
   return w
+}
+function initialize(w: World) {
+  w.wild = initWild(w)
+  w.industry = initIndustry(w)
+  w.society = initSociety(w)
 }
 export function step(w: World) {
   check(w.tick < maxTick, '已到达一万年推演上限，请回溯或创建新世界')
   const begin = w.nextId,
     emit = recorder(w)
   w.tick++
+  wild(w, emit)
   const food = w.towns.map((t) => t.food)
   for (const t of w.towns) produce(w, t, labor(w, t), emit)
   trade(w, emit)
@@ -217,9 +241,12 @@ export function step(w: World) {
     t.drought = Math.max(0, t.drought - 1)
     t.blessing = Math.max(0, t.blessing - 1)
   }
+  social(w, emit)
   politics(w, emit)
   travel(w, emit)
   if (w.tick % 4 === 0) migrate(w, emit)
+  industry(w, emit)
+  orbit(w, emit)
   if (w.tick % 20 === 0) sample(w)
   flush(w, begin)
 }
@@ -239,6 +266,34 @@ export function intervene(w: World, action: Action) {
   const altered: [number, number][] = []
   let note = ''
   switch (power) {
+    case '磁暴':
+    case '复电':
+    case '封航':
+    case '通航':
+      note = orbitPower(w, t, a)
+      break
+    case '争端':
+    case '接济':
+    case '断交':
+    case '和谈':
+      check(Number.isInteger(action.target), '需要指定交涉对象')
+      a.target = action.target
+      note = socialPower(w, t, a)
+      break
+    case '断源':
+    case '复育':
+    case '隔离':
+    case '连通':
+      check(Number.isInteger(action.target), '需要指定流域格')
+      a.target = action.target
+      note = wildPower(w, t, a)
+      break
+    case '阻路':
+    case '修路':
+      check(Number.isInteger(action.target), '需要指定街道格')
+      a.target = action.target
+      note = industryPower(w, t, a)
+      break
     case '援粮':
       check(
         w.trips.some((r) => r.from === town && r.id === action.target),
@@ -348,19 +403,28 @@ export function intervene(w: World, action: Action) {
     true,
     [w.catalysts[town], power === '援粮' ? a.target! : -1],
   )
-  if (altered.length) w.history.at(-1)!.altered = altered
+  if (altered.length) {
+    w.history.at(-1)!.altered = altered
+    rezone(w)
+  }
   if (power === '疫病' || power === '迁入') succession(w, recorder(w))
   flush(w, start)
 }
 
 /** Only called with a separate snapshot obtained from our own IndexedDB, never JSON uploads. */
 export function resumeLocal(data: unknown, w: World): World | undefined {
-  if (w.version !== 5 || JSON.stringify(encode(w)) !== JSON.stringify(data)) return undefined
+  if (w.version !== 6 || JSON.stringify(encode(w)) !== JSON.stringify(data)) return undefined
   return w
 }
 function upgrade(data: unknown, target?: number, progress?: (n: number) => void) {
   let w: World
-  if ((data as { version: number }).version === 3) {
+  const version = (data as { version: number }).version
+  if (version === 5) {
+    const old = replay13(data, target, progress)
+    const source = structuredClone(encode13(old))
+    w = old as unknown as World
+    w.source = source
+  } else if (version === 3) {
     const old = oldReplay(data, target, progress)
     const source = structuredClone(oldEncode(old))
     w = old as unknown as World
@@ -376,20 +440,24 @@ function upgrade(data: unknown, target?: number, progress?: (n: number) => void)
     w = old as unknown as World
     w.source = source
   }
-  w.version = 5
-  w.trips = []
-  w.polls = []
-  for (const t of w.towns) {
-    t.roadDeaths = 0
-    t.polity.pollAfter = 0
-    t.polity.pollLosses = 0
+  w.version = 6
+  w.orbit = initOrbit()
+  if (version < 5) {
+    w.trips = []
+    w.polls = []
+    for (const t of w.towns) {
+      t.roadDeaths = 0
+      t.polity.pollAfter = 0
+      t.polity.pollLosses = 0
+    }
   }
+  initialize(w)
   const begin = w.nextId
   recorder(w)(
     w.towns[0],
     '接续',
-    '世界进入 1.3 规则',
-    '旧历保留至本季。此后迁徙逐季行进，独立须经公投。',
+    '世界进入 2.0 规则',
+    '旧历保留至本季。流域、街区、社会组织与星际航线从本季起结算。',
     true,
   )
   flush(w, begin)
@@ -402,8 +470,8 @@ export function replay(
   observe?: (world: World) => boolean | void,
 ): World {
   const f = data as RecordFile
-  if ([3, 4].includes((data as { version: number })?.version)) return upgrade(data, target, progress)
-  check(f?.version === 5, '存档规则版本不兼容，请用生成它的 1.0 或阶段 1 游戏打开。')
+  if ([3, 4, 5].includes((data as { version: number })?.version)) return upgrade(data, target, progress)
+  check(f?.version === 6, '存档规则版本不兼容，请用生成它的 1.0 或阶段 1 游戏打开。')
   check(typeof f.seed === 'string' && f.setup && Number.isInteger(f.tick) && f.tick >= 0 && f.tick <= maxTick)
   if (target === undefined) {
     check(
@@ -440,7 +508,7 @@ export function replay(
   }
   if (f.source !== undefined) {
     check(
-      [3, 4].includes(f.source?.version) &&
+      [3, 4, 5].includes(f.source?.version) &&
         f.tick >= f.source.tick &&
         f.seed === f.source.seed &&
         JSON.stringify(f.setup) === JSON.stringify(f.source.setup) &&

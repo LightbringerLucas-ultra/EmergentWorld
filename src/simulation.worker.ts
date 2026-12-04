@@ -4,6 +4,8 @@ import { packSeason, seasonStart } from './delta'
 import { recipe, maxTick, brushes } from './core/rules'
 import type { Request, Reply } from './protocol'
 import { captureBallots } from './core/referendum'
+import { captureBallots as oldCapture } from './v13/referendum'
+import { replay as oldReplay } from './v13'
 let world: World | undefined
 self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>) => {
   const send = (reply: Reply, transfer: ArrayBuffer[] = []) => self.postMessage(reply, { transfer })
@@ -15,7 +17,11 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
         send({ id, type: 'life', bio: traceLife(command.data, command.person, progress) })
         return
       case 'ballots': {
-        const poll = captureBallots(command.poll, () => replay(command.data, command.poll.tick, progress))
+        const source = command.data.source
+        const poll =
+          source?.version === 5 && command.poll.id < source.check[1]
+            ? oldCapture(command.poll, () => oldReplay(source, command.poll.tick, progress))
+            : captureBallots(command.poll, () => replay(command.data, command.poll.tick, progress))
         send({ id, type: 'ballots', poll })
         return
       }
@@ -35,8 +41,8 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
         break
       }
       case 'rewind':
-        if (!world) throw Error('请先创建世界')
-        world = replay(recipe(world), command.tick, progress)
+        if (!world && !command.data) throw Error('请先创建世界')
+        world = replay(command.data ?? recipe(world!), command.tick, progress)
         break
       case 'act': {
         if (!world) throw Error('请先创建世界')
@@ -65,11 +71,17 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
             )
             return
           }
+          const departure = world.orbit.flights[0]?.id,
+            trade = world.orbit.trade
           const eras = world.towns.map((t) => t.era),
             history = world.history.length
           for (let i = 0; i < n; i++) {
             const first = world.nextId
             step(world)
+            if (command.until === 'starship' && world.orbit.flights.length) break
+            if (command.until === 'starvote' && world.orbit.poll?.tick === world.tick) break
+            if (command.until === 'dawn' && !world.orbit.flights.some((f) => f.id === departure)) break
+            if (command.until === 'startrade' && world.orbit.trade > trade) break
             if (command.until === 'trip' && world.trips.some((r) => r.id >= first)) break
             if (command.until === 'sea' && world.trips.some((r) => r.mode === '渡海')) break
             if (command.until === 'vote' && world.polls.at(-1)?.tick === world.tick) break

@@ -17,6 +17,10 @@ export const reasons = [
   '相助',
   '互济补贴',
   '旧档折算',
+  '街区建造',
+  '工坊入股',
+  '工坊计件',
+  '股东分配',
 ]
 export const pay: Record<Job, number> = { 采集: 3, 生产: 4, 研究: 3, 贸易: 5, 守护: 3 }
 export const dose = 3
@@ -36,6 +40,13 @@ export function blankBudget() {
     donor: -1,
   }
 }
+export function sumGold(w: World) {
+  return (
+    w.towns.reduce((n, t) => n + t.eco.cash, w.orbit?.colony?.eco.cash ?? 0) +
+    w.trips.reduce((n, r) => n + r.cash, 0) +
+    (w.orbit?.flights.reduce((n, f) => n + f.cash, 0) ?? 0)
+  )
+}
 export function sumMoney(w: World) {
   let sum = 0
   for (const t of w.towns) {
@@ -43,6 +54,19 @@ export function sumMoney(w: World) {
     for (const p of t.people.alive) sum += p.wealth
   }
   for (const r of w.trips) {
+    sum += r.bank
+    for (const p of r.people) sum += p.wealth
+  }
+  for (const city of w.industry?.cities ?? []) {
+    sum += city.bank + (city.firm?.cash ?? 0)
+    for (const o of city.orders) sum += o.escrow
+  }
+  const colony = w.orbit?.colony
+  if (colony) {
+    sum += colony.people.bank
+    for (const p of colony.people.alive) sum += p.wealth
+  }
+  for (const r of w.orbit?.flights ?? []) {
     sum += r.bank
     for (const p of r.people) sum += p.wealth
   }
@@ -110,7 +134,7 @@ export function annualBudget(w: World, t: Town, kin: Map<number, Person>) {
     }
     if (p.age >= 64 && p.skill >= 24) (peers[p.job] ??= []).push(p)
   }
-  if (t.polity && pool.bank < b.due) {
+  if (t.id !== 16 && t.polity && pool.bank < b.due) {
     let donor: Town | undefined,
       spare = 0
     for (const other of w.towns) {

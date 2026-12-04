@@ -232,12 +232,36 @@ export function life(c: C, t: Town, time: number) {
   }
   // Machines display the task assigned by the simulation.
   t.eco.units.slice(0, 4).forEach((u, i) => {
-    const x = 135 + 14 * (i % 2),
-      y = -16 + Math.floor(i / 2) * 12
-    o('#1f30424d', x + 1, y, 6, 2)
-    const h = y - 10 + (u.task === '休眠' ? 3 : Math.sin(time * 3 + i))
-    r('#304356', x - 5, h, 10, 7)
-    r('#adcef0', x - 4, h - 1, 8, 3)
-    r(u.task === '休眠' ? '#607788' : '#5af8de', x - 3, h + 3, 6, 1)
+    const x = 133 + 18 * (i % 2),
+      y = -16 + Math.floor(i / 2) * 14
+    machine(c, x, y, u.task, time * 3 + i)
   })
+}
+
+export function machine(
+  c: C,
+  x: number,
+  y: number,
+  task: Town['eco']['units'][number]['task'],
+  phase: number,
+) {
+  const light = { 休眠: '#637586', 农务: '#a1fe87', 演算: '#60f6ef', 制造: '#feb052' }[task]
+  const { r, o } = pen(c, x, y)
+  const h = task === '休眠' ? -8 : -12 + Math.round(Math.sin(phase))
+  o('#14223670', 0, 0, 7, 2)
+  if (task !== '休眠') r(light, -2, h + 8, 4, 2)
+  r('#26314b', -5, h, 10, 8)
+  r('#789cb8', -5, h + 5, 10, 2)
+  r('#1f3042', -1, h - 4, 2, 4)
+  r(light, -1, h - 4, 2, 2)
+  r('#bbdcec', -4, h - 1, 8, 3)
+  r('#fff9d8', -3, h, 4, 1)
+  for (const a of [-7, 5]) {
+    r('#395371', a, h + 1, 2, 6)
+    r('#9fdae9', a, h + 1, 2, 2)
+    r(light, a, h + 6, 2, 1)
+  }
+  r(light, -3, h + 2, 2, 2)
+  r(light, 1, h + 2, 2, 2)
+  r('#fcf1df', -3, h + 5, 6, 1)
 }

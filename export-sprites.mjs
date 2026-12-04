@@ -14,6 +14,9 @@ async function paint() {
   const { personSprite, pigment } = await import('/src/map/resident.ts')
   const { animal } = await import('/src/map/wildlife.ts')
   const { emblem } = await import('/src/map/convoy.ts')
+  const { machine } = await import('/src/map/grounds.ts')
+  const { craft } = await import('/src/spaceArt.ts')
+  const { cart, barrier, crate, moth, premises } = await import('/src/map/avenue.ts')
   const { building } = await import('/src/map/building.ts')
   const { eras } = await import('/src/core/types.ts')
 
@@ -137,6 +140,20 @@ async function paint() {
       emblem(c, { mode, people: people.slice(0, 3), lead: people[0].id, to: -1 }, 0, false),
     )
   }
+  for (const [i, name] of ['原野草蛾', '旱原草蛾', '泽地草蛾'].entries())
+    fauna('moth' + i, name, (c) => moth(c, i))
+  const street = group('street', '主街与货车', 256, 3)
+  street('crate', '工料箱', (c) => crate(c))
+  street('block', '路障', (c) => barrier(c))
+  eras.forEach((era, i) => {
+    street('cart_' + i, era + ' · 货车', (c) => cart(c, 0, 0, i))
+    street('depot_' + i, era + ' · 仓库', (c) => premises(c, 0, 0, i, 3, '仓库'))
+  })
+  const star = group('star', '星际飞船与劳动机械', 160, 4)
+  star('lightsail', '光帆', (c) => craft(c, 0, 0, false))
+  star('spiritship', '灵航', (c) => craft(c, 0, 0, true))
+  for (const [i, name] of ['休眠', '农务', '演算', '制造'].entries())
+    star('machine' + i, '机械 · ' + name, (c) => machine(c, 0, 0, name, 0))
   return groups.map(({ items, width: width, id, label, zoom }) => {
     const frames = {},
       images = {}
@@ -235,7 +252,7 @@ try {
   )
   await write(
     'README.md',
-    `# 文明涌现 1.3 · 游戏像素素材
+    `# 文明涌现 2.0 · 游戏像素素材
 
 从游戏绘图函数导出的 ${groups.length} 组代表性素材，共 ${rows.length - 1} 帧。包含动画帧和尺寸、色彩变体。离线打开 preview.html 查看中文图鉴，png 文件夹内为单帧原图。
 

@@ -1,3 +1,4 @@
+import { activeCountry } from './social'
 import { independenceAt, minimumTenure, unionName } from './names'
 import { electors, referendum } from './referendum'
 import type { Town, World, Emit } from './types'
@@ -62,6 +63,26 @@ export function attach(w: World, parent: Town, child: Town, emit: Emit) {
   remember(group, id)
 }
 
+export function changeFlag(w: World, win: Town, lose: Town, emit: Emit, settlement: number) {
+  const old = w.towns[lose.polity.nation],
+    seat = w.towns[win.polity.nation]
+  if (old === seat || !seat.pop || (old === lose && members(w, old.id).length > 1)) return -1
+  const why =
+    '停战时对方累计支持至少高出四分之一，本城转归' +
+    seat.name +
+    '。保留产权、债务和家系，低效忠时仍可独立公投。'
+  belong(w, lose, seat, why, 36)
+  lose.polity.aidTrust = 0
+  const group = members(w, seat.id)
+  reconcile(group)
+  const id = emit(lose, '易帜', lose.name + '由' + old.name + '转归' + seat.name, why, true, [
+    settlement,
+    seat.polity.union,
+    lose.polity.union,
+  ])
+  remember(group, id)
+  return id
+}
 export function succession(w: World, emit: Emit) {
   for (const old of w.towns) {
     if (old.pop || old.polity.nation !== old.id) continue
@@ -254,7 +275,7 @@ function secede(w: World, seat: Town, group: Town[], emit: Emit) {
 
 function merge(w: World, active: Town[], emit: Emit) {
   const countries = active
-    .filter((t) => t.id === t.polity.nation && t.polity.truce <= w.tick && t.era >= 1)
+    .filter((t) => t.id === t.polity.nation && !activeCountry(w, t) && t.polity.truce <= w.tick && t.era >= 1)
     .map((seat) => {
       const cities = members(w, seat.id)
       return { seat, cities, power: cities.reduce((n, t) => n + civic(t), 0) }

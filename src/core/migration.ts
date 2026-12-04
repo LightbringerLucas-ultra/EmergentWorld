@@ -256,6 +256,11 @@ function volunteers(
       if (to?.polity.council.policy === '邻里互济' && p.wealth < 4) score += 13
       if (to?.polity.council.policy === '开办公学' && p.job === '研究') score += 9
       if (to && p.job === '研究' && to.era > src.era) score += 10
+      const home = w.industry?.cities[src.id],
+        away = to && w.industry?.cities[to.id]
+      if (p.job === '生产' || p.job === '贸易')
+        score += Math.round(((away?.hiring ?? 0) - (home?.hiring ?? 0)) * (p.wealth < 20 ? 1 : 0.5))
+      if (away && home) score += Math.sign(away.houses - home.houses) * 3
       if (!settling && p.hunger) score += Math.floor(p.hunger / 6)
     }
     if (!lead) continue

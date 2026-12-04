@@ -1,6 +1,7 @@
 import type { World, Town, Emit, Labor } from './types'
+import { local } from './wild'
 
-// Local catchment rather than a continent-wide population grid.
+// Town stocks use a smaller catchment inside the annual regional watershed.
 export function habitat(w: World, t: Town) {
   const counts = Array<number>(9).fill(0)
   for (let y = Math.max(0, t.y - 5); y <= Math.min(w.map.height - 1, t.y + 5); y++) {
@@ -35,6 +36,9 @@ const flow = () => ({
   rain: 0,
   spring: 0,
   drain: 0,
+  basinWater: 0,
+  basinSoil: 0,
+  drift: 0,
   runoff: 0,
   erosion: 0,
   soilGain: 0,
@@ -255,10 +259,16 @@ export function grow(w: World, t: Town, labor: Labor) {
           ? 4
           : [20, 24, 17, 11][season] + (sky === '风调雨顺' ? 4 : 0)) + (n.wet ? 12 : 0)
   if (n.wet) n.wet--
-  f.spring = (h.river ? 3 : 0) + (e.inventions.水车 ? 1 : 0)
+  const region = local(w, t)
+  if (region?.land) {
+    f.basinWater = region.water < 26 ? -6 : region.source === 1 ? 3 : region.flow < -14 ? -2 : 0
+    f.basinSoil = region.soil < 51 ? -7 : region.source === 1 ? 4 : 0
+    f.drift = Math.floor(region.pollution / 40)
+  }
+  f.spring = (h.river ? 3 : 0) + (e.inventions.水车 ? 1 : 0) + Math.max(0, f.basinWater)
   const drain =
     [13, 18, 11, 7][season] + Math.floor(n.water / 14) + climate + (labor.采集 > e.herdMax ? 2 : 0)
-  f.drain = Math.min(n.water + f.rain + f.spring, drain)
+  f.drain = Math.min(n.water + f.rain + f.spring, drain + Math.max(0, -f.basinWater))
   n.water += f.rain + f.spring - f.drain
   n.water -= f.runoff = Math.max(0, n.water - 100)
   const vigor = ((30 + n.water) * (40 + n.soil) * (125 - n.pollution)) / 1_440_000
@@ -347,7 +357,7 @@ export function settleNature(w: World, t: Town, labor: Labor, emit: Emit, coal: 
     n = e.nature,
     f = n.flow
   f.coal = coal
-  f.smog = f.coal * 3 + Math.ceil(f.extraction / 10) + Math.ceil(f.foundry / 3)
+  f.smog = f.coal * 3 + Math.ceil(f.extraction / 10) + Math.ceil(f.foundry / 3) + f.drift
   n.pollution += f.smog
   if (t.pop && n.pollution >= 35 && t.era >= 3 && e.knowledge >= 16 && n.treatment < 0) {
     e.knowledge -= 16
@@ -381,6 +391,7 @@ export function settleNature(w: World, t: Town, labor: Labor, emit: Emit, coal: 
     65 +
       forest +
       pasture +
+      f.basinSoil +
       (n.water >= 45 ? 5 : 0) +
       (f.conserved ? 6 : 0) -
       use -

@@ -1,4 +1,5 @@
 import Phaser from 'phaser'
+import { reducedMotion } from './motion'
 import type { World } from '../core'
 import { colors, cellSize, type C } from './draw'
 import { unionName } from '../core/names'
@@ -42,7 +43,7 @@ export function mount(
     factor = 1
   let selected: number | null = null
   let selectedTile: [number, number] | null = null
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+  const reduced = reducedMotion()
   let stopped = false,
     dirty = true
   let air = atmosphere(w)
@@ -276,6 +277,23 @@ export function mount(
     }
     drawTowns(c, markers, t)
     showPins(c, pins, t)
+    if (canvas.matches(':focus-visible')) {
+      const p = cursor()
+      const { x, y } = point(p.x, p.y)
+      const d = Math.max(10, T * z)
+      for (const i of [4, 2]) {
+        c.strokeStyle = i === 4 ? '#152338' : '#ffde89'
+        c.lineWidth = i
+        c.strokeRect(x - d / 2, y - d / 2, d, d)
+      }
+      const msg = 'WASD 平移 · 回车查看 (' + p.x + ', ' + p.y + ')'
+      c.font = '12px sans-serif'
+      c.textAlign = 'center'
+      c.fillStyle = '#192c3f'
+      c.fillRect(width / 2 - 106, height - 71, 212, 23)
+      c.fillStyle = '#f9dfa1'
+      c.fillText(msg, width / 2, height - 56)
+    }
     const party = pointer && !drag ? partyAt(pointer.x, pointer.y) : undefined
     if (party && pointer) {
       tooltip(
@@ -369,11 +387,49 @@ export function mount(
   resize.observe(host)
   const events = new AbortController(),
     options = { signal: events.signal }
+  canvas.tabIndex = 0
+  canvas.setAttribute('aria-label', '大陆地图。WASD 移动选择，按住 Shift 加速。加减号缩放，回车查看地块。')
+  let keys: XY | null = null
+  function cursor() {
+    return keys ?? { x: Math.floor(cx / T), y: Math.floor(cy / T) }
+  }
+  canvas.addEventListener(
+    'blur',
+    () => {
+      keys = null
+    },
+    options,
+  )
+  canvas.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.altKey || e.metaKey || e.ctrlKey) return
+      const k = e.key.toLowerCase(),
+        p = cursor()
+      if (k === 'enter') onTile(p.x, p.y)
+      else if (k === '+' || k === '=') zoom(1)
+      else if (k === '-') zoom(-1)
+      else if (['w', 'a', 's', 'd'].includes(k)) {
+        const stride = e.shiftKey ? 10 : 1
+        keys = {
+          x: Math.min(w.map.width - 1, Math.max(0, p.x + (Number(k === 'd') - Number(k === 'a')) * stride)),
+          y: Math.min(w.map.height - 1, Math.max(0, p.y + (Number(k === 's') - Number(k === 'w')) * stride)),
+        }
+        cx = (keys.x + 0.5) * T
+        cy = (keys.y + 0.5) * T
+        constrain()
+      } else return
+      pointer = null
+      e.preventDefault()
+    },
+    options,
+  )
   let drag: { id: number; x: number; y: number; cx: number; cy: number; moved: boolean } | null = null
   canvas.addEventListener(
     'pointerdown',
     (e) => {
       if (drag || e.button !== 0) return
+      keys = null
       canvas.setPointerCapture(e.pointerId)
       drag = { id: e.pointerId, x: e.offsetX, y: e.offsetY, cx, cy, moved: false }
     },

@@ -32,7 +32,7 @@ import {
   MapPin,
   Sparkles,
 } from 'lucide-react'
-import { run } from './client'
+import { run, replaceTimeline } from './client'
 import * as db from './storage'
 import { mount } from './map'
 import { eras, maxTowns, type World, type Action } from './core/types'
@@ -71,10 +71,26 @@ const terrain = ['深海', '浅海', '沙滩', '草原', '森林', '丘陵', '�
 const seasons = ['春', '夏', '秋', '冬']
 const year = (tick: number) => Math.floor(tick / 4) + 1
 const date = (tick: number) => '第 ' + year(tick) + ' 年 · ' + seasons[tick % 4]
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+const errorText = (e: unknown) => {
+  if (e instanceof DOMException && e.name === 'QuotaExceededError')
+    return '本机存储空间不足，原进度未变。请先导出当前世界，再清理旧存档。'
+  if (e instanceof SyntaxError) return '文件格式损坏，原进度未变。请重新选择导出的 JSON 或备份。'
+  return e instanceof Error ? e.message : String(e)
+}
 const randomSeed = () =>
   crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0').toUpperCase()
-type Modal = 'new' | 'files' | 'help' | Exclude<Section, 'village'> | null
+import samples from './samples.json'
+import { size } from './core/wild'
+import { IndustryPanel } from './IndustryPanel'
+import { SocietyPanel } from './SocietyPanel'
+import { WildPanel } from './WildPanel'
+import { OrbitPanel } from './OrbitPanel'
+import { ReduceMotion } from './ReduceMotion'
+import { offworld } from './core/orbit'
+import { Factory, Network, Orbit } from 'lucide-react'
+const domains = { industry: '城市与企业', wild: '原野与流域', society: '社会与外交', orbit: '星际与机器议会' }
+type Domain = keyof typeof domains
+type Modal = Domain | 'new' | 'files' | 'help' | Exclude<Section, 'village'> | null
 function App() {
   const [guide, guiding] = useState(false)
   const [lessons, learn] = useState(new Set<Lesson>())
@@ -87,7 +103,9 @@ function App() {
   const [tracked, setTracked] = useState<number | null>(null)
   const [pollId, setPollId] = useState<number>()
   const [village, setVillage] = useState(false)
+  const remembered = useRef<Record<number, { id: number; wallet: boolean }>>({})
   const [person, setPerson] = useState<number>()
+  const [rebuilding, setRebuilding] = useState<AbortController>()
   const [progress, setProgress] = useState<number>()
   useEffect(() => {
     const update = (e: Event) => setProgress((e as CustomEvent<number>).detail)
@@ -106,6 +124,8 @@ function App() {
   const [msg, message] = useState(''),
     [busy, setBusy] = useState(false)
   const host = useRef<HTMLDivElement>(null)
+  const [sourceId, viewLog] = useState<number>()
+  const branch = useRef<db.Save['link']>(undefined)
   const dialog = useRef<HTMLDialogElement>(null)
   const view = useRef<ReturnType<typeof mount> | null>(null)
   const locked = useRef(false)
@@ -115,7 +135,7 @@ function App() {
     clearTimeout(timer.current)
     timer.current = window.setTimeout(() => message(''), 3800)
   }
-  async function act(work: () => Promise<void>) {
+  async function act(work: () => Promise<unknown>) {
     if (locked.current) return
     locked.current = true
     setBusy(true)
@@ -143,14 +163,34 @@ function App() {
     setTracked(id)
     show(null)
   }
-  async function replace(command: Command) {
-    const w = await run(command)
+  async function replace(command: Command, link?: db.Save['link']) {
+    let w: World
+    if (command.type === 'rewind' || command.type === 'restore') {
+      const controller = new AbortController()
+      setRebuilding(controller)
+      setProgress(0)
+      try {
+        w = await replaceTimeline(command, controller.signal, async () => {
+          setRebuilding(undefined)
+          if (command.type === 'rewind') {
+            const parent = Number(await db.save(world!, branch.current, true))
+            link = { parent, fork: command.tick }
+          }
+        })
+      } finally {
+        setRebuilding(undefined)
+      }
+    } else w = await run(command)
+    remembered.current = {}
+    branch.current = link
+    if (command.type === 'restore') learned('restore')
     play(false)
     pick(null)
     if (command.type === 'create') learn(new Set())
     setWorld(w)
     show(null)
     if (w.trips.length) track((w.trips.find((r) => r.mode === '渡海') ?? w.trips[0]).id)
+    return w
   }
   const advance = (count: number) => act(async () => setWorld(await run({ type: 'advance', count })))
   const refresh = async () => setFiles((await db.list()).reverse())
@@ -163,7 +203,10 @@ function App() {
       setSeed(randomSeed())
       setSetup(world?.setup ?? defaults)
     }
-    if (m === 'history') setFilter(selected ?? -1)
+    if (m === 'history') {
+      viewLog(undefined)
+      setFilter(selected ?? -1)
+    }
   }
   useEffect(() => {
     void run({ type: 'create', seed: 'AURORA-01' })
@@ -210,6 +253,8 @@ function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
+        e.defaultPrevented ||
+        (e.code === 'Space' && e.target instanceof Element && e.target.closest('button, summary')) ||
         e.target instanceof HTMLSelectElement ||
         e.target instanceof HTMLInputElement ||
         modal ||
@@ -245,6 +290,7 @@ function App() {
     if (selected !== null) learned('land')
     if (village) learned('village')
     if (modal === 'people') learned('people')
+    if (modal && modal in domains) learned(modal as Domain)
     if (modal === 'time') learned('lab')
     if (world && world.tick > 0) learned('time')
     if (world && tracked !== null) {
@@ -265,7 +311,11 @@ function App() {
   const total = (field: 'pop' | 'food') =>
     towns.reduce(
       (sum, t) => sum + t[field],
-      field === 'pop' ? traveling : world.trips.reduce((s, r) => s + r.food, 0),
+      field === 'pop'
+        ? traveling + offworld(world)
+        : (world.orbit.colony?.food ?? 0) +
+            world.orbit.flights.reduce((s, f) => s + f.food, 0) +
+            world.trips.reduce((s, r) => s + r.food, 0),
     )
   const current = town ?? owner ?? towns[0]
   const showCountry = (page: 'atlas' | 'moves' | 'polls', id?: number) => {
@@ -346,6 +396,10 @@ function App() {
     })
   }
   const inspect = (id: number) => {
+    const place = towns.find(
+      (t) => t.people.alive.some((p) => p.id === id) || t.people.dead.some((p) => p.id === id),
+    )
+    if (place) pick(place.id)
     setWallet(modal === 'households')
     setPerson(id)
     open('people')
@@ -356,6 +410,7 @@ function App() {
       const w = await run({ type: 'act', action })
       setWorld(w)
       learned('act')
+      if (action.power === '修路' || action.power === '复电') learned('repair')
       if (action.power !== '援粮') {
         setTracked(null)
         select(action.town)
@@ -369,7 +424,6 @@ function App() {
   }
   const rewind = (n: number) =>
     void act(async () => {
-      await db.save(world)
       await replace({ type: 'rewind', tick: n })
       tell('已另存原进度并回溯至 ' + date(n))
     })
@@ -386,7 +440,7 @@ function App() {
   const logs = [...highlights, ...recent.filter((e) => !highlights.some((h) => h.id === e.id))]
   const saveNow = () =>
     act(async () => {
-      await db.save(world)
+      branch.current = { parent: Number(await db.save(world, branch.current)), fork: tick }
       learned('save')
       tell('已保存 · ' + date(tick))
       if (modal === 'files' || modal === 'time') await refresh()
@@ -416,6 +470,9 @@ function App() {
         showCountry('polls', last.id)
       } else seek('vote')
     }
+    if (k in domains) open(k as Domain)
+    if (k === 'repair') open('industry')
+    if (k === 'restore') open('files')
     if (k === 'lab') open('time')
   }
   function timeline(full: boolean) {
@@ -497,6 +554,7 @@ function App() {
           <Plus />
           新世界
         </button>
+        <ReduceMotion />
         <Ambience w={world} t={current} village={village} />
         <button className="plain" title="操作说明" onClick={() => open('help')}>
           <HelpCircle />
@@ -521,8 +579,9 @@ function App() {
                         else enter()
                       } else {
                         if (k === 'people') {
-                          setPerson(undefined)
-                          setWallet(false)
+                          const old = remembered.current[current.id]
+                          setPerson(old?.id)
+                          setWallet(old?.wallet ?? false)
                         }
                         if (k === 'polity') showCountry('atlas')
                         else open(k)
@@ -539,6 +598,7 @@ function App() {
               <div ref={host} className="canvas" />
               {village ? (
                 <Village
+                  industry={() => open('industry')}
                   eco={() => open('ecology')}
                   key={current.id}
                   w={world}
@@ -632,7 +692,14 @@ function App() {
             </button>
             <div className="rates">
               {[1, 2, 4, 8].map((v) => (
-                <button aria-pressed={speed === v} key={v} onClick={() => setSpeed(v)}>
+                <button
+                  aria-pressed={speed === v}
+                  key={v}
+                  onClick={(e) => {
+                    setSpeed(v)
+                    if (e.detail > 0) e.currentTarget.blur()
+                  }}
+                >
                   {v}×
                 </button>
               ))}
@@ -666,12 +733,35 @@ function App() {
                 {canAdvance ? '下一突破' : '下一大事'}
               </button>
             </h2>
+            <nav className="domains" aria-label="观察世界">
+              {(
+                [
+                  ['industry', Factory, '城市'],
+                  ['wild', Leaf, '原野'],
+                  ['society', Network, '社会'],
+                  ['orbit', Orbit, '星际'],
+                ] as const
+              ).map(([key, Icon, label]) => (
+                <button key={key} title={domains[key]} onClick={() => open(key)}>
+                  <Icon />
+                  {label}
+                </button>
+              ))}
+            </nav>
             <div className="metrics">
               {(
                 [
                   ['people', '总人口', total('pop')],
-                  ['house', '聚落', towns.filter((t) => t.pop > 0).length],
-                  ['nation', '国家', countries(world).length],
+                  [
+                    'house',
+                    '聚落',
+                    towns.filter((t) => t.pop > 0).length + Number(!!world.orbit.colony?.pop),
+                  ],
+                  [
+                    'nation',
+                    '国家',
+                    countries(world).length + Number(world.orbit.independent && !!world.orbit.colony?.pop),
+                  ],
                   ['grain', '粮食储备', total('food')],
                 ] as const
               ).map(([k, label, n]) => (
@@ -865,15 +955,23 @@ function App() {
       {modal && (
         <dialog
           ref={dialog}
-          className={modal in sections ? 'wide' : ''}
+          className={modal in sections || modal in domains ? 'wide' : ''}
           onCancel={(e) => {
             e.preventDefault()
-            if (!busy) show(null)
+            if (rebuilding) rebuilding.abort()
+            else if (!busy) show(null)
           }}
         >
+          {rebuilding && (
+            <div className="notice" style={{ position: 'sticky', top: 0, zIndex: 10, background: '#10212c' }}>
+              重演中 {progress ?? 0}% · 保留原进度　
+              <button onClick={() => rebuilding.abort()}>取消重演</button>
+            </div>
+          )}
           <h2>
             {
               {
+                ...domains,
                 economy: sections.economy.title,
                 ecology: sections.ecology.title,
                 households: sections.households.title,
@@ -912,7 +1010,15 @@ function App() {
               <X />
             </button>
           </h2>
-          {['people', 'households', 'ecology', 'economy', 'polity', 'miracles'].includes(modal) && (
+          {[
+            ...Object.keys(domains),
+            'people',
+            'households',
+            'ecology',
+            'economy',
+            'polity',
+            'miracles',
+          ].includes(modal) && (
             <div
               className="tabs townTabs"
               ref={(el) => {
@@ -931,11 +1037,67 @@ function App() {
               ))}
             </div>
           )}
+          {modal in domains && (
+            <div className="domainTime">
+              <b>{date(tick)}</b>
+              <button disabled={busy || tick >= maxTick} onClick={() => advance(1)}>
+                推进一季
+              </button>
+              <button disabled={busy || tick > maxTick - 4} onClick={() => advance(4)}>
+                推进一年
+              </button>
+              <button disabled={busy} onClick={saveNow}>
+                保存此刻
+              </button>
+            </div>
+          )}
+          {modal === 'industry' && (
+            <IndustryPanel w={world} t={current} inspect={inspect} apply={apply} busy={busy} />
+          )}
+          {modal === 'wild' && (
+            <WildPanel
+              key={current.id}
+              w={world}
+              t={current}
+              tile={tile}
+              advance={advance}
+              apply={apply}
+              busy={busy}
+            />
+          )}
+          {modal === 'society' && (
+            <SocietyPanel w={world} t={current} inspect={inspect} apply={apply} busy={busy} />
+          )}
+          {modal === 'orbit' && (
+            <OrbitPanel
+              w={world}
+              t={current}
+              inspect={inspect}
+              apply={apply}
+              busy={busy}
+              fast={(until) =>
+                void act(async () => {
+                  const count = Math.min(4000, maxTick - tick)
+                  const next = await run({ type: 'advance', count, until })
+                  setWorld(next)
+                  if (next.orbit.port >= 0) pick(next.orbit.port)
+                  if (next.tick === tick + count) tell('已达本轮推演上限，请检查航线记录')
+                })
+              }
+            />
+          )}
           {modal === 'economy' && <EconomyPanel key={current.id} w={world} t={current} />}
           {modal === 'ecology' && <EcologyPanel w={world} t={current} apply={apply} busy={busy} />}
           {modal === 'households' && <HouseholdPanel w={world} t={current} inspect={inspect} />}
           {modal === 'people' && (
             <PeoplePanel
+              remember={(id, wallet) => {
+                remembered.current[current.id] = { id, wallet }
+              }}
+              openLog={(id) => {
+                open('history')
+                viewLog(id)
+              }}
               wallet={wallet}
               key={current.id}
               w={world}
@@ -965,7 +1127,23 @@ function App() {
           )}
           {modal === 'miracles' && <Miracles w={world} t={current} tile={tile} apply={apply} busy={busy} />}
           {modal === 'time' && (
-            <Lab w={world} files={files} busy={busy} advance={advance} rewind={rewind} save={saveNow} />
+            <Lab
+              link={branch.current}
+              load={(s) =>
+                void act(async () =>
+                  replace(
+                    { type: 'restore', data: s.world, snapshot: await db.snapshot(s.id) },
+                    { parent: s.id, fork: s.world.tick },
+                  ),
+                )
+              }
+              w={world}
+              files={files}
+              busy={busy}
+              advance={advance}
+              rewind={rewind}
+              save={saveNow}
+            />
           )}
           {modal === 'new' && (
             <form
@@ -982,6 +1160,56 @@ function App() {
                   随机
                 </button>
               </div>
+              <details className="samples">
+                <summary>从历史场景开始 · {Object.keys(samples).length} 个</summary>
+                <p>将替换当前世界。请先保存。场景使用各自的规则和种子，可继续演化。</p>
+                <button type="button" disabled={busy} onClick={saveNow}>
+                  先保存
+                </button>
+                <div>
+                  {Object.entries(samples).map(([label, data]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        act(async () => {
+                          const w = await replace({ type: 'restore', data })
+                          learn(new Set())
+                          if (/移民|晨星/.test(label)) {
+                            pick(w.orbit.port)
+                            open('orbit')
+                          }
+                          if (/危机|停战|资源争夺/.test(label)) {
+                            pick(0)
+                            open('society')
+                          }
+                          if (/订单|货运/.test(label)) {
+                            pick(0)
+                            open('industry')
+                          }
+                          if (label === '草蛾分化') {
+                            pick(0)
+                            const id = w.actions.at(-1)?.target ?? 70
+                            setTile([(id % w.wild.cols) * size, Math.floor(id / w.wild.cols) * size])
+                            open('wild')
+                          }
+                          if (label === '逐户选票') {
+                            const p = w.polls.at(-1)!
+                            pick(p.town)
+                            showCountry('polls', p.id)
+                          }
+                          if (label === '独立公投前夕') tell('下一季进行表决，点「国家」查看公投')
+                          if (label === '晨星公投') tell('进入「晨星」查看逐户选票')
+                        })
+                      }
+                    >
+                      {label}
+                      <small>第 {data.tick} 季</small>
+                    </button>
+                  ))}
+                </div>
+              </details>
               <SetupPanel value={setup} change={setSetup} />
               <p>相同种子和规则会重现同一世界。生成后，当前未保存的进度将丢失。</p>
               <div className="line">
@@ -997,8 +1225,8 @@ function App() {
           {modal === 'files' && (
             <>
               <p>
-                存档保存在当前浏览器。读取或导入会替换当前进度，建议先保存，并定期导出备份。可导入 1.1 和 1.2
-                的 JSON，保留既往历史。导入后按新规则演化，后续迁徙和分裂时间可能不同。
+                存档保存在当前浏览器。读取或导入会替换当前进度，建议先保存，并定期导出备份。可导入 1.1、1.2 和
+                1.3 的 JSON，保留既往历史。导入后按新规则演化，后续迁徙和分裂时间可能不同。
               </p>
               <div className="line">
                 <button disabled={busy} className="accent" onClick={saveNow}>
@@ -1035,7 +1263,13 @@ function App() {
                 {files.map((s) => (
                   <div className="line" key={s.id}>
                     <div className="file">
-                      {String(s.world?.seed ?? '损坏的存档')}
+                      #{s.id} · {String(s.world?.seed ?? '损坏的存档')}
+                      {s.beforeRewind ? ' · 回溯前' : ''}
+                      <small>
+                        {s.link ? '来自 #' + s.link.parent + ' 第 ' + s.link.fork + ' 季' : '起点'} ·{' '}
+                        {s.world?.actions?.length ?? 0} 次操作
+                        {s.world?.actions?.length ? ' · 最近' + s.world.actions.at(-1)?.power : ''}
+                      </small>
                       <small>
                         {date(s.world?.tick)} · {new Date(s.time).toLocaleString('zh-CN')}
                       </small>
@@ -1044,7 +1278,10 @@ function App() {
                       disabled={busy}
                       onClick={() =>
                         act(async () =>
-                          replace({ type: 'restore', data: s.world, snapshot: await db.snapshot(s.id) }),
+                          replace(
+                            { type: 'restore', data: s.world, snapshot: await db.snapshot(s.id) },
+                            { parent: s.id, fork: s.world.tick },
+                          ),
                         )
                       }
                     >
@@ -1068,11 +1305,20 @@ function App() {
               </div>
             </>
           )}
-          {modal === 'history' && <Archive w={world} initial={filter} rewind={rewind} busy={busy} />}
+          {modal === 'history' && (
+            <Archive
+              visit={inspect}
+              sourceId={sourceId}
+              w={world}
+              initial={filter}
+              rewind={rewind}
+              busy={busy}
+            />
+          )}
           {modal === 'help' && (
             <>
               <p>
-                点顶栏「引导」可按十个步骤试玩。「下次出发」与「下次渡海」会快进并跟踪队伍。「下次公投」会推演到下一场并打开投票记录。
+                点顶栏「引导」可按十六个步骤试玩。「下次出发」与「下次渡海」会快进并跟踪队伍。「下次公投」会推演到下一场并打开投票记录。
                 点「下一聚落」可观察建村，旁边下拉可改为「下次分裂」等。城址最多 16
                 个，空城可复居。领地按人口、时代与地形划分。右侧旗帜颜色代表所属国家。点「下一突破」停在任一聚落迈入新时代的那一季，单次最多推进
                 1,000 年。点击地图上的旗帜或右侧聚落查看收支，点击纪事展开原因。
@@ -1086,10 +1332,10 @@ function App() {
               <p>
                 点击地块后点坐标可改造土地。实验面板支持千年快进、历史分支和存档对照。新世界可设置气候、初始人口、魔法和神力规则。
               </p>
-              <small>远行与公投 · v1.3　支持导入 1.1 和 1.2 的 JSON，更早的存档请用原版游戏打开。</small>
+              <small>双星世界 · v2.0　支持导入 1.1、1.2 和 1.3 的 JSON，更早的存档请用原版游戏打开。</small>
             </>
           )}
-          {progress !== undefined ? (
+          {rebuilding ? null : progress !== undefined ? (
             <div className="notice">
               正在推演 {progress}% <progress value={progress} max={100} />
             </div>

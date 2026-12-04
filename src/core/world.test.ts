@@ -69,13 +69,14 @@ describe('文明世界与历史回放', () => {
     const w = create()
     go(w, 4000)
     const ids = w.towns.flatMap((t) => t.people.alive.map((p) => p.id))
-    for (const t of w.trips) for (const p of t.people) ids.push(p.id)
+    for (const p of w.orbit.colony?.people.alive ?? []) ids.push(p.id)
+    for (const t of [...w.trips, ...w.orbit.flights]) for (const p of t.people) ids.push(p.id)
     expect(ids.length).toBeLessThanOrEqual(1000)
     expect(new Set(ids).size).toBe(ids.length)
     expect(
       w.towns.reduce(
         (s, t) => s + t.eco.cash,
-        w.trips.reduce((s, r) => s + r.cash, 0),
+        [...w.trips, ...w.orbit.flights].reduce((s, r) => s + r.cash, w.orbit.colony?.eco.cash ?? 0),
       ),
     ).toBe(960)
     for (const t of w.towns) {
@@ -125,7 +126,8 @@ describe('文明世界与历史回放', () => {
     w.tick = 4
     politics(w, () => 0)
     expect(a.polity.conflicts).toBe(1)
-    expect(a.polity.relations[1]).toBe(-16)
+    expect(w.society.cases[0].stage).toBe('交涉')
+    expect(a.polity.relations[1]).toBe(-78)
     expect(a.eco.cash + b.eco.cash).toBe(480)
   })
   it('无居民和物资的聚落不会按年份升级，可以移民恢复', () => {

@@ -122,7 +122,10 @@ describe('国家疆域', () => {
     for (let i = 0; i < 4000; i++) {
       step(w)
       if (w.tick % 40) continue
-      const enRoute = w.trips.reduce((sum, t) => sum + t.cash, 0)
+      const enRoute = [...w.trips, ...w.orbit.flights].reduce(
+        (sum, t) => sum + t.cash,
+        w.orbit.colony?.eco.cash ?? 0,
+      )
       expect(w.towns.reduce((sum, t) => sum + t.eco.cash, enRoute)).toBe(960)
       for (const t of w.towns) {
         const p = t.polity

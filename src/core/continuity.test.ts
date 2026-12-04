@@ -7,6 +7,45 @@ import { encode, recipe } from './rules'
 import { sumMoney, issuance } from './people'
 import { assembly, choose } from './council'
 import { expeditionGain } from './migration'
+import { replay as read13, step as step13 } from '../v13'
+import { encode as write13 } from '../v13/rules'
+
+test.each(['sea', 'camp', 'vote', 'stay'])(
+  '旧版档案 %s 逐户票与路线完整接续',
+  (name) => {
+    const file = JSON.parse(readFileSync('tests/fixtures/' + name + '13.json', 'utf8'))
+    const before = read13(file),
+      after = replay(file)
+    expect(after.polls).toEqual(before.polls)
+    // Reuse every prior key and array entry. 2.0 also initializes vows and affiliation.
+    expect(after.trips).toMatchObject(before.trips)
+    for (const route of after.trips) for (const p of route.people) expect(p.vowed).toBe(-1)
+    expect(after.wild.patches.length).toBeGreaterThan(0)
+    expect(after.industry.cities.length).toBe(after.towns.length)
+    expect(after.orbit.port).toBe(-1)
+    step(after)
+    expect(encode(replay(encode(after)))).toEqual(encode(after))
+  },
+  30000,
+)
+
+test('1.1 → 1.2 → 1.3 → 2.0 可回溯过全部转换边界', async () => {
+  const mid = await import('../v12'),
+    { encode: write12 } = await import('../v12/rules')
+  const a = old.create()
+  old.step(a)
+  const b = mid.replay(previous(a))
+  mid.step(b)
+  const c = read13(write12(b))
+  step13(c)
+  const d = replay(write13(c))
+  step(d)
+  for (const t of [0, 1, 2, 3, 4]) {
+    const fork = replay(recipe(d), t)
+    expect(fork.tick).toBe(t)
+    expect(encode(replay(encode(fork)))).toEqual(encode(fork))
+  }
+}, 15000)
 
 test('接续真实旧版 11 城存档，保留疆域与开拓史，再生成可核验的新存档', () => {
   const file = JSON.parse(readFileSync('tests/fixtures/v11.json', 'utf8'))
@@ -34,7 +73,7 @@ test('跨规则边界回溯，转换当季两种规则下的干预都只算一�
   expect(() => replay({ ...encode(w), actions: [] })).toThrow()
 })
 
-test('1.1 经 1.2 转换、干预、再接续 1.3，旧档三段均可回溯', async () => {
+test('1.1 经 1.2 转换、干预、再接续 2.0，旧档三段均可回溯', async () => {
   const { replay: load12, intervene: act12, step: next12 } = await import('../v12')
   const { encode: save12 } = await import('../v12/rules')
   const a = old.create()

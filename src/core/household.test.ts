@@ -71,8 +71,11 @@ describe('城内铜币与家庭预算', () => {
     p.grownChild = q.id
     p.age = p.life - 1
     step(w)
-    expect(q.wealth).toBe(1000)
-    expect(q.journal.slice(-4)).toEqual([5, 1000, p.id, 3])
+    // Inheritance is settled before the street may hire or enrol the heir.
+    expect(q.journal.slice(0, 4)).toEqual([5, 1000, p.id, 3])
+    const other = q.journal.slice(4)
+    for (let i = 3; i < other.length; i += 4) expect([13, 14, 15, 16]).toContain(other[i])
+    expect(q.wealth).toBe(1000 + other.filter((_, i) => i % 4 === 1).reduce((n, v) => n + v, 0))
     while (t.pop) intervene(w, { power: '疫病', town: t.id })
     const bank = t.people.bank
     intervene(w, { power: '迁入', town: t.id })

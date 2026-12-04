@@ -1,0 +1,120 @@
+.wildPanel {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  line-height: 1.55;
+}
+.wildRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+.wildPanel button {
+  padding: 5px 9px;
+  font-size: 13px;
+}
+.wildGrid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 10px;
+  align-items: center;
+}
+.wildPanel article {
+  padding: 10px 14px;
+  border: 1px solid #395666;
+  border-radius: 8px;
+  min-width: 0;
+  background: #142837;
+}
+.wildPanel p {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 5px 0;
+}
+.wildPanel small {
+  font-size: 12px;
+  color: #acc5d2;
+}
+.wildPanel summary {
+  cursor: pointer;
+  color: #88e3ce;
+}
+.wildPanel strong {
+  font-size: 16px;
+  color: #f6e4af;
+}
+.wildPanel svg:not(.wildMap) {
+  width: 17px;
+  vertical-align: middle;
+  color: #76e4cf;
+}
+.wildPanel svg.wildMap {
+  width: 100%;
+  height: auto;
+  border-radius: 9px;
+  background: #16364e;
+  overflow: hidden;
+  border: 1px solid #365d72;
+  stroke-width: 1;
+}
+.wildMap image {
+  image-rendering: pixelated;
+}
+.wildMap .catchment {
+  cursor: pointer;
+  fill: transparent;
+}
+.wildMap .catchment:hover rect {
+  fill: #ffffdf53;
+  stroke: #ffc878;
+  stroke-width: 1;
+}
+.wildScroll {
+  overflow: auto;
+}
+.wildScroll table {
+  width: 100%;
+  font-size: 13px;
+  white-space: nowrap;
+  text-align: left;
+}
+.wildScroll :is(td, th) {
+  padding: 4px 7px;
+  border-bottom: 1px solid #344658;
+}
+.wildScroll th {
+  color: #aad8eb;
+}
+.wildBars {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  margin: 8px 0;
+  gap: 4px;
+}
+.wildBars div {
+  background: #10212f;
+  text-align: center;
+  border-radius: 5px;
+}
+.wildBars span {
+  display: block;
+  height: 4px;
+  background: #78dac5;
+}
+.wildBars div:nth-child(-n + 2) span {
+  background: #ffca7b;
+}
+.wildBars div:nth-child(n + 4) span {
+  background: #75c7ff;
+}
+@media (max-width: 700px) {
+  .wildGrid {
+    grid-template-columns: 1fr;
+  }
+  .wildPanel article {
+    padding: 9px;
+  }
+}

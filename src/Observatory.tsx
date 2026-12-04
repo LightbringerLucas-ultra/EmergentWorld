@@ -28,7 +28,7 @@ import {
 } from 'lucide-react'
 import { eras, type World, type Town, type Action, type Power, type Log, type Setup } from './core/types'
 import { costs, brushes, parseOrder, summary, maxTick } from './core/rules'
-import type { Save } from './storage'
+import { summaryExtra, type Save } from './storage'
 import { colors } from './palette'
 import { unionName } from './core/names'
 import { names } from './core/rules'
@@ -107,6 +107,17 @@ export function SetupPanel({ value: v, change }: { value: Setup; change: (v: Set
         </select>
       </label>
       <label>
+        外交环境
+        <select
+          aria-label="外交环境"
+          value={v.rivalry ? '争夺' : '常态'}
+          onChange={(e) => change({ ...v, rivalry: e.target.value === '争夺' })}
+        >
+          <option value="常态">常态 · 贸易与施政</option>
+          <option value="争夺">资源争夺 · 邻国竞争</option>
+        </select>
+      </label>
+      <label>
         神迹
         <select value={Number(v.faith)} onChange={(e) => change({ ...v, faith: !!Number(e.target.value) })}>
           <option value="0">不限神力</option>
@@ -117,9 +128,26 @@ export function SetupPanel({ value: v, change }: { value: Setup; change: (v: Set
         <input
           type="checkbox"
           checked={v.magic}
-          onChange={(e) => change({ ...v, magic: e.target.checked })}
+          onChange={(e) =>
+            change({
+              ...v,
+              magic: e.target.checked,
+              drive: !e.target.checked && v.drive === '灵航' ? undefined : v.drive,
+            })
+          }
         />
         允许魔法研究
+      </label>
+      <label>
+        星港路线
+        <select
+          value={v.drive ?? ''}
+          onChange={(e) => change({ ...v, drive: (e.target.value || undefined) as Setup['drive'] })}
+        >
+          <option value="">由各城自主选择</option>
+          <option>光帆</option>
+          <option disabled={!v.magic}>灵航</option>
+        </select>
       </label>
     </div>
   )
@@ -338,12 +366,16 @@ export function Miracles({
   )
 }
 export function Archive({
+  visit,
+  sourceId,
   w,
   initial,
   rewind,
   busy,
 }: {
   w: World
+  visit: (id: number) => void
+  sourceId?: number
   initial: number
   rewind: (tick: number) => void
   busy: boolean
@@ -352,7 +384,7 @@ export function Archive({
     [keyword, set] = useState(''),
     [recent, mode] = useState(0),
     [count, more] = useState(60)
-  const [trail, trace] = useState<number[]>([])
+  const [trail, trace] = useState<number[]>(sourceId === undefined ? [] : [sourceId])
   const byId = useMemo(
     () => new Map([...w.history, ...Object.values(w.sources), ...w.events].map((e) => [e.id, e])),
     [w],
@@ -367,6 +399,13 @@ export function Archive({
         (e.kind + e.text + e.cause + '#' + e.id).includes(keyword),
     )
     .reverse()
+  const years = new Map<number, Log[]>()
+  if (recent === 3)
+    for (const e of logs) {
+      const year = 1 + Math.floor(e.tick / 4)
+      if (!years.has(year)) years.set(year, [])
+      years.get(year)!.push(e)
+    }
   function entry(e: Log) {
     return (
       <details key={e.id} open>
@@ -378,6 +417,14 @@ export function Archive({
           {e.text}
         </summary>
         <p>{e.cause}</p>
+        {Array.from(
+          (e.kind === '停战' ? e.cause : e.kind === '结社' ? e.text : '').matchAll(/#(\d+)/g),
+          (m, i) => (
+            <button key={i} onClick={() => visit(Number(m[1]))}>
+              人物 #{m[1]}
+            </button>
+          ),
+        )}
         {!chosen && (
           <button className="plain investigate" onClick={() => trace([e.id])}>
             追踪后续 · 回溯至此
@@ -438,6 +485,7 @@ export function Archive({
             >
               <option value="0">永久里程碑</option>
               <option value="2">文明年鉴</option>
+              <option value="3">逐年大事</option>
               <option value="1">最近 160 条明细</option>
             </select>
             <select aria-label="聚落筛选" value={target} onChange={(e) => filter(Number(e.target.value))}>
@@ -455,7 +503,22 @@ export function Archive({
               onChange={(e) => set(e.target.value)}
             />
           </div>
-          {recent === 2 ? (
+          {recent === 3 ? (
+            <div className="timeline">
+              <p>按年归并永久里程碑，仅列有记录的年份。</p>
+              {Array.from(years)
+                .slice(0, count)
+                .map(([y, rows]) => (
+                  <details key={y}>
+                    <summary>
+                      第 {y} 年 · {rows.length} 件 · {Array.from(new Set(rows.map((e) => e.kind))).join('、')}
+                    </summary>
+                    {rows.map(entry)}
+                  </details>
+                ))}
+              {years.size > count && <button onClick={() => more(count + 60)}>更多年份</button>}
+            </div>
+          ) : recent === 2 ? (
             <Almanac w={w} target={target} trace={(id) => trace([id])} />
           ) : (
             <>
@@ -584,6 +647,8 @@ function Trend({ w }: { w: World }) {
   )
 }
 export function Lab({
+  link,
+  load,
   w,
   files,
   busy,
@@ -592,6 +657,8 @@ export function Lab({
   save,
 }: {
   w: World
+  link?: Save['link']
+  load: (s: Save) => void
   files: Save[]
   busy: boolean
   advance: (n: number) => void
@@ -611,6 +678,24 @@ export function Lab({
     ['arrivals', 'departures', 'loyalty'],
     ['water', 'pollution', 'bank'],
   ] as const
+  const parents = new Set(files.map((s) => s.id))
+  const groupsByParent = new Map<number, Save[]>()
+  for (const f of files) {
+    const p = f.link?.parent
+    const parent = p && p < f.id && parents.has(p) ? p : -1
+    if (!groupsByParent.has(parent)) groupsByParent.set(parent, [])
+    groupsByParent.get(parent)!.push(f)
+  }
+  const rows: [Save, number][] = []
+  const stack: [Save, number][] = (groupsByParent.get(-1) ?? [])
+    .slice()
+    .reverse()
+    .map((s) => [s, 0])
+  while (stack.length) {
+    const [f, n] = stack.pop()!
+    rows.push([f, n])
+    for (const child of (groupsByParent.get(f.id) ?? []).slice().reverse()) stack.push([child, n + 1])
+  }
   const present = summary(w)
   const compare = files.find((s) => s.id === which) ?? files[0]
   return (
@@ -655,7 +740,44 @@ export function Lab({
           从此季分支
         </button>
       </div>
+      <details>
+        <summary>本机分支树 · {files.length} 个节点</summary>
+        <p>
+          {link ? '当前从 #' + link.parent + ' 的 ' + date(link.fork) + ' 继续' : '当前是新起点'}
+          。选择节点查看对照。读取前请保存当前进度。JSON 只带单条历史。
+        </p>
+        <div className="branches">
+          {rows.map(([f, n]) => (
+            <div key={f.id} style={{ marginLeft: Math.min(n, 6) * 11 }}>
+              {n > 0 ? '└ ' : ''}
+              <button aria-pressed={f.id === compare?.id} onClick={() => choose(f.id)}>
+                #{f.id} {f.world.seed} · {date(f.world.tick)}
+              </button>
+              {f.link && (
+                <small>
+                  来自 #{f.link.parent} {parents.has(f.link.parent) ? date(f.link.fork) : '（已删除）'}
+                </small>
+              )}
+              <button disabled={busy} onClick={() => load(f)}>
+                读取 #{f.id}
+              </button>
+            </div>
+          ))}
+        </div>
+      </details>
       <h3>存档对照</h3>
+      {compare?.extra && (
+        <details>
+          <summary>双星、产业与生态 · 当前 / 存档</summary>
+          <dl>
+            {Object.entries(summaryExtra(w)).map(([k, n]) => (
+              <div key={k}>
+                {k}　{n} / {compare.extra![k as keyof NonNullable<Save['extra']>]}
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
       {compare && (
         <select aria-label="比较指标" value={metrics} onChange={(e) => changeMetrics(Number(e.target.value))}>
           <option value={0}>人口与资源</option>

@@ -44,6 +44,20 @@ export interface Town extends Base {
 export type Job = '采集' | '生产' | '研究' | '贸易' | '守护'
 export type Labor = Record<Job, number> // effective worker counts
 export type Power =
+  | '阻路'
+  | '修路'
+  | '断源'
+  | '复育'
+  | '隔离'
+  | '连通'
+  | '争端'
+  | '接济'
+  | '断交'
+  | '和谈'
+  | '磁暴'
+  | '复电'
+  | '封航'
+  | '通航'
   | '援粮'
   | '放鹿'
   | '祈雨'
@@ -76,6 +90,8 @@ export type Action = {
   species?: '人类' | '森灵'
 }
 export type Setup = {
+  rivalry?: boolean
+  drive?: '灵航' | '光帆'
   limit: 1000 | 10000
   climate: '温和' | '严酷'
   magic: boolean
@@ -96,10 +112,17 @@ export interface Log {
   parents: number[]
 }
 export interface World {
-  version: 5
+  version: 6
+  orbit: import('./orbit').Orbit
+  industry: import('./industry').Industry
+  wild: import('./wild').Wild
+  society: import('./social').Society
   trips: import('./migration').Trip[]
   polls: import('./referendum').Poll[]
-  source?: import('../frozen/v11/rules').RecordFile | import('../v12/rules').RecordFile
+  source?:
+    | import('../frozen/v11/rules').RecordFile
+    | import('../v12/rules').RecordFile
+    | import('../v13/rules').RecordFile
   moves: Move[]
   seed: string
   tick: number
@@ -114,6 +137,7 @@ export interface World {
   devotion: number
   series: {
     tick: number
+    offworld?: number
     inTransit?: number
     provisions?: number
     pop: number[]

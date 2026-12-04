@@ -35,7 +35,7 @@ export function traceLife(
   id: number,
   progress?: (n: number) => void,
 ): Biography {
-  if (!Number.isSafeInteger(id) || id < stride || id % stride >= maxTowns) throw Error('居民编号无效')
+  if (!Number.isSafeInteger(id) || id < stride || id % stride > maxTowns) throw Error('居民编号无效')
   const origin = id % stride,
     serial = Math.floor(id / stride)
   const entries: LifeEntry[] = [],
@@ -44,6 +44,8 @@ export function traceLife(
   const memories = new WeakSet<[number, string]>()
   let biography: Biography | undefined
   let p: Person | undefined, home: Town | undefined
+  const all = (w: World) => (w.orbit.colony ? w.towns.concat(w.orbit.colony) : w.towns)
+  let flight = -1
   let lastTrip = -1,
     boarded = false,
     returning = false,
@@ -53,7 +55,16 @@ export function traceLife(
     short = false,
     blocked = false
   let election:
-    { event: number; town: number; score: number; yes: number; no: number; passed: boolean } | undefined
+    | {
+        event: number
+        town: number
+        community?: string
+        score: number
+        yes: number
+        no: number
+        passed: boolean
+      }
+    | undefined
   const imported = record.source
   const note = imported
     ? '旧档于' + date(imported.tick) + '接续。此前只知旧档留存的身份、亲属和故人记录。'
@@ -61,7 +72,10 @@ export function traceLife(
   let omitted = 0
 
   function add(tick: number, age: number, kind: string, text: string, event?: number) {
-    if (entries.length >= 180 && !['迁徙', '渡海', '公投', '家庭', '离世'].includes(kind)) {
+    if (
+      entries.length >= 180 &&
+      !['迁徙', '渡海', '公投', '家庭', '离世', '星际', '战事', '立愿', '践约', '结社'].includes(kind)
+    ) {
       omitted++
       return
     }
@@ -91,7 +105,7 @@ export function traceLife(
   }
   function findChildren(w: World, past: boolean) {
     // A child can depart, or die during a spring epidemic, on its birth date.
-    for (const t of w.towns) {
+    for (const t of all(w)) {
       for (const k of t.people.alive) if (past || k.age === 0) child(k, w, !past)
       for (let i = t.people.dead.length - 1; i >= 0; i--) {
         const k = t.people.dead[i]
@@ -99,7 +113,8 @@ export function traceLife(
         if (past || k.age === 0) child(k, w, !past)
       }
     }
-    for (const r of w.trips) for (const k of r.people) if (past || k.age === 0) child(k, w, !past)
+    for (const r of [...w.trips, ...w.orbit.flights])
+      for (const k of r.people) if (past || k.age === 0) child(k, w, !past)
   }
   function obituary(k: Ancestor, t: Town, w: World) {
     if (!biography) {
@@ -125,9 +140,9 @@ export function traceLife(
   function observe(w: World): boolean | void {
     if (!p) {
       // No scan until the founding town actually issues this resident ID.
-      const issued = w.towns[origin]
+      const issued = origin === maxTowns ? w.orbit.colony : w.towns[origin]
       if (!issued || issued.people.next <= serial) return
-      for (const town of w.towns) {
+      for (const town of all(w)) {
         p = town.people.alive.find((k) => k.id === id)
         if (p) {
           home = town
@@ -137,7 +152,7 @@ export function traceLife(
         if (grave) return obituary(grave, town, w)
       }
       if (!p) {
-        for (const r of w.trips) {
+        for (const r of [...w.trips, ...w.orbit.flights]) {
           p = r.people.find((k) => k.id === id)
           if (p) {
             home = w.towns[r.from]
@@ -158,7 +173,8 @@ export function traceLife(
           home.name +
           '。' +
           parents +
-          (p.age >= 64 ? '从事' + p.job + '。' : ''),
+          (p.age >= 64 ? '从事' + p.job + '。' : '') +
+          (p.creed >= 0 ? '属于' + w.society.guilds[p.creed].name + '。' : '未入社。'),
       )
       if (old) findChildren(w, true)
       else if (p.age > 0 && !imported) biography.note = '从首次定居开始记载。此前经历未记录。'
@@ -174,6 +190,15 @@ export function traceLife(
       if (memories.has(m)) continue
       memories.add(m)
       const text = m[1]
+      const war = /^战事 #(\d+)/.exec(text)
+      if (war) {
+        add(m[0], p.age, '战事', text, +war[1])
+        continue
+      }
+      if (/^(立愿|践约|结社) · /.test(text)) {
+        add(m[0], p.age, text.slice(0, 2), text.slice(5))
+        continue
+      }
       if (text.startsWith('孩子 ')) {
         childrenBorn = true
         continue
@@ -207,7 +232,9 @@ export function traceLife(
           vote +
           '，个人评分 ' +
           election.score +
-          '。全城 ' +
+          '。' +
+          (election.community ? election.community + '。' : '') +
+          '全城 ' +
           election.yes +
           ' 票赞成、' +
           election.no +
@@ -280,6 +307,23 @@ export function traceLife(
       )
       lastTrip = -1
     }
+    const aboard = w.orbit.flights.find((r) => r.people.includes(p!))
+    if (aboard) {
+      if (flight !== aboard.id) {
+        flight = aboard.id
+        add(w.tick, p.age, '星际', '从' + home!.name + '登船，迁往晨星。', flight)
+      }
+      b.status = '在途'
+      b.place = '前往晨星'
+      return
+    }
+    if (flight >= 0 && w.orbit.colony) {
+      home = w.orbit.colony
+      add(w.tick, p.age, '星际', '抵达晨星，在' + home.name + '定居。', flight)
+      flight = -1
+      const late = recentDeath(home, id, w.tick)
+      if (late) return obituary(late, home, w)
+    }
     b.status = '在世'
     b.place = home!.name
     const leads = home!.polity.leader === id
@@ -296,6 +340,7 @@ export function traceLife(
           event: poll.id,
           town: poll.town,
           score: v.score,
+          community: v.community,
           yes: poll.yes,
           no: poll.no,
           passed: poll.passed,

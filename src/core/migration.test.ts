@@ -7,18 +7,20 @@ import { space } from './people'
 import { territory, movementCost } from './territory'
 
 function totals(w: World) {
-  const count = (key: 'arrivals' | 'departures') => w.towns.reduce((a, t) => a + t[key], 0)
-  const people = w.towns.flatMap((t) => t.people.alive).concat(w.trips.flatMap((r) => r.people))
-  const transit = (key: 'food' | 'cash' | 'bank') => w.trips.reduce((n, t) => n + t[key], 0)
+  const places = w.orbit.colony ? [...w.towns, w.orbit.colony] : w.towns
+  const moving = [...w.trips, ...w.orbit.flights]
+  const count = (key: 'arrivals' | 'departures') => places.reduce((a, t) => a + t[key], 0)
+  const people = places.flatMap((t) => t.people.alive).concat(moving.flatMap((r) => r.people))
+  const transit = (key: 'food' | 'cash' | 'bank') => moving.reduce((n, t) => n + t[key], 0)
   return {
     people: people.map((p) => [p.id, p.wealth, p.clan, p.skill]).sort((a, b) => a[0] - b[0]),
-    bank: w.towns.reduce((s, t) => s + t.people.bank, transit('bank')),
-    cash: w.towns.reduce((s, t) => s + t.eco.cash, transit('cash')),
-    food: w.towns.reduce((s, t) => s + t.food, transit('food')),
+    bank: places.reduce((s, t) => s + t.people.bank, transit('bank')),
+    cash: places.reduce((s, t) => s + t.eco.cash, transit('cash')),
+    food: places.reduce((s, t) => s + t.food, transit('food')),
     net:
       count('arrivals') -
       count('departures') +
-      w.trips.reduce((n, r) => n + r.people.length, 0) +
+      moving.reduce((n, r) => n + r.people.length, 0) +
       w.towns.reduce((s, t) => s + t.roadDeaths, 0),
   }
 }

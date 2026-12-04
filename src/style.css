@@ -1,6 +1,80 @@
 * {
   box-sizing: border-box;
 }
+:focus-visible,
+.village canvas:focus-visible {
+  outline: 2px solid #fff2a5;
+  outline-offset: -2px;
+}
+html[data-motion='reduce'] *,
+html[data-motion='reduce'] *::before,
+html[data-motion='reduce'] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion='full']) *,
+  html:not([data-motion='full']) *::before,
+  html:not([data-motion='full']) *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+button.motionBtn[aria-pressed='true'] {
+  color: var(--mint);
+  background: #29484b;
+}
+@media (max-width: 680px) {
+  main > .workspace {
+    padding: 6px;
+  }
+  main .rail.panel {
+    display: grid;
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    gap: 1px;
+  }
+  main .rail.panel button {
+    min-height: 41px;
+    gap: 1px;
+    font-size: 12px;
+  }
+  main > header {
+    padding: 8px;
+    gap: 5px;
+  }
+  main > header > button:not(.plain) {
+    padding: 0 8px;
+    font-size: 13px;
+    height: 34px;
+  }
+  main .stage > .map {
+    min-height: clamp(375px, 54dvh, 500px);
+  }
+  main footer.panel {
+    gap: 5px;
+    padding: 6px;
+  }
+  main footer .season {
+    display: none;
+  }
+  main footer .time b {
+    font-size: 15px;
+  }
+  main footer button {
+    height: 35px;
+  }
+  main dialog {
+    padding: 6px 12px 18px;
+  }
+  main [role='status'] {
+    max-width: 90vw;
+    width: max-content;
+    pointer-events: none;
+    z-index: 30;
+  }
+}
 :root {
   font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
   color: #ecf2f3;

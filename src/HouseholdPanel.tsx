@@ -142,7 +142,7 @@ export function HouseholdPanel({ w, t, inspect }: { w: World; t: Town; inspect: 
       />
       <p>
         {low} 人的存款不足 4 铜币，暂时买不起休整服务，仍可休息或求助。基尼系数越接近
-        1，个人存款越集中。全世界个人存款与民生公账合计 {fmt(sumMoney(w))} 铜币，初始发行{' '}
+        1，个人存款越集中。全球个人、公库、工坊、银行及托管现款合计 {fmt(sumMoney(w))} 铜币（含在途与星际），初始发行{' '}
         {fmt(issuance * w.setup.start)} 枚。城际贸易另用金币结算。
       </p>
       <h4>春季收支 {b.tick >= 0 && <small>{stamp(b.tick)}</small>}</h4>
