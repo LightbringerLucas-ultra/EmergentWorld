@@ -1,6 +1,6 @@
 # 文明涌现开发守则
 
-适用于 2.1 连续地图和 2.0 规则。修改地图前查看 MAP_RESULTS.md、MAP_PERF.md 和 VILLAGE.md。先读 `ARCHITECTURE.md`，再查看对应的 `ECONOMY.md`、`PEOPLE.md`、`VILLAGE.md`、`MIGRATION.md` 或 `NATIONS.md` 与相关代码。与用户沟通、界面文案和项目说明使用中文。
+适用于 2.2 居民追踪、2.1 连续地图和 2.0 规则。修改地图前查看 MAP_RESULTS.md、MAP_PERF.md 和 VILLAGE.md。先读 `ARCHITECTURE.md`，再查看对应的 `ECONOMY.md`、`PEOPLE.md`、`VILLAGE.md`、`MIGRATION.md` 或 `NATIONS.md` 与相关代码。与用户沟通、界面文案和项目说明使用中文。
 
 ## 工作范围
 
