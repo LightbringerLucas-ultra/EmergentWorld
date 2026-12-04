@@ -1,3 +1,4 @@
+import { legCursor } from './travelLeg'
 import type { World, Town, Emit } from './types'
 import { journey } from './migration'
 import { movementCost } from './territory'
@@ -89,6 +90,11 @@ export function sendMission(w: World, a: Town, b: Town, goal: Mission['goal'], e
     to: b.id,
     phase: '出访',
     goal,
+    ...(w.flow?.individual
+      ? w.flow.phase < 22
+        ? { gathering: true }
+        : { leaving: (w.tick - 1) * 24 + w.flow.phase }
+      : {}),
     envoy: p.id,
     start: w.tick,
     since: w.tick,
@@ -156,10 +162,17 @@ export function travelMission(w: World, m: Mission, emit: Emit) {
     else if (m.goal === '结盟' && a.polity.relations[b.id] < -50) recall('两城已互相禁运')
     else if (allied(w, a, b) === (m.goal === '结盟')) recall('原有盟约状态改变')
   }
+  if (p && m.gathering && !m.cancelled) {
+    delete m.gathering
+    m.leaving = (w.tick - 1) * 24 + 22
+    note('代表完成本季工作，从家出发。')
+    return
+  }
+  const timed = w.flow?.individual
   const speed = 50 + 4 * a.era
   if (m.phase === '出访') {
     const end = m.route.length - 1
-    if (!march(w, m, m, end, speed)) {
+    if (!timed && !march(w, m, m, end, speed)) {
       recall('前路中断')
       return
     }
@@ -187,7 +200,7 @@ export function travelMission(w: World, m: Mission, emit: Emit) {
     return
   }
   if (p) {
-    march(w, m, m, 0, speed, true)
+    if (!timed) march(w, m, m, 0, speed, true)
     if (m.cursor) {
       note('使团返程，距' + a.name + ' ' + m.cursor + ' 格。')
       return
@@ -222,6 +235,31 @@ export function travelMission(w: World, m: Mission, emit: Emit) {
   }
   note(m.outcome + '。')
   if (p) remember(w, p, '外交 #' + m.id + ' · ' + m.outcome)
+}
+
+// The seasonal mission state machine still makes diplomatic decisions at
+// phase 22. Walking to the next point happens earlier in real world time.
+export function advanceEnvoys(w: World, phase: number) {
+  for (const m of w.society.missions ?? []) {
+    if (m.gathering || (m.phase !== '出访' && m.phase !== '返程')) continue
+    if (phase === 2) {
+      const back = m.phase === '返程'
+      const dest = back ? 0 : m.route.length - 1
+      const route = { cursor: m.cursor }
+      if (!march(w, m, route, dest, 50 + 4 * w.towns[m.from].era, back)) {
+        m.accepted = false
+        m.cancelled = '前路中断'
+        m.phase = '返程'
+        m.since = w.tick
+        m.notes.push({ tick: w.tick, text: '前路中断，撤回提议。' })
+        route.cursor = m.cursor
+      }
+      m.leg = { tick: w.tick, from: m.cursor, to: route.cursor }
+    } else if (m.leg?.tick === w.tick) {
+      const step = legCursor(m.leg, phase)
+      m.cursor = m.leg.from > m.leg.to ? Math.ceil(step) : Math.floor(step)
+    }
+  }
 }
 
 export function diplomacy(w: World, emit: Emit) {

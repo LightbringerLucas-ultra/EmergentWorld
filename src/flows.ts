@@ -140,7 +140,7 @@ export function flows(w: World): Flow[] {
         stage: p.pause ? '停工' : p.stage,
         stages: ['选址', '备料', '施工', '启用'],
         notes: p.log,
-        people: p.builder > 0 ? [p.builder] : [],
+        people: c.shift?.project === p.id ? c.shift.people : p.builder > 0 ? [p.builder] : [],
         map: target === undefined ? undefined : { kind: 'construction', id: target, town: t.id },
         brief:
           p.pause || '木材 ' + p.wood + ' · 石料 ' + p.stone + ' · 已付 ' + p.paid + '/' + p.cost + ' 铜',

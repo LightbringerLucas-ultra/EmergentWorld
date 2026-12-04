@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { advancePhase, create, intervene, replay, step } from '../core'
 import { defaults, encode } from '../core/rules'
 import { sumMoney } from '../core/household'
+import { reserve } from '../core/economy'
 import { buildRoute, builtFraction } from './buildRoute'
 import { cityPlan } from './cityPlan'
 import { citizenMotion } from './citizenMotion'
@@ -128,4 +129,17 @@ it('铺好第一格道路、换季重排班时，沿同一名工人跟看的坐�
   const rest = see(24)
   advancePhase(w, 0)
   expect(see(0)).toMatchObject({ x: rest.x, y: rest.y })
+})
+
+it('工地中途停工且仓库满时退料暂存，材料不丢失、不超仓', () => {
+  const w = start()
+  advancePhase(w, 12)
+  const c = w.industry.cities[0],
+    n = c.shift!.supply!.wood
+  expect(n).toBeGreaterThan(0)
+  c.block = 29
+  w.towns[0].eco.stock.木材 = reserve
+  advancePhase(w, 14)
+  expect(w.towns[0].eco.stock.木材).toBe(reserve)
+  expect(w.flow!.depot.find((x) => x.town === 0 && x.good === '木材')?.quantity).toBe(n)
 })

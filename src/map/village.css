@@ -286,3 +286,60 @@
   color: #9aead6;
   padding: 4px 8px;
 }
+
+.aerial .vbottom[hidden] {
+  display: none;
+}
+.map .aerial .following.short {
+  width: 220px;
+  top: auto;
+  bottom: 12px;
+  right: 12px;
+  gap: 8px;
+  border-color: #799b93;
+  background: linear-gradient(120deg, #172e36f7, #182637fa);
+}
+.map .routeLabel {
+  color: #f4d697;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.followRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #92ddc6;
+  font-size: 12px;
+}
+.followRow button {
+  height: 26px;
+}
+.map:has(.following) .radar {
+  display: none;
+}
+@container (max-width:580px) {
+  .map .aerial .vpanel.following:not(.short) {
+    top: auto;
+    bottom: 7px;
+    right: 7px;
+    width: calc(100% - 14px);
+    max-height: max(120px, calc(50% - 90px));
+    overscroll-behavior: contain;
+  }
+  .vpanel.following:not(.short) > * {
+    flex-shrink: 0;
+  }
+  .map:has(.following:not(.short)) .tools.lens {
+    display: none;
+  }
+  .map .aerial .following.short {
+    width: 188px;
+    bottom: 57px;
+    right: 6px;
+    padding: 8px;
+    gap: 3px;
+  }
+  .map .following .routeLabel {
+    font-size: 12px;
+  }
+}

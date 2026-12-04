@@ -2,7 +2,8 @@ import { units, key, travelClock, type Unit, type ProcessTarget } from './proces
 import type { World } from '../core/types'
 import type { XY } from './travel'
 import { type C, pen } from './draw'
-import { crest, formation } from './unitArt'
+import { crest, formation, memberSpot } from './unitArt'
+import { travelPhase, envoySize } from './travelMotion'
 import { roundClock, scoreLine, sparks } from './roundArt'
 
 type Box = XY & { w: number; h: number }
@@ -121,6 +122,34 @@ export function processScene() {
   const clock = travelClock(),
     rounds = roundClock()
   let marks: Mark[] = []
+  let actors: (XY & { id: number; rx: number; ry: number })[] = []
+  function personHit(x: number, y: number) {
+    let best = Infinity,
+      id: number | undefined
+    for (const a of actors) {
+      const dx = (x - a.x) / a.rx,
+        dy = (y - a.y) / a.ry
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) continue
+      const score = dx * dx + dy * dy
+      if (score <= best) {
+        id = a.id
+        best = score
+      }
+    }
+    return id
+  }
+  function personAt(w: World, id: number, time: number): XY | undefined {
+    for (const u of units(w)) {
+      const i = u.members.findIndex((p) => p.id === id)
+      if (i < 0) continue
+      const { q, step } = clock(w, time)(u)
+      if (u.target.kind === 'envoy') return q
+      const tile = u.points[Math.round(step)]
+      const sailing = w.map.tiles[tile.x + tile.y * w.map.width] < 2
+      const spot = memberSpot(u, i, sailing, rounds(w, time)(u)?.stride)
+      return { x: q.x + spot.x * 0.0086, y: q.y + (spot.y - spot.scale * 7) * 0.0086 }
+    }
+  }
   function hit(x: number, y: number) {
     for (let i = marks.length - 1; i >= 0; i--) {
       const { box, u } = marks[i]
@@ -162,6 +191,7 @@ export function processScene() {
     show = true,
   ) {
     marks = []
+    actors = []
     const data = units(w)
     const combat = rounds(w, time)
     if (!data.length) return
@@ -188,19 +218,42 @@ export function processScene() {
       const { u, near, bld, moving, active } = v
       const site = { ...v.site }
       let extent = 7
-      if (near) {
+      if (near && !(bld && w.flow?.individual)) {
         if (bld) extent = px * 0.235
         else {
-          const shared = view.filter(
-            (j) => !j.bld && Math.hypot(j.site.x - site.x, j.site.y - site.y) < 0.55 * px,
-          )
-          const size = Math.max(36, (px * 0.86) / Math.max(1, shared.length))
+          const shared = w.flow?.individual
+            ? [v]
+            : view.filter((j) => !j.bld && Math.hypot(j.site.x - site.x, j.site.y - site.y) < 0.55 * px)
+          const m =
+            w.flow?.individual && u.target.kind === 'envoy'
+              ? w.society.missions?.find((m) => m.id === u.target.id)
+              : undefined
+          const size = w.flow?.individual
+            ? px * (m ? envoySize(w, m, travelPhase(w, time)) : 0.86)
+            : Math.max(36, (px * 0.86) / Math.max(1, shared.length))
           if (shared.length > 1) site.x += (shared.indexOf(v) - (shared.length - 1) * 0.5) * size
           extent = size * 0.47
           c.save()
           c.translate(site.x, site.y)
           c.scale(size * 0.01, size * 0.01)
-          formation(c, u, time, moving, v.sailing, combat(u)?.stride)
+          const stride = combat(u)?.stride
+          const talks =
+            m?.phase === '磋商'
+              ? Math.min(1, (24 * (w.tick - m.since) + travelPhase(w, time) - 22) / 24)
+              : undefined
+          formation(c, u, time, moving, v.sailing, stride, talks)
+          if (w.flow?.individual)
+            u.members.forEach((person, i) => {
+              const spot = memberSpot(u, i, v.sailing, stride),
+                z = size * 0.01
+              actors.push({
+                id: person.id,
+                x: site.x + z * spot.x,
+                y: site.y + z * (spot.y - spot.scale * 7),
+                rx: Math.max(4, z * 6 * spot.scale),
+                ry: Math.max(5, z * 10 * spot.scale),
+              })
+            })
           c.restore()
         }
         const box = { x: site.x - extent, y: site.y - extent, w: 2 * extent, h: extent * (bld ? 2 : 1.62) }
@@ -324,5 +377,5 @@ export function processScene() {
       c.restore()
     }
   }
-  return { draw, hit, center }
+  return { draw, hit, center, personAt, personHit }
 }

@@ -1,7 +1,7 @@
 import { initOrbit, orbit, orbitPower, offworld } from './orbit'
 import { initWild, wild, wildPower, rezone } from './wild'
 import { initSociety, social, socialPower } from './social'
-import { initIndustry, industry, industryPower } from './industry'
+import { initIndustry, industry, industryPower, planShifts, buildBeat } from './industry'
 import { replay as replay13 } from '../v13'
 import { encode as encode13 } from '../v13/rules'
 import { initNature, ecoPower } from './ecology'
@@ -13,7 +13,8 @@ import { maxTowns } from './types'
 import { succession } from './nations'
 import { replay as replay12 } from '../v12'
 import { encode as encode12 } from '../v12/rules'
-import { migrate, travel, supplyTrip } from './migration'
+import { migrate, travel, supplyTrip, advanceParties } from './migration'
+import { advanceEnvoys } from './diplomacy'
 import { encounter } from './encounter'
 import { hash } from './random'
 import { continent, siteAt } from './continent'
@@ -129,9 +130,11 @@ export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
   check(opts.flow === undefined || typeof opts.flow === 'boolean')
   if (opts.progressive || opts.living || opts.flow) w.setup.progressive = w.progressive = true
   if (opts.living || opts.flow) w.setup.living = w.living = true
+  check(opts.individual === undefined || typeof opts.individual === 'boolean')
   if (opts.flow) {
     w.setup.flow = true
     w.flow = newFlow()
+    if (opts.individual) w.setup.individual = w.flow.individual = true
   }
   if (opts.drive !== undefined) {
     check(opts.drive === '光帆' || (magic && opts.drive === '灵航'), '星港路线与魔法规则冲突')
@@ -296,12 +299,17 @@ function toPhase(w: World, target: number) {
     emit = recorder(w)
   while (f.phase < target) {
     const p = ++f.phase
+    if (f.individual && p >= 2 && p <= 18) {
+      advanceParties(w, emit, p)
+      advanceEnvoys(w, p)
+    }
     advanceCargo(w, emit)
     if (p === 8) collect(w)
     if (p === 12) {
       deliver(w, emit)
       trade(w, emit)
     }
+    if (f.individual) buildBeat(w, p, emit)
     if (p >= 16 && p <= 20) settleTowns(w, begin, food, emit, p)
     if (p === 22) institutions(w, emit)
     if (p === 24) {
@@ -340,8 +348,13 @@ export function advancePhase(w: World, target: number) {
   check(f && Number.isInteger(target) && target >= 0 && target <= 24, '无效的季内时刻')
   if (f.phase === 24) {
     check(w.tick < maxTick, '已到达推演上限')
+    if (f.nextIndividual) {
+      f.individual = true
+      delete f.nextIndividual
+    }
     f.phase = 0
     f.opening = openSeason(w)
+    if (f.individual) planShifts(w)
     if (target !== 24) planSeason(w)
   }
   check(target >= f.phase, '世界时间不能倒退')
@@ -363,6 +376,16 @@ export function intervene(w: World, action: Action) {
   const altered: [number, number][] = []
   let note = ''
   switch (power) {
+    case '启用居民行动':
+      check(!w.flow?.individual && !w.flow?.nextIndividual, '已经启用居民行动')
+      w.progressive = w.living = true
+      if (!w.flow) {
+        w.flow = newFlow()
+        beginLife(w)
+      }
+      w.flow.nextIndividual = true
+      note = '下一季开始逐人行动，保留已发生的历史。'
+      break
     case '启用连续世界':
       check(!w.flow, '已经启用连续世界')
       w.progressive = w.living = true

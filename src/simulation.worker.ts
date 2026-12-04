@@ -54,12 +54,26 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
           before = world.nextId,
           p = f.phase === 24 ? 0 : f.phase + 1,
           silent =
-            p > 0 && p !== 8 && p !== 12 && (p < 16 || p > 20) && p !== 22 && p !== 24 && !f.depot.length
+            (!f.individual ||
+              (p !== 2 && !world.industry.cities.some((c) => c.shift?.jobs.some((j) => j.phase === p)))) &&
+            p > 0 &&
+            p !== 8 &&
+            p !== 12 &&
+            (p < 16 || p > 20) &&
+            p !== 22 &&
+            p !== 24 &&
+            !f.depot.length
         advancePhase(world, p)
         if (p === 24 && world.tick < maxTick) advancePhase(world, 0)
         if (world.map !== oldMap) break
         if (silent && world.nextId === before)
-          send({ id, type: 'beat', phase: f.phase, shipments: f.shipments })
+          send({
+            id,
+            type: 'beat',
+            phase: f.phase,
+            shipments: f.shipments,
+            ...(f.individual ? { trips: world.trips, missions: world.society.missions } : {}),
+          })
         else {
           const { map, ...state } = world
           send({ id, type: 'update', state })

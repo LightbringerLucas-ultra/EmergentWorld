@@ -40,7 +40,7 @@ function ring(c: C, a: XY, rad: number, px: number, driver: boolean) {
   c.strokeStyle = driver ? '#6ff4cd' : '#ffe48b'
   c.stroke()
 }
-function pick(v: Visible, p: XY): Match | undefined {
+function pick(v: Visible, p: XY, lotsOnly = false): Match | undefined {
   const { plan, people } = v.city,
     town = v.t.id
   const limit = Math.max(unit(plan.d) * 10, 6 / v.px)
@@ -52,7 +52,7 @@ function pick(v: Visible, p: XY): Match | undefined {
   const x = Math.round(p.x / plan.d) + side,
     y = Math.round(p.y / plan.d) + side
   const radius = Math.min(plan.cols, Math.ceil(limit / plan.d) + 1)
-  for (let i = Math.max(0, x - radius); i <= Math.min(x + radius, plan.cols - 1); i++)
+  for (let i = Math.max(0, x - radius); !lotsOnly && i <= Math.min(x + radius, plan.cols - 1); i++)
     for (let j = Math.max(0, y - radius); j <= Math.min(y + radius, plan.cols - 1); j++) {
       const id = people.occupied[i + j * plan.cols]
       if (id < 0 || v.hidden?.has(id)) continue
@@ -122,6 +122,7 @@ export function cityScene() {
       b?.sites.map((s) => s.tile + s.type).join(':'),
       b?.project?.sites.map((s) => s.tile + s.type).join(':'),
       w.progressive,
+      w.flow?.individual,
     ].join('/')
     const paint = [
       t.era,
@@ -161,6 +162,7 @@ export function cityScene() {
     parcel?: number,
     hidden?: Set<number>,
     unpaved = false,
+    phase = w.flow?.phase ?? 0,
   ) {
     sync(w)
     visible = []
@@ -190,7 +192,8 @@ export function cityScene() {
       city.driver = controlled
       const high = px > 42,
         far = px < 25
-      const changed = people.update(now, controlled, time === 0, !far)
+      const own = !!w.flow?.individual && controlled === undefined
+      const changed = !own && people.update(now, controlled, time === 0, !far)
       if (!city.art || city.high !== high || city.unpaved !== unpaved) {
         city.unpaved = unpaved
         city.high = high
@@ -202,8 +205,19 @@ export function cityScene() {
       c.imageSmoothingEnabled = px < (high ? 62 : 22)
       c.drawImage(city.art, -R, -R, 2 * R, 2 * R)
       c.imageSmoothingEnabled = false
-      if (!far) animateTown(c, t, plan, w.industry?.cities[t.id], time, w.tick % 4)
-      if (far) {
+      if (!far)
+        animateTown(
+          c,
+          t,
+          plan,
+          w.industry?.cities[t.id],
+          time,
+          w.tick % 4,
+          w.flow?.individual ? phase : undefined,
+        )
+      if (own) {
+        // Individually routed residents are drawn across town boundaries in citizenScene.
+      } else if (far) {
         const level = Math.max(2, Math.round(px))
         if (!city.points || city.level !== level || changed) {
           city.points = dots(level, R, people.members, city.points)
@@ -219,7 +233,7 @@ export function cityScene() {
         const k = unit(plan.d)
         city.level = 0
         for (const p of people.members.values()) {
-          if (hidden?.has(p.person.id)) continue
+          if (hidden?.has(p.person.id) || (w.flow?.individual && p.person.id !== driver)) continue
           if (p.x < l || p.x > r || p.y < top || p.y > b) continue
           actor(
             c,
@@ -232,7 +246,7 @@ export function cityScene() {
         }
       }
       if (t.id === selectedTown) {
-        if (focus) {
+        if (focus && (!w.flow?.individual || !('person' in focus))) {
           const a = parcel !== undefined ? parcelPos(parcel) : locate(city, focus)
           if (a)
             ring(c, a, parcel !== undefined ? 0.29 : 'site' in focus ? 0.53 : unit(plan.d) * 10, px, false)
@@ -242,6 +256,7 @@ export function cityScene() {
       }
       c.restore()
       if (
+        !own &&
         t.id === selectedTown &&
         driver === undefined &&
         parcel === undefined &&
@@ -267,7 +282,7 @@ export function cityScene() {
     for (const v of visible) {
       const a = { x: (x - v.origin.x) / v.px, y: (y - v.origin.y) / v.px }
       if (a.x * a.x + a.y * a.y > v.city.plan.R ** 2) continue
-      const target = pick(v, a)
+      const target = pick(v, a, !!world?.flow?.individual)
       if (target) return target
     }
   }
@@ -283,7 +298,7 @@ export function cityScene() {
   function walk(t: Town, x: number, y: number) {
     get(t).people.target({ x: x - t.x, y: y - t.y })
   }
-  function interact(t: Town): Target | undefined {
+  function interact(t: Town, personPos?: (id: number) => XY | undefined): Target | undefined {
     const s = get(t)
     const me = s.driver === undefined ? undefined : s.people.members.get(s.driver)
     if (!me) return
@@ -300,7 +315,12 @@ export function cityScene() {
     }
     for (const b of s.people.members.values()) {
       if (b === me) continue
-      const score = squared(b, me)
+      const pos = personPos?.(b.person.id)
+      const score = personPos
+        ? pos
+          ? squared({ x: pos.x - t.x, y: pos.y - t.y }, me)
+          : Infinity
+        : squared(b, me)
       if (score < best) {
         best = score
         found = { person: b.person.id }
@@ -308,5 +328,5 @@ export function cityScene() {
     }
     return found
   }
-  return { sync, draw, hit, position, key, walk, interact, clear }
+  return { sync, draw, hit, position, key, walk, interact, clear, plan: (t: Town) => get(t).plan }
 }

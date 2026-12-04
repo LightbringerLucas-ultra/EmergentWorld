@@ -57,7 +57,13 @@ function route(c: C, a: Activity, project: Project, stage: ActionFrame) {
 function label(a: Activity, f: ActionFrame): Hit {
   const { id, kind, amount, unit, trip, person } = a.log
   const rep =
-    trip != null ? '旅团 #' + trip : person == null ? '' : '代表 ' + (a.representative?.name ?? '#' + person)
+    trip != null
+      ? '旅团 #' + trip
+      : person == null
+        ? ''
+        : a.log.crew
+          ? a.log.crew.length + ' 位居民'
+          : '代表 ' + (a.representative?.name ?? '#' + person)
   return {
     shipment: a.shipment?.id,
     target: id,
@@ -127,7 +133,7 @@ export function natureScene() {
     marks.length = 0
     const list = rows(w)
     if (!list.length) return
-    const actors = away(w, progress, lock)
+    const actors = w.flow?.individual ? new Set<number>() : away(w, progress, lock)
     const frame = { x: 0, y: 0, w: W, h: H }
     const view = list
       .filter((a) => !a.shipment || a.shipment.status === '在途' || a.log.id === focus)
@@ -189,7 +195,7 @@ export function natureScene() {
       c.stroke()
       c.restore()
     }
-    if (selected) route(c, selected.a, project, selected.f)
+    if (selected && !(w.flow?.individual && selected.a.log.crew)) route(c, selected.a, project, selected.f)
     if (px < 44) {
       // Keep the continent legible: at most one glyph per town at the
       // smallest scales, never displace a resource onto a different tile.
@@ -261,7 +267,12 @@ export function natureScene() {
           sprite(project(land.x, land.y), 0.25, info, () =>
             dock(c, wet.x - land.x, wet.y - land.y, a.hue, f.p),
           )
-          if (!a.shipment && !f.sailing && (i === src ? f.step < src + 0.5 : f.step >= dst - 0.5)) {
+          if (
+            !w.flow?.individual &&
+            !a.shipment &&
+            !f.sailing &&
+            (i === src ? f.step < src + 0.5 : f.step >= dst - 0.5)
+          ) {
             sprite(project(wet.x, wet.y), 0.41, info, () => skiff(c, a, f, true))
           }
         }
@@ -296,7 +307,7 @@ export function natureScene() {
       }
     }
     for (const { a, f, point, info, current } of order) {
-      if (a.log.trip != null) continue
+      if (a.log.trip != null || (w.flow?.individual && !a.shipment && a.log.kind !== '海贸')) continue
       const person = a.representative && actors.has(a.representative.id)
       if (f.delivered || (!w.flow && !f.p)) {
         if (current && f.loaded)

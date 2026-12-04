@@ -15,6 +15,9 @@ export type Campaign = {
   notes: Notes
 }
 export type Mission = {
+  gathering?: boolean
+  leaving?: number
+  leg?: import('./travelLeg').TravelLeg
   id: number
   from: number
   to: number

@@ -6,6 +6,8 @@ import { previewCareer } from './client'
 import { choices, jobs, type Career, type Person } from './core/people'
 import { places } from './map/grounds'
 import { avatar } from './map/resident'
+import { homeNumber } from './map/citizenMotion'
+import { units } from './map/processData'
 import type { mount, StreetState } from './map'
 import { type Focus } from './map/street'
 import { activity, intention } from './map/activity'
@@ -49,7 +51,27 @@ export function Village({
   const { alive } = t.people
   const driver = alive.find((p) => p.id === driverId)
   const site = focus && 'site' in focus ? focus.site : -1
-  const chosen = focus && 'person' in focus ? alive.find((p) => p.id === focus.person) : undefined
+  const chosenId = focus && 'person' in focus ? focus.person : undefined
+  const chosen =
+    chosenId === undefined
+      ? undefined
+      : (alive.find((p) => p.id === chosenId) ??
+        w.trips.flatMap((q) => q.people).find((p) => p.id === chosenId))
+  const remote =
+    !!local.moving &&
+    (!!w.trips.some((q) => q.people.some((p) => p.id === chosenId)) ||
+      units(w).some((u) => u.members.some((p) => p.id === chosenId)))
+  const [more, details] = useState(false)
+  useEffect(() => {
+    details(false)
+  }, [chosenId])
+  const overlaps = useMemo(() => {
+    if (!local.companions || local.companions.length < 2) return []
+    const ids = new Set(local.companions)
+    return [...w.towns.flatMap((t) => t.people.alive), ...w.trips.flatMap((r) => r.people)].filter((p) =>
+      ids.has(p.id),
+    )
+  }, [local.companions, w.tick])
   const state = places(t)
   const city = w.industry.cities[t.id]
   const progress = city.project
@@ -66,7 +88,7 @@ export function Village({
   }
   useEffect(() => {
     setJob(undefined)
-  }, [focus])
+  }, [chosenId])
   function attach(p: Person) {
     map.possess(p.id)
   }
@@ -106,7 +128,15 @@ export function Village({
           <optgroup label="居民">
             {shown.map((p) => (
               <option value={'r-' + p.id} key={p.id}>
-                {p.name} · {activity(p)}
+                {p.name}{' '}
+                {w.flow?.individual
+                  ? '#' +
+                    p.id +
+                    ' · ' +
+                    (city.shift?.people.includes(p.id)
+                      ? '建造'
+                      : (w.landUse?.find((a) => a.crew?.some((m) => m.person === p.id))?.kind ?? activity(p)))
+                  : ' · ' + activity(p)}
               </option>
             ))}
           </optgroup>
@@ -137,17 +167,19 @@ export function Village({
           </>
         )}
       </div>
-      {eco && (
+      {eco && !w.flow?.individual && (
         <button className="vweather" onClick={eco} title="查看生态详情" style={{ color: env.color }}>
           <Leaf />
           {t.site} · {env.label}
         </button>
       )}
-      <button className="vstreet" onClick={() => streetMode(true)} title="查看实际建设与货车位置">
-        主街实景
-      </button>
+      {!w.flow?.individual && (
+        <button className="vstreet" onClick={() => streetMode(true)} title="查看实际建设与货车位置">
+          主街实景
+        </button>
+      )}
       {(chosen || site >= 0 || parcel !== undefined) && (
-        <div className="vpanel">
+        <div className={'vpanel' + (local.moving ? ' following' + (!more ? ' short' : '') : '')}>
           <button className="vclose" title="收起" onClick={() => select(null)}>
             <X />
           </button>
@@ -159,87 +191,118 @@ export function Village({
                   {chosen.name} <small>#{chosen.id}</small>
                 </b>
               </div>
-              <div>
-                {chosen.species} · {Math.floor(chosen.age / 4)} 岁 ·{' '}
-                {chosen.age < 64 ? '成长中' : (chosen.order > w.tick ? '受指派' : '自主') + chosen.job}
-              </div>
-              {chosen.age >= 64 && (
-                <small className="vplan">
-                  下一步 · {activity(chosen)}
-                  <br />
-                  {driverId === chosen.id ? '手动移动' : '步行示意'} → {state[intention(chosen, t).site][0]}
-                </small>
-              )}
-              <small>最近经历 · {entry(chosen.memories.at(-1))}</small>
-              <div className="vrow">
-                <button onClick={() => inspect(chosen.id)}>
-                  <User />
-                  档案
-                </button>
-                {chosen !== driver && (
-                  <button className="accent" onClick={() => attach(chosen)}>
-                    <Footprints />
-                    附身
-                  </button>
-                )}
-              </div>
-              {!driver && (
+              {local.moving && (
                 <>
-                  <div className="vrow vobserve">
+                  <strong className="routeLabel">{local.moving}</strong>
+                  {overlaps.length > 1 && (
                     <select
-                      aria-label="居民观察目标"
-                      disabled={locked}
-                      value={family ? 'family' : 'career'}
-                      onChange={(e) => setFamily(e.target.value === 'family')}
+                      aria-label="切换重叠居民"
+                      value={chosen.id}
+                      onChange={(e) => map.locate(Number(e.target.value))}
                     >
-                      <option value="career">职业行踪</option>
-                      <option value="family">人生家事</option>
-                    </select>
-                    <button className="vwait" disabled={locked} onClick={() => wait(chosen.id, family)}>
-                      等此人变化
-                    </button>
-                  </div>
-                  <small>
-                    世界最多推进 40 季。成年、迁居或离世时暂停。
-                    {family ? '也等首次立愿、育儿及父母、子女或共同育儿者离世。' : '也等转职或指派到期。'}
-                  </small>
-                </>
-              )}
-              {driver && driver.age >= 64 && driver !== chosen && (
-                <>
-                  <div className="vrow">
-                    {(['相助', '结友', '切磋'] as const).map((power, i) => (
-                      <button
-                        key={power}
-                        title={['赠送至多 5 铜币', '取代双方当前的互助伙伴', '同业各用 15 专注，提升技能'][i]}
-                        onClick={() => apply({ power, person: driver.id, target: chosen.id, town: t.id })}
-                      >
-                        {power}
-                      </button>
-                    ))}
-                  </div>
-                  <small>每季一次 · 结友会取代双方原有伙伴</small>
-                </>
-              )}
-              {chosen.age >= 64 && (
-                <>
-                  <Decision key={chosen.id} w={w} t={t} p={chosen} />
-                  <div className="vrow">
-                    <select
-                      aria-label="指派职业"
-                      value={order ?? chosen.job}
-                      onChange={(e) => setJob(e.target.value as Job)}
-                    >
-                      {jobs.map((j) => (
-                        <option key={j}>{j}</option>
+                      {overlaps.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} #{p.id}
+                        </option>
                       ))}
                     </select>
-                    <button onClick={() => assign(chosen, order ?? chosen.job)}>指派 24 季</button>
+                  )}
+                  <div className="followRow">
+                    <span>跟随中 · {remote ? '在外' : '院落 ' + (homeNumber(chosen) + 1)}</span>
+                    <button aria-expanded={more} onClick={() => details((v) => !v)}>
+                      {more ? '简略' : '详情'}
+                    </button>
                   </div>
-                  {chosen.order > w.tick && (
-                    <small>
-                      {chosen.job}指派剩余 {chosen.order - w.tick} 季
+                </>
+              )}
+              {(!local.moving || more) && (
+                <>
+                  <div>
+                    {chosen.species} · {Math.floor(chosen.age / 4)} 岁 ·{' '}
+                    {chosen.age < 64 ? '成长中' : (chosen.order > w.tick ? '受指派' : '自主') + chosen.job}
+                  </div>
+                  {!local.moving && chosen.age >= 64 && (
+                    <small className="vplan">
+                      下一步 · {activity(chosen)}
+                      <br />
+                      {driverId === chosen.id ? '手动移动' : '步行示意'} →{' '}
+                      {state[intention(chosen, t).site][0]}
                     </small>
+                  )}
+                  <small>最近经历 · {entry(chosen.memories.at(-1))}</small>
+                  <div className="vrow">
+                    <button onClick={() => inspect(chosen.id)}>
+                      <User />
+                      档案
+                    </button>
+                    {!remote && chosen !== driver && (
+                      <button className="accent" onClick={() => attach(chosen)}>
+                        <Footprints />
+                        附身
+                      </button>
+                    )}
+                  </div>
+                  {!remote && !driver && (
+                    <>
+                      <div className="vrow vobserve">
+                        <select
+                          aria-label="居民观察目标"
+                          disabled={locked}
+                          value={family ? 'family' : 'career'}
+                          onChange={(e) => setFamily(e.target.value === 'family')}
+                        >
+                          <option value="career">职业行踪</option>
+                          <option value="family">人生家事</option>
+                        </select>
+                        <button className="vwait" disabled={locked} onClick={() => wait(chosen.id, family)}>
+                          等此人变化
+                        </button>
+                      </div>
+                      <small>
+                        世界最多推进 40 季。成年、迁居或离世时暂停。
+                        {family ? '也等首次立愿、育儿及父母、子女或共同育儿者离世。' : '也等转职或指派到期。'}
+                      </small>
+                    </>
+                  )}
+                  {driver && driver.age >= 64 && driver !== chosen && (
+                    <>
+                      <div className="vrow">
+                        {(['相助', '结友', '切磋'] as const).map((power, i) => (
+                          <button
+                            key={power}
+                            title={
+                              ['赠送至多 5 铜币', '取代双方当前的互助伙伴', '同业各用 15 专注，提升技能'][i]
+                            }
+                            onClick={() => apply({ power, person: driver.id, target: chosen.id, town: t.id })}
+                          >
+                            {power}
+                          </button>
+                        ))}
+                      </div>
+                      <small>每季一次 · 结友会取代双方原有伙伴</small>
+                    </>
+                  )}
+                  {!remote && chosen.age >= 64 && (
+                    <>
+                      <Decision key={chosen.id} w={w} t={t} p={chosen} />
+                      <div className="vrow">
+                        <select
+                          aria-label="指派职业"
+                          value={order ?? chosen.job}
+                          onChange={(e) => setJob(e.target.value as Job)}
+                        >
+                          {jobs.map((j) => (
+                            <option key={j}>{j}</option>
+                          ))}
+                        </select>
+                        <button onClick={() => assign(chosen, order ?? chosen.job)}>指派 24 季</button>
+                      </div>
+                      {chosen.order > w.tick && (
+                        <small>
+                          {chosen.job}指派剩余 {chosen.order - w.tick} 季
+                        </small>
+                      )}
+                    </>
                   )}
                 </>
               )}
@@ -292,7 +355,7 @@ export function Village({
           )}
         </div>
       )}
-      <div className="vstrip vbottom">
+      <div className="vstrip vbottom" hidden={!!local.moving}>
         {driver ? (
           <>
             <button onClick={() => select({ person: driver.id })}>
@@ -311,7 +374,14 @@ export function Village({
             </button>
           </>
         ) : (
-          <span>{hint || (!t.pop ? '此处暂无居民' : t.pop + ' 位居民 · 点击查看 · 步行示意')}</span>
+          <span>
+            {hint ||
+              (!t.pop
+                ? '此处暂无居民'
+                : w.flow?.individual
+                  ? '点居民跟随 · 滚轮缩放'
+                  : t.pop + ' 位居民 · 点击查看 · 步行示意')}
+          </span>
         )}
       </div>
     </div>

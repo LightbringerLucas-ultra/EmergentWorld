@@ -1,4 +1,5 @@
 import { baggage, fund, paid } from './lifeEvents'
+import { legCursor, type TravelLeg } from './travelLeg'
 import { deployed } from './campaign'
 import { waystation } from './landUse'
 import { withdraw } from './resources'
@@ -13,6 +14,8 @@ import { maxTowns, type Emit, type Town, type World } from './types'
 
 type Site = ReturnType<typeof siteAt>
 export type Trip = {
+  leg?: TravelLeg
+  seats?: number[]
   survey?: number
   notes?: { tick: number; text: string }[]
   id: number
@@ -428,6 +431,7 @@ function depart(w: World, src: Town, site: Site, chosen: Choice, building: boole
     cursor: 0,
     mode: '扎营',
     departed: w.tick,
+    ...(w.flow?.individual ? { seats: chosen.people.map((p) => p.id) } : {}),
     sea: !!boats,
     returning: false,
     seaSteps: 0,
@@ -707,6 +711,17 @@ function survivors(w: World, r: Trip, emit: Emit) {
   return true
 }
 
+function launch(w: World, r: Trip, emit: Emit) {
+  r.anchor = emit(
+    w.towns[r.from],
+    '渡海',
+    r.leaderName + '一行启航',
+    '全队 ' + r.people.length + ' 人，船队每季最多行进 24 点路程，登船额外消耗 3 点，下季方可登陆。',
+    true,
+    [r.id, r.anchor],
+  )
+}
+
 function move(w: World, r: Trip, emit: Emit) {
   const tiles = w.map.tiles
   const sea = tiles[r.route[r.cursor + 1]] < 2
@@ -722,16 +737,62 @@ function move(w: World, r: Trip, emit: Emit) {
     budget -= cost
     r.cursor++
     if (sea) {
-      if (!r.seaSteps)
-        r.anchor = emit(
-          w.towns[r.from],
-          '渡海',
-          r.leaderName + '一行启航',
-          '全队 ' + r.people.length + ' 人，船队每季最多行进 24 点路程，登船额外消耗 3 点，下季方可登陆。',
-          true,
-          [r.id, r.anchor],
-        )
+      if (!r.seaSteps) launch(w, r, emit)
       r.seaSteps++
+    }
+  }
+}
+
+function prepareTrip(w: World, r: Trip, emit: Emit, timed: boolean) {
+  r.note = ''
+  const edited = r.checked !== w.actions.length
+  r.checked = w.actions.length
+  const rest = provision(w, r, emit)
+  if (!timed && !survivors(w, r, emit)) return false
+  const away = !r.returning
+  if (away && r.hunger >= 3) turnBack(w, r, '连续 3 季缺粮。', emit)
+  else if (away && r.to < 0 && ![3, 4].includes(w.map.tiles[end(r)]))
+    turnBack(w, r, '预定城址已不宜居。', emit)
+  if (r.blocked && (edited || !(w.tick % 4))) r.blocked = !reroute(w, r, tile(w, w.towns[r.from]))
+  if (
+    !r.blocked &&
+    r.cursor < r.route.length - 1 &&
+    !routeCost(w.map.tiles[r.route[r.cursor + 1]], w.map.tiles[current(r)], r.sea)
+  ) {
+    if (reroute(w, r, end(r))) r.note += '原路线受阻，已重规划。'
+    else if (!r.returning) turnBack(w, r, '通路被地形阻断。', emit)
+    else r.blocked = true
+  }
+  if (r.blocked) {
+    r.mode = '扎营'
+    r.note += '原地等待救援，修改地形后或来春重试通路。'
+  } else if (rest) r.mode = '补给'
+  else if (r.cursor < r.route.length - 1) {
+    if (timed) {
+      // Cost and land/sea limits are identical to the seasonal rule.
+      // Only the endpoint is planned now. Never install its cursor or
+      // count its sea steps until the clock actually reaches each cell.
+      const forecast = { ...r }
+      move(w, forecast, () => -1)
+      r.mode = forecast.mode
+      r.leg = { tick: w.tick, from: r.cursor, to: forecast.cursor }
+    } else move(w, r, emit)
+  }
+  return true
+}
+
+export function advanceParties(w: World, emit: Emit, phase: number) {
+  for (const r of w.trips) {
+    if (phase === 2) {
+      r.leg = { tick: w.tick, from: r.cursor, to: r.cursor }
+      prepareTrip(w, r, emit, true)
+    } else if (r.leg?.tick === w.tick) {
+      const cursor = Math.floor(legCursor(r.leg, phase))
+      if (r.mode === '渡海' && cursor > r.cursor) {
+        if (!r.seaSteps) launch(w, r, emit)
+        r.seaSteps += cursor - r.cursor
+      }
+      r.cursor = cursor
     }
   }
 }
@@ -742,30 +803,12 @@ export function travel(w: World, emit: Emit) {
   if (!w.trips.length) return
   const next: Trip[] = []
   for (const r of w.trips) {
-    r.note = ''
-    const edited = r.checked !== w.actions.length
-    r.checked = w.actions.length
-    const rest = provision(w, r, emit)
-    if (!survivors(w, r, emit)) continue
-    const away = !r.returning
-    if (away && r.hunger >= 3) turnBack(w, r, '连续 3 季缺粮。', emit)
-    else if (away && r.to < 0 && ![3, 4].includes(w.map.tiles[end(r)]))
-      turnBack(w, r, '预定城址已不宜居。', emit)
-    if (r.blocked && (edited || !(w.tick % 4))) r.blocked = !reroute(w, r, tile(w, w.towns[r.from]))
-    if (
-      !r.blocked &&
-      r.cursor < r.route.length - 1 &&
-      !routeCost(w.map.tiles[r.route[r.cursor + 1]], w.map.tiles[current(r)], r.sea)
-    ) {
-      if (reroute(w, r, end(r))) r.note += '原路线受阻，已重规划。'
-      else if (!r.returning) turnBack(w, r, '通路被地形阻断。', emit)
-      else r.blocked = true
-    }
-    if (r.blocked) {
-      r.mode = '扎营'
-      r.note += '原地等待救援，修改地形后或来春重试通路。'
-    } else if (rest) r.mode = '补给'
-    else if (r.cursor < r.route.length - 1) move(w, r, emit)
+    if (w.flow?.individual) {
+      // Upgrading a mid-season save may miss the planning window. Keep
+      // the original tile, consume once, then start travel next season.
+      if (r.leg?.tick !== w.tick) provision(w, r, emit)
+      if (!survivors(w, r, emit)) continue
+    } else if (!prepareTrip(w, r, emit, false)) continue
     if (w.progressive) {
       if (
         !r.returning &&

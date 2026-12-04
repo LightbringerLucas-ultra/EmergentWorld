@@ -109,7 +109,7 @@ const standard = classic
       ...defaults,
       progressive: true,
       ...(liveMode ? { living: true } : {}),
-      ...(flowMode ? { flow: true } : {}),
+      ...(flowMode ? { flow: true, individual: !new URLSearchParams(location.search).has('flow') } : {}),
     }
 import { episodes, type Episode } from './episodes'
 import { LiveMap } from './LiveMap'
@@ -260,6 +260,10 @@ function App() {
     if (command.type === 'create') learn(new Set())
     setWorld(w)
     show(null)
+    if (w.flow?.individual && command.type === 'create') {
+      view.current?.update(w, null)
+      view.current?.neighborhood()
+    }
     if (w.trips.length) track((w.trips.find((r) => r.mode === '渡海') ?? w.trips[0]).id)
     return w
   }
@@ -282,6 +286,7 @@ function App() {
         progressive: standard.progressive,
         living: standard.living,
         flow: standard.flow,
+        individual: standard.individual,
       })
     }
     if (m === 'history') {
@@ -309,7 +314,13 @@ function App() {
       },
       track,
       {
-        street,
+        street: (s) => {
+          street(s)
+          if (s?.moving) {
+            setEpisodeKey(undefined)
+            setSubject('')
+          }
+        },
         episode: (k) => sceneClick.current(k),
         process: (t) => feedback.current(t),
         radar: () => radar.current,
@@ -330,6 +341,7 @@ function App() {
       },
     )
     view.current = map
+    if (world.flow?.individual) map.neighborhood()
     return () => {
       map.destroy()
       view.current = null
@@ -720,14 +732,19 @@ function App() {
   const apply = (action: Action) => {
     play(false)
     void act(async () => {
-      if (action.power === '启用连续世界' || action.power === '启用进程' || action.power === '启用现场') {
+      if (
+        action.power === '启用居民行动' ||
+        action.power === '启用连续世界' ||
+        action.power === '启用进程' ||
+        action.power === '启用现场'
+      ) {
         const parent = Number(await db.save(world, branch.current, true))
         const w = await run({ type: 'act', action })
         branch.current = { parent, fork: world.tick }
         setWorld(w)
         tell(
           w.flow
-            ? '已保存原进度，点播放启动连续世界。'
+            ? '已保存原进度。继续播放，下一季起居民按各自路线行动。'
             : w.living
               ? '已保存原进度，推进一季看地图现场。'
               : '已保存原进度，从本季启用逐季进程。',
@@ -1277,6 +1294,7 @@ function App() {
                 <select
                   className="flowRate"
                   aria-label="连续倍速"
+                  title="目标倍速。近距离跟随时会自动放缓，防止画面跳动。"
                   value={rate}
                   onChange={(e) => setRate(Number(e.target.value))}
                 >
@@ -1463,7 +1481,7 @@ function App() {
               flowMode={flowMode}
               enable={() =>
                 apply({
-                  power: flowMode ? '启用连续世界' : liveMode ? '启用现场' : '启用进程',
+                  power: flowMode ? '启用居民行动' : liveMode ? '启用现场' : '启用进程',
                   town: current.id,
                 })
               }
@@ -2050,10 +2068,20 @@ function App() {
             <>
               <p>
                 存档保存在当前浏览器。读取或导入会替换当前进度，建议先保存，并定期导出备份。可导入 1.1–1.3 和
-                2.0–2.5 的 JSON。2.x
-                旧档保留原有规则。要开启连续世界，在简洁界面展开「此世界沿用旧规则」并保存升级。1.x
+                2.0–2.6 的 JSON。2.x 旧档保留原有规则，可备份后从下一季启用逐人行动。1.x
                 接续后，未来的迁徙和分裂时间可能改变。
               </p>
+              {flowMode && !world.flow?.individual && !world.flow?.nextIndividual && (
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    show(null)
+                    apply({ power: '启用居民行动', town: 0 })
+                  }}
+                >
+                  备份并启用居民行动
+                </button>
+              )}
               <div className="line">
                 <button disabled={busy} className="accent" onClick={saveNow}>
                   <Save />
@@ -2158,7 +2186,9 @@ function App() {
               </p>
               <p>刷新后回到默认大陆。离开前请手动保存，重要进度请导出 JSON。</p>
               <p>
-                全图的人点对应大陆全部在世居民，密集时会重叠。把鼠标放在聚落上滚轮放大，双击聚落或点「寻人」可直达近处。触屏可双指缩放。移动和建筑细节会随比例显现，聚落内的步行路线是生活示意。点击居民可查看档案或附身。用
+                全图的人点对应大陆全部在世居民，密集时会重叠。把鼠标放在聚落上滚轮放大，双击聚落或点「寻人」可直达近处。触屏可双指缩放。移动和建筑细节会随比例显现，点居民即可跟随，拖动地图或按
+                Esc
+                退出。近距离跟随时会自动放缓快进，保持画面连贯。采集与建造对应实际货物和工量，普通日常路线按职业与家庭安排。展开详情可查看档案或附身。用
                 WASD 或点地移动，按 E
                 与附近地点互动。选另一位居民可相助、结友或切磋。科技面板展示资源、研发条件与机体。国家面板显示议政和外交。历史可检索里程碑与关联编号。
               </p>
@@ -2170,7 +2200,7 @@ function App() {
                 刻。暂停时可以移动镜头，查看当前库存、账户和在途货款。选「自动跟看」会在目标出现时定位并减速。打开「世界」查看建筑、外交与迁徙等进程。旧版世界可在右栏备份并升级。
               </p>
               <small>
-                连续世界 · v2.5　支持导入 1.1–1.3 和 2.0–2.5 的 JSON，更早的存档请用原版游戏打开。
+                居民行动 · v2.6　支持导入 1.1–1.3 和 2.0–2.6 的 JSON，更早的存档请用原版游戏打开。
               </small>
             </>
           )}

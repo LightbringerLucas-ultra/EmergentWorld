@@ -30,3 +30,34 @@ it('暂停保留刻内位置，变速接续动作，长帧等候真实结算', (
   expect(c.paused()).toBe(true)
   expect(c.position(w)).toBe(1)
 })
+
+it('逐人播放只推进已经显示的刻内动作，后台长帧和换季都不追跳', () => {
+  const w = create(undefined, { ...defaults, flow: true, individual: true })
+  advancePhase(w, 23)
+  let now = 0
+  const c = worldClock(() => now)
+  c.sync(w)
+  c.rate(16)
+  now = 10000
+  expect(c.ready(w)).toBe(false)
+  c.frame(w, (a, b) => Math.min(b, a + 0.1))
+  expect(c.position(w)).toBeCloseTo(23.1)
+  c.rate(0)
+  now += 500
+  c.frame(w)
+  expect(c.position(w)).toBeCloseTo(23.1)
+  c.rate(16)
+  now += 100
+  c.frame(w)
+  expect(c.ready(w)).toBe(false)
+  now += 100
+  c.frame(w)
+  expect(c.ready(w)).toBe(true)
+  advancePhase(w, 24)
+  advancePhase(w, 0)
+  c.sync(w)
+  expect(c.position(w)).toBe(0)
+  now += 100000
+  c.frame(w)
+  expect(c.position(w)).toBeLessThanOrEqual(0.5)
+})

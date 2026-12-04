@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { create, advancePhase, step, type World } from '../src/core'
 import { defaults, encode } from '../src/core/rules'
 
-const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?flow=1'
 const btn = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
 const scene = (p: Page) => p.getByLabel('跟看现场')
 const phase = (p: Page) => p.getByTestId('phase')

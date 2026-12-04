@@ -1,3 +1,4 @@
+import { travelPhase, walkingCursor, envoyPosition } from './travelMotion'
 import type { World } from '../core/types'
 import type { Person } from '../core/people'
 import { parcelPos } from './cityPlan'
@@ -20,12 +21,13 @@ export type Unit = {
   battle?: { round: number; score: number; hurt: Set<number>; face: XY; field: boolean; attack: boolean }
 }
 export const key = (a: ProcessTarget) => a.kind + '/' + a.town + '/' + a.id
-const unitsByWorld = new WeakMap<World, { tick: number; actions: number; units: Unit[] }>()
+const unitsByWorld = new WeakMap<World, { tick: number; beat?: number; actions: number; units: Unit[] }>()
 // Rebuild only on snapshot changes; both the crowd and the atlas use this roster.
 export function units(w: World): Unit[] {
   if (!w.progressive) return empty
   const cache = unitsByWorld.get(w)
-  if (cache && cache.tick === w.tick && cache.actions === w.actions.length) return cache.units
+  if (cache && cache.beat === w.flow?.phase && cache.tick === w.tick && cache.actions === w.actions.length)
+    return cache.units
   const rows: Unit[] = []
   const project = (id: number) => location(id, w.map.width)
   for (const dispute of w.society.cases) {
@@ -75,7 +77,7 @@ export function units(w: World): Unit[] {
     }
   }
   for (const m of w.society.missions ?? []) {
-    if (m.phase === '结束' || !m.route.length) continue
+    if (m.gathering || m.phase === '结束' || !m.route.length) continue
     const t = w.towns[m.from],
       p = t.people.alive.find((v) => v.id === m.envoy)
     if (!p) continue
@@ -114,7 +116,7 @@ export function units(w: World): Unit[] {
       })
     }
   }
-  unitsByWorld.set(w, { tick: w.tick, actions: w.actions.length, units: rows })
+  unitsByWorld.set(w, { beat: w.flow?.phase, tick: w.tick, actions: w.actions.length, units: rows })
   return rows
 }
 
@@ -156,6 +158,15 @@ export function travelClock() {
       seed = w.seed
     }
     return (row: Unit) => {
+      if (w.flow?.individual && row.target.kind === 'envoy') {
+        const envoy = w.society.missions!.find((m) => m.id === row.target.id)!
+        const phase = travelPhase(w, time)
+        const step = walkingCursor(w, envoy, phase)
+        const base = atStep(row.points, step)
+        const q = envoyPosition(w, envoy, row.members[0], base, phase)
+        const moving = q !== base || (envoy.leg?.tick === w.tick && step !== envoy.leg.to)
+        return { step, q, moving }
+      }
       const m = legs.get(key(row.target))!
       const frac = time ? Math.max(0, Math.min(1, (time - m.at) / 0.36)) : 1
       const step = m.start + (m.end - m.start) * frac

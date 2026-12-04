@@ -41,7 +41,18 @@ function bind() {
           data.type === 'world'
             ? data.world
             : data.type === 'beat'
-              ? { ...latest, flow: { ...latest.flow!, phase: data.phase, shipments: data.shipments } }
+              ? {
+                  ...latest,
+                  ...(data.trips
+                    ? {
+                        trips: data.trips,
+                        society: data.missions
+                          ? { ...latest.society, missions: data.missions }
+                          : latest.society,
+                      }
+                    : {}),
+                  flow: { ...latest.flow!, phase: data.phase, shipments: data.shipments },
+                }
               : data.type === 'season'
                 ? unpackSeason(latest, data.delta)
                 : { ...latest, ...data.state }

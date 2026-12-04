@@ -41,8 +41,45 @@ export function crest(c: C, unit: Unit) {
   }
 }
 
+// Local pixel coordinates of the actual sprite's feet, shared by
+// picking, tracking and painting, including charges during an exchange.
+export function memberSpot(u: Unit, i: number, sailing: boolean, stride = 0) {
+  const n = u.members.length,
+    cols = n === 4 ? 2 : Math.ceil(Math.sqrt(n * 1.6)),
+    rows = Math.ceil(n / cols)
+  const scale = Math.min(2.2, 72 / (Math.min(n, cols) * 14), 49 / (rows * 17))
+  const row = Math.floor(i / cols)
+  const number = Math.min(cols, n - row * cols)
+  const hurt = u.battle?.hurt.has(u.members[i].id)
+  const field = u.battle?.field ? u.battle : undefined
+  const charge = field && !hurt ? stride : 0
+  let x = ((i % cols) - (number - 1) / 2) * 14 * scale
+  let y = 15 - (rows - 1 - row) * 16 * scale
+  if (charge && field) {
+    const face = field.face
+    const reach = sailing
+      ? 5
+      : face.x
+        ? 55 - 7 * scale * Math.min(n, cols)
+        : face.y > 0
+          ? 40
+          : 68 - rows * 16 * scale
+    x += face.x * charge * reach
+    y += face.y * charge * reach
+  }
+  return { x, y, scale, hurt, charge }
+}
+
 // Occupants are drawn from the actual roster; no decorative extra people.
-export function formation(c: C, u: Unit, time: number, moving: boolean, sailing: boolean, stride = 0) {
+export function formation(
+  c: C,
+  u: Unit,
+  time: number,
+  moving: boolean,
+  sailing: boolean,
+  stride = 0,
+  talks?: number,
+) {
   const { r, p, o } = pen(c)
   const hue = u.battle ? u.hue : colors[u.target.town],
     armed = u.target.kind === 'army'
@@ -73,10 +110,19 @@ export function formation(c: C, u: Unit, time: number, moving: boolean, sailing:
     r('#7e4338', -29, 19, 56, 2)
     r(gold, -30, 16, 59, 2)
   }
-  const n = u.members.length,
-    cols = n === 4 ? 2 : Math.ceil(Math.sqrt(n * 1.6)),
-    rows = Math.ceil(n / cols)
-  const scale = Math.min(2.2, 72 / (Math.min(n, cols) * 14), 49 / (rows * 17))
+  if (talks !== undefined) {
+    // A writing desk beside the envoy. Ink appears while the council
+    // considers the request. No seal of approval before the actual vote.
+    r(ink, 10, 0, 33, 6)
+    r('#734937', 12, 6, 4, 11)
+    r('#734937', 37, 6, 4, 11)
+    r('#b07943', 11, -3, 31, 6)
+    r(gold, 11, -3, 31, 1)
+    r('#fff2c5', 15, -9, 18, 12)
+    for (let line = 0; line < Math.floor(talks * 4); line++) r('#855c40', 17, -7 + 2 * line, 10 - line, 1)
+    r(ink, 34, -5, 6, 4)
+    p(light, 36, -5, 38, -16, 43, -19, 42, -11)
+  }
   const pole = armed ? -34 : -24
   c.save()
   const flip = field?.face.x ? field.face.x < 0 : !!u.side
@@ -87,20 +133,10 @@ export function formation(c: C, u: Unit, time: number, moving: boolean, sailing:
   flag(c, pole + 2, -41, hue, time)
   c.restore()
   u.members.forEach((person, i) => {
-    const row = Math.floor(i / cols),
-      number = Math.min(cols, n - row * cols)
-    const hurt = u.battle?.hurt.has(person.id)
-    const charge = field && !hurt ? stride : 0
+    const { x, y, scale, hurt, charge } = memberSpot(u, i, sailing, stride)
     const frame = moving || (charge > 0 && charge < 0.99) ? 1 + ((i + Math.floor(time * 10)) % 2) : 0
     c.save()
-    // Leave the wounded and standard behind. Boats keep their crew aboard.
-    if (charge && field) {
-      const { x, y } = field.face
-      const reach = sailing ? 5 : x ? 55 - 7 * scale * Math.min(n, cols) : y > 0 ? 40 : 68 - rows * 16 * scale
-      const distance = charge * reach
-      c.translate(x * distance, y * distance)
-    }
-    c.translate(((i % cols) - (number - 1) / 2) * 14 * scale, 15 - (rows - 1 - row) * 16 * scale)
+    c.translate(x, y)
     c.scale(scale, scale)
     if (flip) c.scale(-1, 1)
     o('#2523397f', 1, 0, 6, 2)

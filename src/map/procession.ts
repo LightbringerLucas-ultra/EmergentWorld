@@ -1,3 +1,4 @@
+import { walkingCursor, tripOffset, travelPhase } from './travelMotion'
 import type { World } from '../core/types'
 import { location, tripColor, type Trip, type XY } from './travel'
 import { type C, pen } from './draw'
@@ -17,6 +18,12 @@ const cream = '#ffe6a0'
 // for each party resting in the same cell. No sampling or simulated locations
 // are written back to the world. Children get their own hit targets.
 function berth(w: World, t: Trip) {
+  if (w.flow?.individual) {
+    // Stable lanes by origin (at most one trip per origin). Another party
+    // passing through the same tile should never relocate the first one.
+    const lane = t.from ?? t.id
+    return { x: (((lane * 7) % 17) - 8) * 0.01513, y: (((lane * 13) % 17) - 8) * 0.01661, unit: 0.01 }
+  }
   const here = tile(t)
   let count = 0,
     rank = 0
@@ -29,8 +36,9 @@ function berth(w: World, t: Trip) {
   const rows = Math.ceil(count / n)
   return { x: ((rank % n) - (n - 1) / 2) / n, y: (Math.floor(rank / n) - (rows - 1) / 2) / n, unit: 0.01 / n }
 }
-function seats(t: Trip) {
-  const n = t.people.length
+function seats(t: Trip, w: World, time: number) {
+  const b = berth(w, t)
+  const n = t.seats?.length ?? t.people.length
   const cols = Math.ceil(Math.sqrt(1.5 * n)),
     rows = Math.ceil(n / cols)
   const dx = Math.min(15, 64 / cols),
@@ -40,24 +48,30 @@ function seats(t: Trip) {
     t.people.findIndex((p) => p.id === t.lead),
   )
   return (i: number) => {
-    const j = i === leader ? 0 : i === 0 ? leader : i
+    const j = t.seats ? t.seats.indexOf(t.people[i].id) : i === leader ? 0 : i === 0 ? leader : i
     const row = Math.floor(j / cols),
       width = Math.min(cols, n - row * cols)
+    const x = ((j % cols) - (width - 1) / 2) * dx
+    const y = (row - (rows - 1) / 2) * dy + 5
+    const size = Math.min(dx / 12, dy / 17) * (t.people[i].age < 64 ? 0.79 : 1)
+    const seat = { x: x / 100 + b.x, y: y / 100 + b.y, size }
+    const p = w.flow?.individual ? tripOffset(w, t, t.people[i], seat, travelPhase(w, time)) : seat
     return {
-      x: ((j % cols) - (width - 1) / 2) * dx,
-      y: (row - (rows - 1) / 2) * dy + 5,
-      size: Math.min(dx / 12, dy / 17) * (t.people[i].age < 64 ? 0.79 : 1),
-      lead: j === 0,
+      x: p === seat ? x : (p.x - b.x) * 100,
+      y: p === seat ? y : (p.y - b.y) * 100,
+      approaching: p !== seat,
+      size: p.size,
+      lead: i === leader,
     }
   }
 }
-function position(w: World, id: number, getAt?: (t: Trip) => XY): XY | undefined {
+function position(w: World, id: number, getAt?: (t: Trip) => XY, time = 0): XY | undefined {
   // In-flight and Dawn colony rosters are deliberately excluded. Landed
   // travellers leave the roster and must be looked up in their new town.
   for (const t of w.trips) {
     const k = t.people.findIndex((p) => p.id === id)
     if (k < 0) continue
-    const p = seats(t)(k),
+    const p = seats(t, w, time)(k),
       u = berth(w, t),
       cell = getAt ? getAt(t) : location(tile(t), w.map.width)
     return { x: cell.x + u.x + p.x * u.unit, y: cell.y + u.y + p.y * u.unit }
@@ -192,6 +206,7 @@ export function procession() {
     clocks.clear()
   }
   function progress(w: World, r: Trip, time: number) {
+    if (w.flow?.individual) return walkingCursor(w, r, travelPhase(w, time))
     let m = clocks.get(r.id)
     if (!m || w.tick !== m.tick || m.cursor !== r.cursor || m.tile !== tile(r)) {
       const from =
@@ -225,10 +240,11 @@ export function procession() {
       const size = px * b.unit,
         extent = Math.max(12, size * 52)
       const { x, y } = anchor
-      if (x + extent < 0 || y + extent < 0 || x - extent > width || y - extent > height) continue
-      const member = seats(t),
+      const margin = w.flow?.individual && (k === 0 || k === t.route.length - 1) ? px * 12 : extent
+      if (x + margin < 0 || y + margin < 0 || x - margin > width || y - margin > height) continue
+      const member = seats(t, w, time),
         color = tripColor(t),
-        sea = sailing(w, t)
+        sea = w.flow?.individual ? w.map.tiles[t.route[Math.round(k)]] < 2 : sailing(w, t)
       const ahead = location(t.route[Math.min(t.route.length - 1, Math.floor(k) + 1)], w.map.width)
       const tilt = ahead.x < base.x,
         selected = active === t.id
@@ -281,7 +297,9 @@ export function procession() {
           c.scale(tilt ? -s : s, s)
           pen(c).o('#28233175', 0, 0, 6, 2)
           if (m.lead) pen(c).r(cream, -4, 1, 9, 1)
-          const stride = k < t.cursor && !sea && !stopped(t) ? 1 + (Math.floor(time * 10 + i) % 2) : 0
+          const marching = w.flow?.individual ? t.leg?.tick === w.tick && k < t.leg.to : k < t.cursor
+          const stride =
+            m.approaching || (marching && !sea && !stopped(t)) ? 1 + (Math.floor(time * 10 + i) % 2) : 0
           personSprite(c, p, stride, false, false)
           c.restore()
         }
@@ -330,7 +348,7 @@ export function procession() {
     position,
     clear,
     follow(w: World, id: number, time: number) {
-      return position(w, id, (t) => at(w, t, progress(w, t, time)))
+      return position(w, id, (t) => at(w, t, progress(w, t, time)), time)
     },
   }
 }

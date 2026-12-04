@@ -82,7 +82,7 @@ export function episodes(w: World): Episode[] {
       detail: a.detail,
       town: a.town,
       data: a,
-      participants: a.person ? [a.person] : [],
+      participants: a.crew?.map((m) => m.person) ?? (a.person ? [a.person] : []),
     })
   const l = w.flow?.plan ?? w.life
   const planned = l && w.flow?.plan ? forecasts.get(l) : undefined

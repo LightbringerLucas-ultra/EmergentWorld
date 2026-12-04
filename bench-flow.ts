@@ -11,7 +11,13 @@ const start = Number(size),
   seasons = Number(n)
 assert(start === 100 || start === 10000)
 assert(Number.isInteger(seasons) && seasons >= 16 && seasons <= maxTick)
-const w = create('AURORA-01', { ...defaults, flow: true, start, limit: start === 100 ? 1000 : 10000 })
+const w = create('AURORA-01', {
+  ...defaults,
+  flow: true,
+  individual: process.argv.includes('--individual'),
+  start,
+  limit: start === 100 ? 1000 : 10000,
+})
 function checksum(w: World) {
   return createHash('sha256').update(JSON.stringify(w)).digest('hex')
 }

@@ -1,4 +1,5 @@
 import type { Action, Emit, Town, World } from './types'
+import { addStock } from './freight'
 import { fund, paid } from './lifeEvents'
 import { remember, type Person } from './people'
 import { transfer } from './household'
@@ -584,8 +585,8 @@ export function buildBeat(w: World, phase: number, emit: Emit) {
     const issue = obstacle(t, c) ?? (staff.some((r) => !r) ? '本季有人无法继续出工' : '')
     if (issue) {
       if (cart && !cart.unloaded) {
-        stock.木材 += cart.wood
-        stock.石料 += cart.stone
+        addStock(w, t, '木材', cart.wood)
+        addStock(w, t, '石料', cart.stone)
         cart.wood = cart.stone = 0
       }
       suspend(w, c, issue)

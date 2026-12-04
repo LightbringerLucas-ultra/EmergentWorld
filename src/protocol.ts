@@ -43,7 +43,13 @@ export type Command =
 // Older clients can omit the capability and keep receiving full updates.
 export type Request = { id: number; command: Command | Preview; seasonDelta?: boolean }
 export type Reply = { id: number } & (
-  | { type: 'beat'; phase: number; shipments: NonNullable<World['flow']>['shipments'] }
+  | {
+      type: 'beat'
+      trips?: World['trips']
+      missions?: World['society']['missions']
+      phase: number
+      shipments: NonNullable<World['flow']>['shipments']
+    }
   | { type: 'progress'; percent: number }
   | { type: 'world'; world: World }
   | { type: 'update'; state: Omit<World, 'map'> }

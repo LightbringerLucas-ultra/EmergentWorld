@@ -14,6 +14,7 @@ import { timing, itineraries, destination, tripColor, type Itinerary, type XY } 
 import { plot, pinAt, showPins } from './convoy'
 
 import { detailTerrain } from './detail'
+import { citizenScene, describe } from './citizenScene'
 import { cityScene, cityZoom, cityRadius } from './cityScene'
 import { procession } from './procession'
 import { processScene } from './processScene'
@@ -21,7 +22,15 @@ import { units, type ProcessTarget } from './processData'
 export type { ProcessTarget } from './processData'
 import type { Focus } from './street'
 import { places } from './grounds'
-export type StreetState = { town: number; focus: Focus; driver?: number; parcel?: number; hint?: string }
+export type StreetState = {
+  town: number
+  focus: Focus
+  moving?: string
+  companions?: number[]
+  driver?: number
+  parcel?: number
+  hint?: string
+}
 export type { Layer } from './markers'
 
 import { resourceScene } from './resourceScene'
@@ -47,6 +56,7 @@ export function mount(
 ) {
   const terrain = detailTerrain(),
     cities = cityScene(),
+    residents = citizenScene(cities.plan),
     travellers = procession(),
     processes = processScene()
   let operation: ProcessTarget | null = null
@@ -82,7 +92,12 @@ export function mount(
   function destinationOf(e: Episode) {
     if (e.kind === '作业')
       return {
-        point: nature.center(w, e.data.id, frameU) ?? w.towns[e.town],
+        point:
+          (w.flow?.individual && e.data.crew?.length
+            ? residents.at(w, e.data.crew[0].person, frameU)
+            : undefined) ??
+          nature.center(w, e.data.id, frameU) ??
+          w.towns[e.town],
         px: e.data.kind === '海贸' ? 90 : width > 580 ? 220 : 165,
       }
     if (e.kind === '地形') return { point: e.data, px: Math.min(width, height) / 12 }
@@ -316,6 +331,10 @@ export function mount(
   function enter(id: number, f: Focus = null, parcel?: number, go = true) {
     const town = w.towns[id]
     if (!town) return
+    if (w.flow?.individual && local?.driver === undefined && f && 'person' in f) {
+      startFollow(f.person)
+      return
+    }
     if (f && 'person' in f && locateProcess(f.person)) return
     lockedScene = false
     operation = null
@@ -341,7 +360,17 @@ export function mount(
   function look(f: Focus) {
     if (!local) return
     if (f) enter(local.town, f)
-    else publish({ ...local, focus: null, parcel: undefined, hint: '' })
+    else {
+      following = undefined
+      publish({
+        ...local,
+        moving: undefined,
+        companions: undefined,
+        focus: null,
+        parcel: undefined,
+        hint: '',
+      })
+    }
     canvas.focus({ preventScroll: true })
   }
   function possess(id?: number) {
@@ -350,18 +379,62 @@ export function mount(
       const town = w.towns[local.town]
       center(cities.position(town, { person: id }) ?? town, Math.max(T * zoomLevel(), cityZoom(town) * 1.5))
     }
-    publish({ ...local, focus: null, parcel: undefined, driver: id, hint: '' })
+    following = undefined
+    publish({ ...local, focus: null, moving: undefined, parcel: undefined, driver: id, hint: '' })
     canvas.focus({ preventScroll: true })
   }
   function nearby() {
     if (!local) return
-    const target = cities.interact(w.towns[local.town])
+    const target = cities.interact(
+      w.towns[local.town],
+      w.flow?.individual ? (id) => residents.at(w, id, frameU) : undefined,
+    )
     publish({ ...local, focus: target ?? null, parcel: undefined, hint: target ? '' : '再靠近一点' })
   }
   function release() {
     for (const k of 'wasd') cities.key(k, false)
   }
+  function currentAt(id: number, u = frameU) {
+    const time = 1 + ((w.tick - 1) * 24 + u) * 0.65
+    const basic = residents.at(w, id, u)
+    if (basic) return basic
+    const trip = w.trips.find((r) => r.people.some((p) => p.id === id))
+    if (trip) {
+      const at = travellers.follow(w, id, time)
+      if (at)
+        return {
+          ...at,
+          p: trip.people.find((p) => p.id === id)!,
+          town: trip.from,
+          label: '迁徙 · ' + trip.mode,
+        }
+    }
+    const unit = units(w).find((v) => v.members.some((p) => p.id === id))
+    const pos = unit && processes.personAt(w, id, time)
+    if (unit && pos)
+      return { ...pos, p: unit.members.find((p) => p.id === id)!, town: unit.target.town, label: unit.title }
+  }
+  function startFollow(id: number, companions?: number[]) {
+    frameU = stream.position(w)
+    frameTime = 1 + ((w.tick - 1) * 24 + frameU) * 0.65
+    const match = currentAt(id)
+    if (!match) return false
+    const peers = companions ?? (local?.companions?.includes(id) ? local.companions : undefined)
+    operation = null
+    replay = undefined
+    lockedScene = false
+    active = null
+    pointer = null
+    pinned = undefined
+    following = id
+    selected = match.town
+    onSelect(selected)
+    publish({ town: selected, focus: { person: id }, moving: match.label, companions: peers })
+    center(match, Math.max(zoomLevel() * T, cityZoom(w.towns[selected]) * 1.6))
+    return true
+  }
   function locate(id: number) {
+    if (w.flow?.individual && startFollow(id)) return
     if (locateProcess(id)) return
     const town = w.towns.find((t) => t.people.alive.some((p) => p.id === id))
     if (town) {
@@ -390,7 +463,11 @@ export function mount(
     lockedScene = false
     operation = null
     if (!target) return
-    const match = processes.center(w, target, reduced.matches ? 0 : performance.now() / 1000)
+    const match = processes.center(
+      w,
+      target,
+      w.flow?.individual ? frameTime : reduced.matches ? 0 : performance.now() / 1000,
+    )
     if (!match) return
     pointer = null
     pinned = undefined
@@ -425,7 +502,29 @@ export function mount(
     area.setAttribute('height', String(dy))
   }
   let frameTime = 0
+  // Limit travel on screen at close zoom while keeping world time and every
+  // sprite on the same clock. Evaluate halfway too, for turns in the route.
+  function followBound(a: number, b: number) {
+    const id =
+      following ?? (replay?.kind === '作业' && lockedScene ? replay.data.crew?.[0]?.person : undefined)
+    if (id === undefined) return b
+    const start = currentAt(id, a)
+    if (!start) return b
+    const limit = Math.max(26, Math.min(width, height) * 0.068) / (zoomLevel() * T)
+    for (let i = 0; i < 5; i++) {
+      const middle = currentAt(id, (a + b) / 2),
+        end = currentAt(id, b)
+      if (!middle || !end) break
+      const dist =
+        Math.hypot(middle.x - start.x, middle.y - start.y) + Math.hypot(middle.x - end.x, middle.y - end.y)
+      if (dist <= limit) break
+      b = a + (b - a) * Math.max(0.15, (0.96 * limit) / dist)
+    }
+    return b
+  }
   function camera() {
+    if (w.flow?.individual && !document.hidden)
+      stream.frame(w, following !== undefined || lockedScene ? followBound : undefined)
     frameU = w.flow ? stream.position(w) : replayClock().progress
     frameTime = w.flow
       ? 1 + ((w.tick - 1) * 24 + frameU) * 0.65
@@ -457,6 +556,37 @@ export function mount(
         center(match.q)
       } else operation = null
     }
+    if (w.flow?.individual && following !== undefined) {
+      const id = following,
+        match = currentAt(id)
+      if (match && px >= 22) {
+        if (!drag) center(match)
+        if (match.town !== local?.town || local.moving !== match.label) {
+          if (selected !== match.town) {
+            selected = match.town
+            onSelect(selected)
+          }
+          publish({
+            town: match.town,
+            focus: { person: id },
+            moving: match.label,
+            companions: local?.companions,
+          })
+        }
+        canvas.dataset.follow = String(id)
+        canvas.dataset.location = match.x.toFixed(5) + ',' + match.y.toFixed(5)
+        canvas.dataset.clock = String((w.tick - 1) * 24 + frameU)
+        radar(px)
+        return
+      }
+      following = undefined
+    }
+    if (canvas.dataset.follow) {
+      delete canvas.dataset.follow
+      delete canvas.dataset.location
+      delete canvas.dataset.clock
+    }
+    if (local?.moving && following === undefined) publish(null)
     if (following !== undefined) {
       const q = travellers.follow(w, following, frameTime)
       if (q && px > 30) center(q)
@@ -520,7 +650,7 @@ export function mount(
     if (local && !w.towns[local.town]) publish(null)
     const driver = local?.driver,
       watched = local?.focus && 'person' in local.focus ? local.focus.person : undefined
-    if (local && (driver !== undefined || watched !== undefined)) {
+    if (local && !local.moving && (driver !== undefined || watched !== undefined)) {
       const away = units(w).find((row) => row.members.some((p) => p.id === (driver ?? watched)))
       if (away) publish({ ...local, focus: null, driver: undefined, hint: '居民已随队出发，可在地图追踪' })
     }
@@ -692,19 +822,24 @@ export function mount(
     if (px <= 30 && (layer === 'migration' || journeys.length)) {
       if (layer === 'migration') migrations(c, migration, point, t, detail, journeys.length ? 0.46 : 1)
       const obstacles = markers.flatMap((m) => (m.label ? [m.body, m.label] : [m.body]))
-      pins = plot(c, clock(journeys, t), active, point, width, height, obstacles, layer === 'migration')
+      pins = plot(c, clock(journeys, t, w), active, point, width, height, obstacles, layer === 'migration')
     } else pins = []
     const watched =
       local?.driver ?? (local?.focus && 'person' in local.focus ? local.focus.person : undefined)
     const livingFocus =
-      watched !== undefined ? 'skip' : w.flow && replay?.kind === '作业' ? undefined : replay?.key
+      watched !== undefined ||
+      (w.flow?.individual && (!replay || replay.kind === '作业' || replay.kind === '地形'))
+        ? 'skip'
+        : w.flow && replay?.kind === '作业'
+          ? undefined
+          : replay?.key
     const lock = new Set<number>()
     if (w.living && (replay || (px >= 65 && (w.flow || frameU < 1))))
       for (const { e } of hearth.sync(w, livingFocus)) for (const id of cast(e)) lock.add(id)
     const hidden = new Set(lock)
     if (watched !== undefined) lock.add(watched)
     const work = w.living && (w.flow || !replay || replay.kind === '作业')
-    if (work) for (const id of nature.away(w, frameU, lock)) hidden.add(id)
+    if (work && !w.flow?.individual) for (const id of nature.away(w, frameU, lock)) hidden.add(id)
     cities.draw(
       c,
       w,
@@ -719,6 +854,7 @@ export function mount(
       local?.parcel,
       hidden,
       unpaved,
+      frameU,
     )
     travellers.draw(c, w, point, px, width, height, t, active, following)
     if (selectedTile && !local) {
@@ -761,6 +897,41 @@ export function mount(
         reserved,
         lock,
       )
+    const followed = residents.draw(
+      c,
+      w,
+      point,
+      px,
+      width,
+      height,
+      t,
+      frameU,
+      hidden,
+      local?.driver,
+      following,
+    )
+    if (following !== undefined && w.flow?.individual) {
+      const pos = followed ?? currentAt(following)
+      if (pos) {
+        const q = followed ?? point(pos.x, pos.y)
+        const extent = Math.max(10, followed ? followed.size * 10 : px * 0.13)
+        c.beginPath()
+        c.ellipse(q.x, q.y + extent * 0.76, extent * 0.81, extent * 0.28, 0, 0, Math.PI * 2)
+        c.strokeStyle = '#23383e'
+        c.lineWidth = 4
+        c.stroke()
+        c.strokeStyle = '#ffe895'
+        c.lineWidth = 2
+        c.stroke()
+        c.beginPath()
+        c.moveTo(q.x - 6, q.y - extent - 10)
+        c.lineTo(q.x + 6, q.y - extent - 10)
+        c.lineTo(q.x, q.y - extent - 3)
+        c.fillStyle = '#ffe895'
+        c.closePath()
+        c.fill()
+      }
+    }
     hearth.draw(c, w, point, px, width, height, frameU, livingFocus)
     if (keys && canvas.matches(':focus-visible') && !local) {
       const p = cursor()
@@ -785,14 +956,24 @@ export function mount(
     const mission = pointer && !drag ? processes.hit(pointer.x, pointer.y) : undefined
     const live = pointer && !drag && liveHit(pointer.x, pointer.y)
     const ground = pointer && w.flow && !drag && deposits.hit(pointer.x, pointer.y)
-    if (pointer && live) {
+    const walker = pointer && !drag && px >= 18 ? residents.near(pointer.x, pointer.y)[0] : undefined
+    if (pointer && walker) {
+      tooltip(c, pointer, '#ffdf90', walker.p.name + ' #' + walker.p.id, describe(walker.a), '点击跟随')
+    } else if (pointer && live) {
       if (!lockedScene) tooltip(c, pointer, live.hue, live.title, w.flow ? '点击跟看' : '点击重看地图现场')
     } else if (pointer && mission) {
       tooltip(c, pointer, mission.hue, mission.title, mission.info, '点击查看进程')
     } else if (pointer && travelling && px > 30) {
       const trip = w.trips.find((r) => r.id === travelling.trip)
       const p = trip?.people.find((p) => p.id === travelling.person)
-      if (p && trip) tooltip(c, pointer, '#ffd98e', p.name + ' #' + p.id, trip.mode + ' · 点击查看传记')
+      if (p && trip)
+        tooltip(
+          c,
+          pointer,
+          '#ffd98e',
+          p.name + ' #' + p.id,
+          trip.mode + (w.flow?.individual ? ' · 点击跟随' : ' · 点击查看传记'),
+        )
     } else if (pointer && target) {
       const town = w.towns[target.town],
         f = target.focus
@@ -900,7 +1081,7 @@ export function mount(
     autoFocus: false,
     audio: { noAudio: true },
     input: { keyboard: false, mouse: false, touch: false },
-    fps: { limit: 30 },
+    fps: { limit: w.flow?.individual ? 60 : 30 },
   })
   const resize = new ResizeObserver(() => {
     const px = T * zoomLevel(),
@@ -957,6 +1138,7 @@ export function mount(
       else if (['w', 'a', 's', 'd'].includes(k)) {
         lockedScene = false
         operation = null
+        following = undefined
         const stride = e.shiftKey ? 10 : 1
         keys = {
           x: Math.min(w.map.width - 1, Math.max(0, p.x + (Number(k === 'd') - Number(k === 'a')) * stride)),
@@ -990,7 +1172,7 @@ export function mount(
           pointer = null
           wheel = undefined
           drag = null
-          following = undefined
+          if (!w.flow?.individual) following = undefined
           const { x, y, d } = gesture()
           pinch = { f: factor, d, q: geo(x, y) }
           lockedScene = false
@@ -1036,6 +1218,7 @@ export function mount(
       } else {
         pointer = e.pointerType === 'touch' ? null : { x: e.offsetX, y: e.offsetY }
         canvas.style.cursor =
+          (w.flow?.individual && residents.near(e.offsetX, e.offsetY).length) ||
           liveHit(e.offsetX, e.offsetY) ||
           processes.hit(e.offsetX, e.offsetY) ||
           cities.hit(e.offsetX, e.offsetY) ||
@@ -1074,6 +1257,22 @@ export function mount(
       pointer = null
       canvas.style.cursor = 'grab'
       if (click) {
+        if (w.flow?.individual && local?.driver !== undefined) {
+          const other = residents.near(e.offsetX, e.offsetY)[0]
+          if (other && w.towns[local.town].people.alive.some((p) => p.id === other.p.id)) {
+            publish({ ...local, focus: { person: other.p.id }, parcel: undefined })
+            return
+          }
+        }
+        if (w.flow?.individual && local?.driver === undefined && T * zoomLevel() >= 18) {
+          const crowd = residents.near(e.offsetX, e.offsetY, Infinity).map((v) => v.p.id)
+          const mission = processes.personHit(e.offsetX, e.offsetY)
+          const migrant = travellers.hit(e.offsetX, e.offsetY)?.person
+          if (mission !== undefined) crowd.push(mission)
+          if (migrant !== undefined) crowd.push(migrant)
+          if (crowd.length && startFollow(crowd[0], crowd)) return
+          if (following !== undefined) look(null)
+        }
         const live = liveHit(e.offsetX, e.offsetY)
         if (live) {
           feedback?.episode?.(live.target)
@@ -1165,6 +1364,11 @@ export function mount(
     },
     followProcess,
     enter,
+    neighborhood() {
+      const town = w.towns[0]
+      enter(town.id)
+      center({ x: town.x, y: town.y + 0.22 }, Math.min(100, Math.max(49, Math.min(width, height) / 10.6)))
+    },
     look,
     possess,
     locate,

@@ -1,3 +1,4 @@
+import { travelPhase, walkingCursor } from './travelMotion'
 import type { World } from '../core/types'
 export type Trip = World['trips'][number]
 export type XY = { x: number; y: number }
@@ -22,7 +23,9 @@ export function atStep(route: XY[], step: number) {
 
 export function timing() {
   const history = new Map<number, { previous: number; cursor: number; time: number }>()
-  return (paths: Itinerary[], now: number) => {
+  return (paths: Itinerary[], now: number, w?: World) => {
+    if (w?.flow?.individual)
+      return paths.map((path) => ({ ...path, step: walkingCursor(w, path.trip, travelPhase(w, now)) }))
     for (const key of history.keys()) if (!paths.some((p) => p.trip.id === key)) history.delete(key)
     return paths.map((path) => {
       const { cursor, id } = path.trip
