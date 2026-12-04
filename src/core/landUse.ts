@@ -11,6 +11,8 @@ export type LandUse = {
   kind: '伐木' | '采矿' | '捕鱼' | '狩猎' | '海贸' | '补给' | '采集' | '陆运'
   phase?: '出发' | '运回' | '入库'
   cargo?: { good: '木材' | '矿石' | '煤炭' | '粮食'; amount: number }[]
+  /** Named carriers and their individual shares of the manifest (2.6). */
+  crew?: { person: number; cargo: NonNullable<LandUse['cargo']> }[]
   person?: number
   trip?: number
   event?: number
@@ -188,14 +190,19 @@ function add(w: World, t: Town, work: Work, by?: Person) {
 export function workers(w: World, t: Town) {
   const busy = deployed(w, t.id),
     city = w.industry?.cities[t.id]
-  for (const x of w.landUse ?? []) if (x.person) busy.add(x.person)
+  for (const x of w.landUse ?? []) {
+    if (x.person) busy.add(x.person)
+    for (const member of x.crew ?? []) busy.add(member.person)
+  }
   if (city?.project?.builder) busy.add(city.project.builder)
   if (city?.orders.length) busy.add(city.orders.at(-1)!.worker.id)
   // City construction usually hires the first producer. Prefer other workers.
+  const next: Partial<Record<Job, number>> = {}
   return (job: Job) => {
-    for (let i = t.people.alive.length - 1; i >= 0; i--) {
+    for (let i = next[job] ?? t.people.alive.length - 1; i >= 0; i--) {
       const p = t.people.alive[i]
       if (p.job === job && p.age >= 64 && !busy.has(p.id) && effort(p) > 0) {
+        if (w.flow?.individual) next[job] = i - 1
         busy.add(p.id)
         return p
       }

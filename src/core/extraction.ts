@@ -72,7 +72,7 @@ export function planGather(w: World, t: Town, loads: number, automated: boolean,
     dock?: number,
   ) {
     const amount = kind === '狩猎' ? sum(cargo) / 3 : sum(cargo)
-    const who = by ? by.job + '代表 ' + by.name + ' #' + by.id : '制造机体'
+    const who = by ? (w.flow?.individual ? by.name : by.job + '代表 ' + by.name) + ' #' + by.id : '制造机体'
     ;(w.landUse ??= []).push({
       id: t.id + ':' + kind + ':城',
       kind,
@@ -114,25 +114,73 @@ export function planGather(w: World, t: Town, loads: number, automated: boolean,
       if (p || automated) schedule('采矿', trace(opts.parent, found.tile), found.cargo, '份矿产', p)
     }
   }
-  if (!sites.port) return 0
-  syncFish(w, t, opts.sea[0])
-  if (!g || space < 1 || t.weather === '暴雨') return 0
-  const p = worker('采集')
-  if (!p) return 0
-  const labor = Math.min(g, effort(p) / 100)
-  const requested = Math.min(space, Math.ceil(labor * (w.tick % 4 === 3 ? 2 : 3)))
-  const found = choose(w, opts.sea, [item('粮食', requested)])
-  if (!found) return 0
-  syncFish(w, t, found.tile)
-  schedule(
-    '捕鱼',
-    sites.port.approach.concat(trace(opts.wave, found.tile)),
-    found.cargo,
-    '份粮',
-    p,
-    sites.port.approach.at(-1),
+  const n = fish()
+  if (w.flow?.individual) assignCarriers(w, t, worker)
+  return n
+
+  function fish() {
+    if (!sites.port || !opts) return 0
+    syncFish(w, t, opts.sea[0])
+    if (!g || space < 1 || t.weather === '暴雨') return 0
+    const p = worker('采集')
+    if (!p) return 0
+    const labor = Math.min(g, effort(p) / 100)
+    const requested = Math.min(space, Math.ceil(labor * (w.tick % 4 === 3 ? 2 : 3)))
+    const found = choose(w, opts.sea, [item('粮食', requested)])
+    if (!found) return 0
+    syncFish(w, t, found.tile)
+    schedule(
+      '捕鱼',
+      sites.port.approach.concat(trace(opts.wave, found.tile)),
+      found.cargo,
+      '份粮',
+      p,
+      sites.port.approach.at(-1),
+    )
+    return labor
+  }
+}
+
+// First secure at least one worker per scheduled site, then share remaining
+// workers fairly. The crew's cargo IS the city manifest split into shares.
+// Neither harvest nor deposit is multiplied by the number of participants.
+function assignCarriers(w: World, t: Town, worker: ReturnType<typeof workers>) {
+  const trips = (w.landUse ?? []).filter(
+    (x) => x.person !== undefined && x.town === t.id && x.phase === '出发' && x.cargo,
   )
-  return labor
+  for (const x of trips) x.crew = [{ person: x.person!, cargo: [] }]
+  if (!trips.length) return
+  const queue = Array.from(trips)
+  // Cycling the first task prevents the smallest party always being last.
+  queue.push(...queue.splice(0, (w.tick - 1) % queue.length))
+  while (queue.length) {
+    const x = queue.shift()!
+    if (x.crew!.length >= sum(x.cargo!)) continue
+    const p = worker(x.kind === '采矿' ? '生产' : '采集')
+    if (!p) continue
+    x.crew!.push({ person: p.id, cargo: [] })
+    queue.push(x)
+  }
+  for (const x of trips) {
+    shares(x)
+    x.detail = x.crew!.length + ' 人出发，计划带回' + manifest(x.cargo!) + '。'
+  }
+}
+
+function shares(x: LandUse) {
+  const crew = x.crew
+  if (!crew?.length) return
+  for (const m of crew) m.cargo = []
+  let next = 0
+  for (const { good, amount } of x.cargo!) {
+    const each = Math.floor(amount / crew.length)
+    const rest = amount % crew.length
+    for (let i = 0; i < crew.length; ++i) {
+      const n = each + Number(i < rest)
+      if (n) crew[(i + next) % crew.length].cargo.push(item(good, n))
+    }
+    next = (next + rest) % crew.length
+  }
 }
 
 export function collect(w: World) {
@@ -143,10 +191,17 @@ export function collect(w: World) {
       e = t.eco,
       f = e.nature.flow
     x.phase = '运回'
+    if (x.crew) {
+      // Never collect in the name of a missing resident. Redistribute the
+      // actual pickup among the workers who made it to the site.
+      const here = new Set(t.people.alive.map((p) => p.id))
+      x.crew = x.crew.filter((m) => here.has(m.person))
+      if (x.crew.length) x.person = x.crew[0].person
+    }
     if (x.person !== undefined && !t.people.alive.some((p) => p.id === x.person)) {
       x.cargo = []
       x.amount = 0
-      x.detail += '代表已离开名册，停止作业。'
+      x.detail += x.crew ? '居民已离开，停止作业。' : '代表已离开名册，停止作业。'
       continue
     }
     for (const c of x.cargo) {
@@ -174,6 +229,7 @@ export function collect(w: World) {
       }
       if (x.kind === '捕鱼') syncFish(w, t, x.tile, n)
     }
+    shares(x)
     x.amount = x.kind === '狩猎' ? sum(x.cargo) / 3 : sum(x.cargo)
     x.detail += '第 8 刻' + (x.amount ? '装载' + manifest(x.cargo) + '。' : '无收获，空手返回。')
   }

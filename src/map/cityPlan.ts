@@ -2,11 +2,12 @@ import type { Town, World } from '../core/types'
 import type { XY } from './travel'
 import { rng } from './draw'
 import type { Building } from '../core/industry'
+import { courtyards } from './homes'
 
 // Geometry is in continent tiles relative to the town, centered at (0,0).
 export const cityRadius = (t: Town) => (t.pop < 140 ? 5.5 : t.pop < 360 ? 6.25 : t.pop < 1100 ? 7.4 : 8.85)
 export const cityZoom = (t: Town) => (t.pop > 5000 ? 250 : t.pop < 360 ? 100 : t.pop < 1100 ? 125 : 175)
-const spacing = (t: Town) =>
+export const spacing = (t: Town) =>
   t.pop < 140
     ? 0.32
     : t.pop < 360
@@ -115,7 +116,9 @@ function streets(w: World, t: Town) {
       hy: kind === '道路' ? 0.19 : 0.213,
     })
   }
-  const y = b?.road.length ? parcelPos(b.road[0]).y : 0
+  const mainParcel =
+    b?.road[0] ?? (w.flow?.individual ? construction.find((v) => v.type === '道路')?.tile : undefined)
+  const y = mainParcel === undefined ? 0 : parcelPos(mainParcel).y
   const west = pos(-1.83 * flip, y),
     east = pos(1.83 * flip, y)
   link(west, pos(0, y), 0.24)
@@ -130,8 +133,21 @@ function streets(w: World, t: Town) {
   link(hubs[14], pos(0.6, y))
   const north = [0, 2, 4, 3, 1]
   north.slice(1).forEach((j, i) => link(hubs[j], hubs[north[i]], 0.14))
+  const homes = w.flow?.individual ? courtyards(w.seed, t.name) : []
+  for (const a of homes) {
+    lots.push({ ...a, site: 6, hx: 0.32, hy: 0.3 })
+    const door = pos(a.x, a.y + 0.49)
+    link(
+      door,
+      hubs.reduce((u, v) => (squared(u, door) < squared(v, door) ? u : v)),
+      0.15,
+    )
+    link(pos(door.x - 0.48, door.y), pos(door.x + 0.48, door.y), 0.2)
+  }
   // Extra gardens and residential courtyards. Only the 63 surveyed plots own a parcel ID.
   function vacant(a: XY, space: number) {
+    if (homes.some((b) => Math.abs(a.x - b.x) < 0.55 + space && Math.abs(a.y - b.y - 0.55) < 0.3 + space))
+      return false
     return !lots.some((r) => Math.abs(r.x - a.x) < r.hx + space && Math.abs(r.y - a.y) < r.hy + space)
   }
   const enter: XY[] = []
@@ -190,7 +206,7 @@ function streets(w: World, t: Town) {
     if (vacant(pt, 0.21) && !paths.some((v) => touches(pt, v, 0.15)))
       lots.push({ ...pt, site: 12, hx: 0.153, hy: 0.21, tree: true })
   }
-  return { R, terrain, paved, hubs, paths, lots }
+  return { R, terrain, paved, hubs, paths, lots, homes }
 }
 
 function grid(plan: ReturnType<typeof streets>, d: number, block: number) {
@@ -215,7 +231,9 @@ function grid(plan: ReturnType<typeof streets>, d: number, block: number) {
     if (x * x + y * y < (R - 0.22) ** 2 && (!water(terrain(x, y)) || paved(x, y))) allowed[i] = 1
   })
   for (const lot of lots) {
-    if (lot.kind === '道路' && lot.parcel !== block && !lot.pending) continue
+    // A surveyed road retains a pedestrian lane while being paved. Opening
+    // it to freight must not reroute all pedestrians partway through a walk.
+    if (lot.kind === '道路' && lot.parcel !== block && (!lot.pending || plan.homes.length)) continue
     const v = near(pos(lot.x - lot.hx - 1.1 * d, lot.y - lot.hy - 1.1 * d))
     const u = near(pos(lot.x + lot.hx + 1.1 * d, lot.y + lot.hy + 1.1 * d))
     for (let y = Math.floor(v / cols); y <= Math.floor(u / cols); y++)
