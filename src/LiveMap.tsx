@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Clapperboard, Pause, Play, RotateCcw, X } from 'lucide-react'
 import type { World } from './core/types'
 import type { mount } from './map'
-import { episodes, category, type Episode } from './episodes'
+import { previewPayments } from './client'
+import { episodes, category, attachPayments, missingReceipts, type Episode } from './episodes'
 import './live.css'
 type MapView = ReturnType<typeof mount>
 type Props = {
@@ -21,11 +22,58 @@ export function LiveMap(p: Props) {
     [filter, set] = useState('全部'),
     [query, search] = useState(''),
     [limit, more] = useState(12)
+  const request = useRef<AbortController | null>(null)
+  const [progress, update] = useState<number>(),
+    [error, report] = useState<string>()
+  useEffect(() => {
+    update(undefined)
+    report(undefined)
+    return () => {
+      request.current?.abort()
+      request.current = null
+    }
+  }, [opened, p.w])
+  async function expandPayments() {
+    if (request.current) {
+      request.current.abort()
+      request.current = null
+      update(undefined)
+      return
+    }
+    const ctl = new AbortController()
+    request.current = ctl
+    update(0)
+    report(undefined)
+    try {
+      const list = await previewPayments(p.w, ctl.signal, (n) => {
+        if (!ctl.signal.aborted) update(n)
+      })
+      if (!ctl.signal.aborted) attachPayments(p.w, list)
+    } catch (err) {
+      if (!ctl.signal.aborted) report(String(err))
+    } finally {
+      if (request.current === ctl) {
+        request.current = null
+        update(undefined)
+      }
+    }
+  }
   const rows = opened ? episodes(p.w) : []
   const found = rows.filter(
     (e) =>
       (filter === '全部' || category(e) === filter) &&
-      (!query || [p.w.towns[e.town].name, e.title, e.detail, ...e.participants].join(' ').includes(query)),
+      (!query ||
+        [
+          p.w.towns[e.town].name,
+          e.title,
+          e.detail,
+          e.kind === '作业' && e.data.person
+            ? p.w.towns[e.town].people.alive.find((x) => x.id === e.data.person)?.name
+            : '',
+          ...e.participants,
+        ]
+          .join(' ')
+          .includes(query)),
   )
   const close = () => popup.current?.hidePopover()
   return (
@@ -99,6 +147,15 @@ export function LiveMap(p: Props) {
                 本季大陆记录 {p.w.life?.totals.slice(0, 16).reduce((s, x) => s + x.payments, 0) ?? 0} 笔 ·
                 可重看 {rows.filter((e) => e.kind === '收付').length} 笔
               </small>
+            )}
+            {(filter === '收付' || (query && filter === '全部')) && missingReceipts(p.w) && (
+              <div>
+                <button onClick={expandPayments}>
+                  {progress === undefined ? '补齐本季收付' : '取消查询 · ' + progress + '%'}
+                </button>
+                <small> 重演至本季，仅查大陆内交易。</small>
+                {error && <p role="alert">{error}</p>}
+              </div>
             )}
             <div key={filter + query} className="liveRows">
               {found.slice(0, limit).map((e) => (

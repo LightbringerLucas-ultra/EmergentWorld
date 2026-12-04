@@ -479,7 +479,7 @@ export function mount(
     }
   }
   function update(world: World, id: number | null, tile: [number, number] | null = null) {
-    if (world.tick !== w.tick || w.seed !== world.seed) {
+    if (world.tick !== w.tick || w.seed !== world.seed || (w !== world && replay?.key.startsWith('extra'))) {
       replay = replay?.kind === '地形' ? episodes(world).find((a) => a.key === replay?.key) : undefined
       if (!replay) lockedScene = false
       duration = pace

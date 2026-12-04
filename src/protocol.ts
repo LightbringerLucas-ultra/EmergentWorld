@@ -4,7 +4,9 @@ import type { Poll } from './core/referendum'
 import type { recipe } from './core/rules'
 import type { Biography } from './core/biography'
 import type { Career } from './core/people'
+import type { Payment } from './core/lifeEvents'
 export type Preview =
+  | { type: 'payments'; data: ReturnType<typeof recipe> }
   | { type: 'career'; data: ReturnType<typeof recipe>; person: number }
   | { type: 'life'; data: ReturnType<typeof recipe>; person: number }
   | { type: 'ballots'; data: ReturnType<typeof recipe>; poll: Poll }
@@ -47,5 +49,6 @@ export type Reply = { id: number } & (
   | { type: 'life'; bio: Biography }
   | { type: 'career'; career: Career }
   | { type: 'ballots'; poll: Poll }
+  | { type: 'payments'; payments: Payment[] }
   | { type: 'error'; message: string }
 )

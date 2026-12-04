@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { create, step, intervene, replay, type World } from './index'
-import { encode, defaults } from './rules'
+import { encode, defaults, recipe } from './rules'
 import { transfer, sumGold, sumMoney } from './household'
-import { paymentLimits, beginLife, type Account } from './lifeEvents'
+import { paymentLimits, beginLife, capturePayments, type Account } from './lifeEvents'
 import { packSeason, seasonStart, unpackSeason } from '../delta'
 const start = () => create('AURORA-01', { ...defaults, living: true })
 function balances(w: World) {
@@ -30,10 +30,10 @@ function balances(w: World) {
 }
 // Reconcile the signed transaction records independently for every account.
 // Balances here are checks only; the simulator never generates events this way.
-function reconcile(w: World, before: Map<string, number>) {
+function reconcile(w: World, before: Map<string, number>, rows = w.life!.payments) {
   const log = w.life!
-  if (log.totals.reduce((n, q) => n + q.payments, 0) > log.payments.length) return false
-  for (const q of log.payments) {
+  if (log.totals.reduce((n, q) => n + q.payments, 0) !== rows.length) return false
+  for (const q of rows) {
     if (!Number.isSafeInteger(q.amount) || q.amount <= 0) throw Error('非法金额')
     const from = q.unit + q.from.kind + q.from.id,
       to = q.unit + q.to.kind + q.to.id
@@ -48,6 +48,56 @@ function reconcile(w: World, before: Map<string, number>) {
   return true
 }
 describe('现场人口与资金凭据', () => {
+  it('万人开局第0季与第4季补回全部凭据，包括同季玩家赠款，逐户对账且世界存档不变', () => {
+    const w = create('AURORA-01', { ...defaults, living: true, start: 10000, limit: 10000 })
+    let before = new Map<string, number>()
+    for (const town of w.towns) {
+      before.set('铜公账' + town.id, 640 * town.pop)
+      before.set('金国库' + town.id, town.eco.cash)
+    }
+    function verify() {
+      const original = encode(w)
+      const data = structuredClone(recipe(w))
+      const recovered = capturePayments(data.tick, () => {
+        const copy = replay(data, data.tick)
+        expect(encode(copy).digest).toEqual(original.digest)
+        return copy
+      })
+      expect(recovered.length).toBeGreaterThan(2000)
+      const rows = w.life!.payments.concat(recovered)
+      expect(rows.length).toBe(w.life!.totals.reduce((n, v) => n + v.payments, 0))
+      expect(reconcile(w, before, rows)).toBe(true)
+      expect(encode(w)).toEqual(original)
+      return recovered
+    }
+    const adults = w.towns[0].people.alive.filter((p) => p.age >= 64 && p.wealth >= 5)
+    const recipient = adults[100]
+    for (const p of adults.slice(0, 100))
+      intervene(w, { power: '相助', town: 0, person: p.id, target: recipient.id })
+    const gifts = verify().filter((q) => q.from.kind === '居民' && q.to.id === recipient.id)
+    expect(gifts.length).toBe(100 - paymentLimits[2])
+    for (let i = 0; i < 3; i++) step(w)
+    before = balances(w)
+    step(w)
+    verify()
+  }, 30000)
+  it('异常退出内层重演后继续收集外层溢出，不受其它季节或旧档影响', () => {
+    const demo = () => create('NESTED', { ...defaults, living: true, start: 1000 })
+    const expected = capturePayments(0, demo)
+    expect(expected.length).toBeGreaterThan(0)
+    const outer = capturePayments(0, () => {
+      expect(() =>
+        capturePayments(0, () => {
+          demo()
+          throw Error('interrupt')
+        }),
+      ).toThrow('interrupt')
+      expect(() => capturePayments(0, () => create())).toThrow('没有现场')
+      return demo()
+    })
+    expect(outer).toEqual(expected)
+    expect(capturePayments(0, start)).toEqual([])
+  })
   it('真实逐笔收付可核对所有钱包、公库、企业、银行、旅团和星贸托管余额', () => {
     const w = start(),
       reasons = new Set<string>()

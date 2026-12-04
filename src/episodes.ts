@@ -13,6 +13,17 @@ export function cast(e: Episode): number[] {
   if (e.kind === '离世') return [e.data.person.id, ...e.data.kin.slice(0, 2).map((p) => p.id)]
   return e.participants
 }
+// Extra receipts belong to this exact snapshot. Do not write them into the
+// world, its checksum, or a later branch.
+const extra = new WeakMap<World, Payment[]>()
+export function attachPayments(w: World, rows: Payment[]) {
+  extra.set(w, rows)
+  memo.delete(w)
+}
+export function missingReceipts(w: World) {
+  if (extra.has(w) || !w.life) return false
+  return w.life.totals.slice(0, 16).some((t) => t.payments > t.kept.reduce((a, b) => a + b, 0))
+}
 const memo = new WeakMap<World, { tick: number; n: number; rows: Episode[] }>()
 export function episodes(w: World): Episode[] {
   if (!w.living) return []
@@ -93,11 +104,12 @@ export function episodes(w: World): Episode[] {
         data: d,
         participants: [d.person.id, ...d.kin.map((x) => x.id)],
       })
-    l.payments.forEach((d, i) => {
+    const receipts = extra.has(w) ? l.payments.concat(extra.get(w)!) : l.payments
+    receipts.forEach((d, i) => {
       if (!w.towns[d.from.town] || !w.towns[d.to.town]) return
       add({
         kind: '收付',
-        key: 'money' + w.tick + '-' + i,
+        key: (i >= l.payments.length ? 'extra' + w.nextId + '-' : 'money') + w.tick + '-' + i,
         title: d.reason + ' · ' + d.amount + ' ' + d.unit,
         detail: d.from.name + ' → ' + d.to.name + '，实付 ' + d.amount + ' ' + d.unit + '。',
         town: d.from.town,

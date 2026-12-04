@@ -142,6 +142,35 @@ export function fund(t: Town, kind: Exclude<Account['kind'], '居民'>, id = t.i
   }
 }
 const wallet = (t: Town, p: Person): Account => ({ town: t.id, id: p.id, name: p.name, kind: '居民' })
+// Scoped to one synchronous simulation in the disposable preview Worker.
+// This is never attached to World or used by encode / season deltas.
+let overflow: { tick: number; payments: Payment[] } | undefined
+export function capturePayments(tick: number, run: () => World): Payment[] {
+  const previous = overflow
+  const payments: Payment[] = []
+  overflow = { tick, payments }
+  try {
+    const w = run()
+    const log = w.life
+    if (!w.living || w.tick !== tick || log?.tick !== tick) throw Error('这季没有现场收付记录')
+    // Check full gross totals for each mainland payer before excluding
+    // cross-planet transfers from the map. Retained rows are not returned.
+    const due = log.totals.slice(0, 16).map(({ payments, copper, gold }) => ({ payments, copper, gold }))
+    for (const rows of [log.payments, payments]) {
+      for (const q of rows) {
+        const left = due[q.from.town]
+        if (!left) continue
+        left.payments--
+        if (q.unit === '铜') left.copper -= q.amount
+        else left.gold -= q.amount
+      }
+    }
+    if (due.some((x) => x.payments || x.copper || x.gold)) throw Error('重演凭据与当季收付总账不符')
+    return payments.filter((q) => q.to.town < 16)
+  } finally {
+    overflow = previous
+  }
+}
 function capture(w: World, town: number, amount: number, unit: Payment['unit'], group: number) {
   if (!w.living || !amount) return
   const life = beginLife(w)!,
@@ -149,7 +178,8 @@ function capture(w: World, town: number, amount: number, unit: Payment['unit'], 
   total.payments++
   if (unit === '铜') total.copper += amount
   else total.gold += amount
-  if (total.kept[group] >= paymentLimits[group]) return
+  if (total.kept[group] >= paymentLimits[group])
+    return overflow && w.tick === overflow.tick && town < 16 ? overflow : undefined
   total.kept[group]++
   return life
 }

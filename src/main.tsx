@@ -335,6 +335,7 @@ function App() {
     const key = (e: KeyboardEvent) => {
       if (
         e.defaultPrevented ||
+        document.querySelector('.livePopup:popover-open') ||
         (e.code === 'Space' && e.target instanceof Element && e.target.closest('button, summary')) ||
         e.target instanceof HTMLSelectElement ||
         e.target instanceof HTMLInputElement ||

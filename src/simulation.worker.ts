@@ -1,6 +1,7 @@
 import { shifting } from './core/earth'
 import { traceLife } from './core/biography'
 import { traceCareer } from './core/career'
+import { capturePayments } from './core/lifeEvents'
 import { watch, change } from './core/watch'
 import { create, step, replay, intervene, resumeLocal, type World } from './core'
 import { packSeason, seasonStart } from './delta'
@@ -16,6 +17,17 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
   const previous = world
   try {
     switch (command.type) {
+      case 'payments': {
+        const file = command.data
+        const payments = capturePayments(file.tick, () => {
+          const result = replay(file, file.tick, progress)
+          if (result.rng !== file.check[0] || result.nextId !== file.check[1])
+            throw Error('重演结果与当前进度不符')
+          return result
+        })
+        send({ id, type: 'payments', payments })
+        return
+      }
       case 'career':
         send({ id, type: 'career', career: traceCareer(command.data, command.person, progress) })
         return
