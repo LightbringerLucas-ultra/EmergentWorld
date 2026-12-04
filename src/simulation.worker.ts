@@ -3,7 +3,7 @@ import { traceLife } from './core/biography'
 import { traceCareer } from './core/career'
 import { capturePayments } from './core/lifeEvents'
 import { watch, change } from './core/watch'
-import { create, step, replay, intervene, resumeLocal, type World } from './core'
+import { advancePhase, create, step, replay, intervene, resumeLocal, type World } from './core'
 import { packSeason, seasonStart } from './delta'
 import { recipe, maxTick, brushes } from './core/rules'
 import type { Request, Reply } from './protocol'
@@ -45,7 +45,27 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
       }
       case 'create':
         world = create(command.seed, command.setup)
+        if (world.flow) advancePhase(world, 0)
         break
+      case 'pulse': {
+        if (!world?.flow) throw Error('此世界未启用连续模拟')
+        const f = world.flow,
+          oldMap = world.map,
+          before = world.nextId,
+          p = f.phase === 24 ? 0 : f.phase + 1,
+          silent =
+            p > 0 && p !== 8 && p !== 12 && (p < 16 || p > 20) && p !== 22 && p !== 24 && !f.depot.length
+        advancePhase(world, p)
+        if (p === 24 && world.tick < maxTick) advancePhase(world, 0)
+        if (world.map !== oldMap) break
+        if (silent && world.nextId === before)
+          send({ id, type: 'beat', phase: f.phase, shipments: f.shipments })
+        else {
+          const { map, ...state } = world
+          send({ id, type: 'update', state })
+        }
+        return
+      }
       case 'restore': {
         let saved: World | undefined
         if (command.snapshot) {
@@ -83,7 +103,14 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
         const checkpoint = recipe(world)
         try {
           const oldMap = world.map
-          if (seasonDelta && !shifting(world) && !command.until && n === 1 && world.setup.limit >= 1000) {
+          if (
+            seasonDelta &&
+            !world.flow &&
+            !shifting(world) &&
+            !command.until &&
+            n === 1 &&
+            world.setup.limit >= 1000
+          ) {
             const start = seasonStart(world)
             step(world)
             const delta = packSeason(world, start)

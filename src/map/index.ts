@@ -24,7 +24,9 @@ import { places } from './grounds'
 export type StreetState = { town: number; focus: Focus; driver?: number; parcel?: number; hint?: string }
 export type { Layer } from './markers'
 
-import { cast, episodes, type Episode } from '../episodes'
+import { resourceScene } from './resourceScene'
+import { worldClock } from './worldClock'
+import { cast, episodes, workKey, type Episode } from '../episodes'
 import { earthScene } from './earthScene'
 import { hearthScene } from './hearthScene'
 import { natureScene } from './natureScene'
@@ -60,6 +62,9 @@ export function mount(
     pausedAt: number | undefined,
     frameU = 0,
     manual = false
+  const stream = worldClock(),
+    deposits = resourceScene()
+  stream.sync(w)
   function replayClock() {
     const still = reduced.matches && !manual
     return {
@@ -96,7 +101,7 @@ export function mount(
     began = performance.now()
     pausedAt = undefined
     if (!e) return
-    frameU = replayClock().progress
+    frameU = w.flow ? stream.position(w) : replayClock().progress
     operation = null
     wheel = undefined
     pointer = keys = null
@@ -109,8 +114,8 @@ export function mount(
     if (!w.living || local?.driver !== undefined) return
     const life = hearth.hit(x, y)
     if (life) return life
-    const a = (!replay || replay.kind === '作业') && nature.hit(x, y)
-    if (a) return { ...a, target: 'work' + w.tick + '-' + a.target }
+    const a = (w.flow || !replay || replay.kind === '作业') && nature.hit(x, y)
+    if (a) return { ...a, target: workKey(w, a.target) }
     if (w.earth && earth.hit(x, y, zoomLevel() * T))
       return { target: 'earth' + w.earth.id, hue: '#fbe295', title: w.earth.power, info: '地貌变化' }
   }
@@ -421,7 +426,12 @@ export function mount(
   }
   let frameTime = 0
   function camera() {
-    frameTime = reduced.matches ? 0 : performance.now() / 1000
+    frameU = w.flow ? stream.position(w) : replayClock().progress
+    frameTime = w.flow
+      ? 1 + ((w.tick - 1) * 24 + frameU) * 0.65
+      : reduced.matches
+        ? 0
+        : performance.now() / 1000
     if (wheel) {
       const { x, y, f, stamp } = wheel,
         now = performance.now()
@@ -436,7 +446,6 @@ export function mount(
       sentFactor = factor
       feedback?.zoom(Math.log(factor) / Math.log(limit()), factor, px)
     }
-    frameU = replayClock().progress
     if (lockedScene && replay && !drag) {
       const match = destinationOf(replay)
       if (match) center(match.point)
@@ -479,7 +488,15 @@ export function mount(
     }
   }
   function update(world: World, id: number | null, tile: [number, number] | null = null) {
-    if (world.tick !== w.tick || w.seed !== world.seed || (w !== world && replay?.key.startsWith('extra'))) {
+    stream.sync(world)
+    if (world.flow && replay && world !== w) {
+      replay = episodes(world).find((e) => e.key === replay?.key)
+      if (!replay) lockedScene = false
+    }
+    if (
+      !world.flow &&
+      (world.tick !== w.tick || w.seed !== world.seed || (w !== world && replay?.key.startsWith('extra')))
+    ) {
       replay = replay?.kind === '地形' ? episodes(world).find((a) => a.key === replay?.key) : undefined
       if (!replay) lockedScene = false
       duration = pace
@@ -567,9 +584,49 @@ export function mount(
     })
     c.restore()
   }
+  // Keep a stable frame while paused. UI navigation invalidates it; the
+  // terrain baker must finish before any frame can be pinned.
+  const still = document.createElement('canvas')
+  let holdKey = '',
+    holdWorld: World | undefined
   function paint() {
     if (stopped) return
     const c = game.canvas.getContext('2d')!
+    const pin =
+      w.flow && stream.paused() && !wheel && !drag && !(replay?.kind === '地形' && frameU < 5)
+        ? JSON.stringify([
+            cx,
+            cy,
+            width,
+            height,
+            factor,
+            layer,
+            selected,
+            selectedTile,
+            pointer,
+            keys,
+            local,
+            operation,
+            active,
+            pinned,
+            following,
+            lockedScene,
+            replay?.key,
+            frameU,
+            canvas.matches(':focus-visible'),
+          ])
+        : ''
+    if (pin && pin === holdKey && holdWorld === w) {
+      c.save()
+      c.resetTransform()
+      c.globalAlpha = 1
+      c.globalCompositeOperation = 'copy'
+      c.drawImage(still, 0, 0)
+      c.restore()
+      return
+    }
+    holdKey = ''
+    holdWorld = undefined
     const t = frameTime,
       z = zoomLevel()
     c.save()
@@ -589,6 +646,7 @@ export function mount(
     const unpaved = replay?.kind === '地形'
     const natural = unpaved ? { ...w, towns: [] } : w
     terrain.draw(c, natural, point, px, width, height, t)
+    deposits.draw(c, w, point, px, width, height)
     earth.draw(
       c,
       natural,
@@ -596,7 +654,7 @@ export function mount(
       px,
       width,
       height,
-      replay && replay.kind !== '地形' ? 1 : frameU,
+      w.flow ? Math.min(1, frameU / 5) : replay && replay.kind !== '地形' ? 1 : frameU,
       replay?.kind === '地形',
     )
     c.restore()
@@ -638,13 +696,14 @@ export function mount(
     } else pins = []
     const watched =
       local?.driver ?? (local?.focus && 'person' in local.focus ? local.focus.person : undefined)
-    const livingFocus = watched !== undefined ? 'skip' : replay?.key
+    const livingFocus =
+      watched !== undefined ? 'skip' : w.flow && replay?.kind === '作业' ? undefined : replay?.key
     const lock = new Set<number>()
-    if (w.living && (replay || (px >= 65 && frameU < 1)))
+    if (w.living && (replay || (px >= 65 && (w.flow || frameU < 1))))
       for (const { e } of hearth.sync(w, livingFocus)) for (const id of cast(e)) lock.add(id)
     const hidden = new Set(lock)
     if (watched !== undefined) lock.add(watched)
-    const work = w.living && (!replay || replay.kind === '作业')
+    const work = w.living && (w.flow || !replay || replay.kind === '作业')
     if (work) for (const id of nature.away(w, frameU, lock)) hidden.add(id)
     cities.draw(
       c,
@@ -725,8 +784,9 @@ export function mount(
     const travelling = pointer && !drag ? travellers.hit(pointer.x, pointer.y) : undefined
     const mission = pointer && !drag ? processes.hit(pointer.x, pointer.y) : undefined
     const live = pointer && !drag && liveHit(pointer.x, pointer.y)
+    const ground = pointer && w.flow && !drag && deposits.hit(pointer.x, pointer.y)
     if (pointer && live) {
-      if (!lockedScene) tooltip(c, pointer, live.hue, live.title, '点击重看地图现场')
+      if (!lockedScene) tooltip(c, pointer, live.hue, live.title, w.flow ? '点击跟看' : '点击重看地图现场')
     } else if (pointer && mission) {
       tooltip(c, pointer, mission.hue, mission.title, mission.info, '点击查看进程')
     } else if (pointer && travelling && px > 30) {
@@ -774,6 +834,8 @@ export function mount(
         text,
         ...(move.leaderName ? ['带队 ' + move.leaderName] : []),
       )
+    } else if (ground && pointer && !lockedScene) {
+      tooltip(c, pointer, ground.hue, ground.title, ground.info)
     } else if (areas && pointer && !drag) {
       const at = geo(pointer.x, pointer.y),
         i = Math.round(at.x),
@@ -786,6 +848,17 @@ export function mount(
       }
     }
     c.restore()
+    if (pin && terrain.settled()) {
+      if (still.width !== canvas.width || still.height !== canvas.height) {
+        still.width = canvas.width
+        still.height = canvas.height
+      }
+      const f = still.getContext('2d')!
+      f.globalCompositeOperation = 'copy'
+      f.drawImage(canvas, 0, 0)
+      holdWorld = w
+      holdKey = pin
+    }
   }
   const canvas = document.createElement('canvas')
   canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;cursor:grab'
@@ -1082,9 +1155,10 @@ export function mount(
   return {
     replayEpisode,
     replayClock,
-    phase(id: string, p: number) {
-      return nature.phase(w, id, p)
+    phase(id: string, p: number, live = w) {
+      return nature.phase(live, id, p)
     },
+    stream,
     episodeSeek,
     pace(ms: number) {
       pace = ms
@@ -1125,6 +1199,7 @@ export function mount(
     reset,
     destroy() {
       stopped = true
+      deposits.clear()
       earth.clear()
       terrain.clear()
       cities.clear()

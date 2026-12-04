@@ -2,7 +2,8 @@ import { detailStrength, details } from './cityCostume'
 import { personSprite } from './resident'
 import { pen, type C } from './draw'
 import { type Activity, type ActionFrame } from './natureTrace'
-import { cargo, ink } from './natureGoods'
+import { ink } from './natureGoods'
+import { loadArt, wagon } from './natureFreight'
 import { tool } from './natureLand'
 import { skiff, raft } from './natureSea'
 
@@ -16,7 +17,7 @@ function barrow(c: C, a: Activity, f: ActionFrame) {
   r('#f1b861', -34, -4, 29, 3)
   c.save()
   c.translate(-20, -8)
-  cargo(c, a.log.kind, a.hue, a.log.amount)
+  loadArt(c, a)
   c.restore()
   for (const i of [-29, -13]) r('#ffce88', i, -6, 2, 10)
   for (const x of [-30, -12]) {
@@ -38,7 +39,8 @@ export function worker(c: C, a: Activity, f: ActionFrame, px: number, showPerson
   if (flip) c.scale(-1, 1)
   if (!ship && a.river[Math.round(f.step)]) raft(c, f.p)
   if (ship) skiff(c, a, f, false)
-  else if (f.loaded) barrow(c, a, f)
+  else if (a.shipment) wagon(c, a, f.step)
+  else if (f.loaded && !f.harvesting) barrow(c, a, f)
   const p = showPerson ? a.representative : undefined
   if (p) {
     const s = ship ? 1.45 : 1.94

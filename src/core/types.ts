@@ -46,6 +46,7 @@ export type Job = '采集' | '生产' | '研究' | '贸易' | '守护'
 export type Labor = Record<Job, number> // effective worker counts
 export type Power =
   | '启用进程'
+  | '启用连续世界'
   | '启用现场'
   | '结盟'
   | '解盟'
@@ -95,6 +96,7 @@ export type Action = {
   species?: '人类' | '森灵'
 }
 export type Setup = {
+  flow?: boolean
   living?: boolean
   progressive?: boolean
   rivalry?: boolean
@@ -119,6 +121,7 @@ export interface Log {
   parents: number[]
 }
 export interface World {
+  flow?: import('./flow').FlowState
   living?: true
   landUse?: import('./landUse').LandUse[]
   life?: import('./lifeEvents').LifeEvents
@@ -146,7 +149,7 @@ export interface World {
   events: Log[]
   history: Log[]
   setup: Setup
-  actions: (Action & { tick: number })[]
+  actions: (Action & { tick: number; phase?: number })[]
   devotion: number
   series: {
     tick: number

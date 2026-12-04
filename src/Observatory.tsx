@@ -768,6 +768,7 @@ export function Lab({
               {n > 0 ? '└ ' : ''}
               <button aria-pressed={f.id === compare?.id} onClick={() => choose(f.id)}>
                 #{f.id} {f.world.seed} · {date(f.world.tick)}
+                {f.world.phase != null ? ' · 第 ' + f.world.phase + ' 刻' : ''}
               </button>
               {f.link && (
                 <small>
@@ -810,6 +811,7 @@ export function Lab({
             {files.map((s) => (
               <option key={s.id} value={s.id}>
                 #{s.id} · {s.world.seed} · {date(s.world.tick)}
+                {s.world.phase != null ? ' · 第 ' + s.world.phase + ' 刻' : ''}
               </option>
             ))}
           </select>

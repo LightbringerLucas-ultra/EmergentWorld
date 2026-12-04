@@ -88,6 +88,10 @@ export function cityScene() {
   }
   function sync(w: World) {
     if (world && (world.seed !== w.seed || at > w.tick || actions > w.actions.length)) clear()
+    if (w.flow && w.towns === world?.towns && w.map === world.map) {
+      world = w
+      return
+    }
     if (w !== world || at !== w.tick || actions !== w.actions.length) {
       world = w
       away = new Set(units(w).flatMap((v) => v.members.map((p) => p.id)))
@@ -160,7 +164,7 @@ export function cityScene() {
   ) {
     sync(w)
     visible = []
-    const now = performance.now() * 0.001
+    const now = w.flow ? time : performance.now() * 0.001
     for (const t of w.towns) {
       const origin = point(t.x, t.y),
         R = cityRadius(t),

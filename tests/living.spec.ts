@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 
-const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?living=1'
 const btn = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
 const tick = (p: Page) => p.getByTestId('tick')
 const player = (p: Page) => p.locator('.livePlayer')

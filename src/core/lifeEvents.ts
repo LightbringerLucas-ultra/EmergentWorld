@@ -3,8 +3,9 @@ import type { Town, World } from './types'
 import type { Trip } from './migration'
 
 export type Figure = Pick<Person, 'id' | 'name' | 'age' | 'sex' | 'species' | 'clan' | 'job'>
-export type Birth = { town: number; child: Figure; mother: Figure; father: Figure }
+export type Birth = { at?: number; town: number; child: Figure; mother: Figure; father: Figure }
 export type Death = {
+  at?: number
   town: number
   person: Figure
   cause: string
@@ -18,7 +19,14 @@ export type Account = {
   name: string
   kind: '居民' | '公账' | '国库' | '银行' | '企业' | '托管' | '旅团' | '飞船'
 }
-export type Payment = { from: Account; to: Account; unit: '铜' | '金'; amount: number; reason: string }
+export type Payment = {
+  at?: number
+  from: Account
+  to: Account
+  unit: '铜' | '金'
+  amount: number
+  reason: string
+}
 export type Summary = {
   births: number
   deaths: number
@@ -66,7 +74,13 @@ export function newborn(w: World, t: Town, p: Person, m: Person, f: Person) {
   if (!life) return
   life.totals[t.id].births++
   if (life.births.length < lifeLimit)
-    life.births.push({ town: t.id, child: figure(p), mother: figure(m), father: figure(f) })
+    life.births.push({
+      ...(w.flow ? { at: w.flow.phase } : {}),
+      town: t.id,
+      child: figure(p),
+      mother: figure(m),
+      father: figure(f),
+    })
 }
 export function deceased(
   w: World,
@@ -80,7 +94,7 @@ export function deceased(
   if (!life) return
   life.totals[t.id].deaths++
   if (life.deaths.length >= lifeLimit) return
-  const d: Death = { town: t.id, person: figure(p), cause, kin: [] }
+  const d: Death = { ...(w.flow ? { at: w.flow.phase } : {}), town: t.id, person: figure(p), cause, kin: [] }
   let field: Map<number, number> | undefined
   if (trip) {
     d.trip = trip.id
@@ -178,7 +192,7 @@ function capture(w: World, town: number, amount: number, unit: Payment['unit'], 
   total.payments++
   if (unit === '铜') total.copper += amount
   else total.gold += amount
-  if (total.kept[group] >= paymentLimits[group])
+  if (!w.flow && total.kept[group] >= paymentLimits[group])
     return overflow && w.tick === overflow.tick && town < 16 ? overflow : undefined
   total.kept[group]++
   return life
@@ -191,7 +205,14 @@ export function paid(
   unit: Payment['unit'],
   reason: string,
 ) {
-  capture(w, from.town, amount, unit, 2)?.payments.push({ from, to, unit, amount, reason })
+  capture(w, from.town, amount, unit, 2)?.payments.push({
+    ...(w.flow ? { at: w.flow.phase } : {}),
+    from,
+    to,
+    unit,
+    amount,
+    reason,
+  })
 }
 // Called directly by the transaction, never by diffing two snapshots.
 // Personal dividend and wage payouts routed via the town's public account
@@ -211,7 +232,7 @@ export function personal(
   if (!life) return
   const from = src ? wallet(t, src) : firmId === undefined ? fund(t, '公账') : fund(t, '企业', firmId)
   const to = dst ? wallet(t, dst) : firmId === undefined ? fund(t, '公账') : fund(t, '企业', firmId)
-  life.payments.push({ from, to, amount, unit: '铜', reason })
+  life.payments.push({ ...(w.flow ? { at: w.flow.phase } : {}), from, to, amount, unit: '铜', reason })
 }
 export function baggage(
   w: World,

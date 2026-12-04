@@ -11,6 +11,7 @@ export type Preview =
   | { type: 'life'; data: ReturnType<typeof recipe>; person: number }
   | { type: 'ballots'; data: ReturnType<typeof recipe>; poll: Poll }
 export type Command =
+  | { type: 'pulse' }
   | { type: 'rewind'; tick: number; data?: ReturnType<typeof recipe> }
   | { type: 'act'; action: Action }
   | { type: 'create'; seed: string; setup?: Setup }
@@ -42,6 +43,7 @@ export type Command =
 // Older clients can omit the capability and keep receiving full updates.
 export type Request = { id: number; command: Command | Preview; seasonDelta?: boolean }
 export type Reply = { id: number } & (
+  | { type: 'beat'; phase: number; shipments: NonNullable<World['flow']>['shipments'] }
   | { type: 'progress'; percent: number }
   | { type: 'world'; world: World }
   | { type: 'update'; state: Omit<World, 'map'> }

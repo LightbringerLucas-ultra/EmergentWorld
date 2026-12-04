@@ -93,7 +93,16 @@ export function farewell(c: C, d: Death, u: number) {
   if (fade < 1) {
     c.save()
     c.globalAlpha *= 1 - fade
-    person(c, d.person, 0, 0)
+    if (d.at !== undefined && d.cause === '年老') {
+      const rest = smooth((u - 0.17) / 0.15)
+      const x = -12 * (1 - smooth(u / 0.18))
+      const stick = pen(c, x - 5, -2)
+      stick.r('#543738', 0, -6, 2, 9)
+      stick.r('#dfb373', 0, -7, 3, 2)
+      c.translate(x, 0)
+      c.scale(1, 1 - rest * 0.18)
+      person(c, d.person, 0, 0, x ? Math.floor(u * 56) : 0)
+    } else person(c, d.person, 0, 0)
     c.restore()
   }
   if (fade > 0) {
@@ -187,7 +196,7 @@ export function coin(c: C, x: number, y: number, copper: boolean) {
 }
 export function pay(c: C, x: number, y: number, amount: number, copper: boolean, u: number) {
   for (let i = 0; i < Math.min(amount, 3); i++) {
-    const v = unitInterval((u - 0.22 - i * 0.084) / 0.4)
+    const v = unitInterval((u - 0.22 - i * 0.08) / (0.56 - (Math.min(3, amount) - 1) * 0.08))
     if (v > 0 && v < 1) coin(c, x * smooth(v), -8 + y * smooth(v) - 13 * Math.sin(Math.PI * v), copper)
   }
   if (u > 0.78) {

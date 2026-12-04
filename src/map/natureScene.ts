@@ -6,13 +6,14 @@ import { badge, cargo } from './natureGoods'
 import { site } from './natureLand'
 import { dock, net, shoal, skiff } from './natureSea'
 import { worker } from './natureCrew'
+import { loadArt } from './natureFreight'
 
 export type NatureTarget = string
 type Box = XY & { w: number; h: number }
-type Hit = { target: NatureTarget; title: string; info: string; hue: string }
+type Hit = { target: NatureTarget; title: string; info: string; hue: string; shipment?: number }
 type Project = (x: number, y: number) => XY
 type Lock = number | Set<number>
-const ranked = { 伐木: 1, 采矿: 2, 捕鱼: 3, 狩猎: 0, 海贸: 4, 补给: 0, 采集: 0 }
+const ranked = { 伐木: 1, 采矿: 2, 捕鱼: 3, 狩猎: 0, 海贸: 4, 陆运: 4, 补给: 0, 采集: 0 }
 const touches = (a: Box, b: Box) =>
   a.x <= b.x + b.w && a.y <= b.y + b.h && a.x + a.w >= b.x && a.y + a.h >= b.y
 const covers = (box: Box, x: number, y: number) =>
@@ -23,7 +24,12 @@ function route(c: C, a: Activity, project: Project, stage: ActionFrame) {
   if (n < 2) return
   c.save()
   c.lineCap = c.lineJoin = 'round'
-  const end = stage.p > 0.68 && a.log.kind !== '海贸' ? 0 : n - 1
+  const end =
+    a.shipment?.status === '退还'
+      ? stage.step
+      : (stage.loaded || stage.phase === '空返') && !a.shipment && a.log.kind !== '海贸'
+        ? 0
+        : n - 1
   function path(to: number, planned: boolean) {
     const from = stage.step,
       sign = to >= from ? 1 : -1
@@ -44,7 +50,7 @@ function route(c: C, a: Activity, project: Project, stage: ActionFrame) {
     c.strokeStyle = a.hue
     c.stroke()
   }
-  path(n - 1 - end, false)
+  path(a.shipment ? 0 : n - 1 - end, false)
   path(end, true)
   c.restore()
 }
@@ -53,10 +59,11 @@ function label(a: Activity, f: ActionFrame): Hit {
   const rep =
     trip != null ? '旅团 #' + trip : person == null ? '' : '代表 ' + (a.representative?.name ?? '#' + person)
   return {
+    shipment: a.shipment?.id,
     target: id,
-    title: a.origin + ' · ' + kind + ' ' + amount + ' ' + unit,
+    title: a.origin + ' · ' + kind + (a.log.phase === '出发' ? ' · 计划 ' : ' ') + amount + ' ' + unit,
     hue: a.hue,
-    info: (rep ? rep + ' · ' : '') + f.phase + ' · 点击追踪',
+    info: a.shipment ? a.log.detail : (rep ? rep + ' · ' : '') + f.phase + ' · 点击追踪',
   }
 }
 
@@ -67,24 +74,34 @@ export function natureScene() {
   let last: World | undefined,
     tick = -1,
     actions = -1,
-    logs: World['landUse']
+    logs: World['landUse'],
+    beat: number | undefined
   let data: Activity[] = [],
     ids = new Set<number>()
   function rows(w: World) {
-    if (w !== last || w.tick !== tick || actions !== w.actions.length || w.landUse !== logs) {
+    if (
+      w !== last ||
+      w.tick !== tick ||
+      actions !== w.actions.length ||
+      w.landUse !== logs ||
+      w.flow?.phase !== beat
+    ) {
+      beat = w.flow?.phase
       tick = w.tick
       last = w
       actions = w.actions.length
       logs = w.landUse
       data = active(w).sort((a, b) => ranked[b.log.kind] - ranked[a.log.kind])
-      ids = new Set(data.flatMap((a) => (a.representative ? [a.representative.id] : [])))
+      ids = new Set(
+        data.flatMap((a) => (a.representative && a.log.phase !== '入库' ? [a.representative.id] : [])),
+      )
     }
     return data
   }
   function away(w: World, p: number, lock?: Lock) {
     rows(w)
     const available = new Set<number>()
-    if (p > 0 && p < 0.96)
+    if (w.flow ? w.flow.phase < 12 : p > 0 && p < 0.96)
       for (const id of ids) if (lock instanceof Set ? !lock.has(id) : lock !== id) available.add(id)
     return available
   }
@@ -112,17 +129,19 @@ export function natureScene() {
     if (!list.length) return
     const actors = away(w, progress, lock)
     const frame = { x: 0, y: 0, w: W, h: H }
-    const view = list.map((a) => {
-      const f = motion(a, progress)
-      return {
-        a,
-        f,
-        point: project(f.q.x, f.q.y),
-        spot: project(a.site.x, a.site.y),
-        current: a.log.id === focus,
-        info: label(a, f),
-      }
-    })
+    const view = list
+      .filter((a) => !a.shipment || a.shipment.status === '在途' || a.log.id === focus)
+      .map((a) => {
+        const f = motion(a, progress)
+        return {
+          a,
+          f,
+          point: project(f.q.x, f.q.y),
+          spot: project(a.site.x, a.site.y),
+          current: a.log.id === focus,
+          info: label(a, f),
+        }
+      })
     const selected = view.find((v) => v.current)
     // A translucent track on the played woodland route puts the carrier
     // on the ground plane. It is a viewing aid, not a constructed road.
@@ -178,7 +197,7 @@ export function natureScene() {
         counts = new Map<number, number>()
       for (const v of selected ? [selected, ...view.filter((v) => !v.current)] : view) {
         const { a, current, f, point, spot, info } = v
-        const q = a.log.kind === '海贸' ? point : spot
+        const q = a.shipment || a.log.kind === '海贸' ? point : spot
         const limit = px < 5 ? 1 : px < 10 ? 2 : 3
         const size = current ? 16 : px < 6 ? 10 : 12
         const box = at(q, size)
@@ -189,7 +208,7 @@ export function natureScene() {
         }
         counts.set(a.log.town, (counts.get(a.log.town) ?? 0) + 1)
         reserved.push(box)
-        badge(c, q.x, q.y, a.log.kind, a.hue, size / 16)
+        badge(c, q.x, q.y, a.shipment && !f.sailing ? '陆运' : a.log.kind, a.hue, size / 16)
         marks.push({ box, hit: info })
         if (current && f.moving && Math.hypot(q.x - point.x, q.y - point.y) > size + 5) {
           const { o } = pen(c, point.x, point.y)
@@ -225,7 +244,7 @@ export function natureScene() {
     }
     const docks = new Set<string>()
     for (const { a, f, spot, info, current } of order) {
-      const trade = a.log.kind === '海贸'
+      const trade = !!a.shipment || a.log.kind === '海贸'
       if (a.dockIndex >= 0) {
         const src = a.dockIndex,
           dst = trade ? a.water.lastIndexOf(true) + 1 : -1
@@ -242,7 +261,7 @@ export function natureScene() {
           sprite(project(land.x, land.y), 0.25, info, () =>
             dock(c, wet.x - land.x, wet.y - land.y, a.hue, f.p),
           )
-          if (!f.sailing && (i === src ? f.step < src + 0.5 : f.step >= dst - 0.5)) {
+          if (!a.shipment && !f.sailing && (i === src ? f.step < src + 0.5 : f.step >= dst - 0.5)) {
             sprite(project(wet.x, wet.y), 0.41, info, () => skiff(c, a, f, true))
           }
         }
@@ -256,24 +275,39 @@ export function natureScene() {
             net(c, f.work)
           } else cargo(c, a.log.kind, a.hue, a.log.amount)
         })
+      } else if (
+        !trade &&
+        w.flow &&
+        ((f.loaded && !f.harvesting && a.log.kind !== '狩猎') || !a.log.amount)
+      ) {
+        // Leave the changed habitat exposed. A small receipt tab above it
+        // keeps the completed action accessible without covering its stock.
+        const q = { x: spot.x + 0.38 * px, y: spot.y - 0.36 * px }
+        if (touches(at(q, 14), frame)) {
+          badge(c, q.x, q.y, a.log.kind, a.hue, 0.72)
+          marks.push({ box: at(q, 13), hit: info })
+        }
       } else if (!trade) {
-        sprite(spot, 0.43, info, () => {
-          if (a.log.kind === '捕鱼') shoal(c, f.p)
-          else site(c, a, f.work)
+        sprite(spot, w.flow ? 0.31 : 0.43, info, () => {
+          if (a.log.kind === '捕鱼') {
+            if (!w.flow) shoal(c, f.p)
+          } else site(c, a, f.work)
         })
       }
     }
     for (const { a, f, point, info, current } of order) {
       if (a.log.trip != null) continue
       const person = a.representative && actors.has(a.representative.id)
-      if (f.delivered || !f.p) {
+      if (f.delivered || (!w.flow && !f.p)) {
         if (current && f.loaded)
           sprite(point, 0.18, info, () => {
             c.scale(1.4, 1.4)
-            cargo(c, a.log.kind, a.hue, a.log.amount)
+            loadArt(c, a)
           })
       } else if (person || f.loaded || f.sailing) {
-        sprite(point, f.sailing || f.loaded ? 0.39 : 0.2, info, () => worker(c, a, f, px, !!person))
+        sprite(point, f.sailing || f.loaded ? (w.flow && f.harvesting ? 0.31 : 0.39) : 0.2, info, () =>
+          worker(c, a, f, px, !!person),
+        )
       }
     }
     if (selected) {

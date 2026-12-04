@@ -183,7 +183,7 @@ function accrue(n: Nature, key: 'deerBirth' | 'deerDeath' | 'wolfBirth' | 'wolfD
   n[key] = credit % 1000
   return Math.floor(credit / 1000)
 }
-function wildlife(t: Town, gather: number, season: number) {
+function wildlife(t: Town, gather: number, season: number, defer: boolean) {
   const e = t.eco,
     n = e.nature,
     f = n.flow
@@ -215,7 +215,7 @@ function wildlife(t: Town, gather: number, season: number) {
     t.food >= 2 * t.pop
       ? 0
       : Math.min(Math.max(0, e.animals - keep), Math.ceil(gather / 6), Math.ceil(e.animals / 8))
-  e.animals -= f.hunt
+  if (!defer) e.animals -= f.hunt
   if (e.animals >= 2 && !unfed && n.water >= 12) {
     const rate = [205, 135, 76, 25][season] + (e.tech.驯养 === undefined ? 0 : 45)
     const density = 100 - Math.floor((40 * e.animals) / e.herdMax)
@@ -283,9 +283,11 @@ export function grow(w: World, t: Town, labor: Labor) {
   )
   e.trees += f.treeGrowth
   n.grass += f.grassGrowth
-  wildlife(t, labor.采集, season)
+  const defer = !!w.flow && t.id !== 16
+  wildlife(t, labor.采集, season, defer)
   const keep = f.conserved ? Math.ceil(e.forestMax / 2) : 0
   f.wood = Math.min(Math.max(0, e.trees - keep), Math.ceil(labor.采集 / 3), 120 - e.stock.木材)
+  if (defer) return // These are limits for planGather; collection occurs at phase 8.
   e.trees -= f.wood
   e.stock.木材 += f.wood
 }

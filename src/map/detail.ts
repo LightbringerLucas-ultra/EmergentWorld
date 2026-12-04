@@ -780,8 +780,10 @@ export function detailTerrain() {
       if (!reveal.has(size) && unseen === 0) reveal.set(size, time)
       if (unseen && wanted) settled = false
       const started = reveal.get(size)
+      // The world clock freezes while paused. Reveal completed batches
+      // immediately in continuous worlds, without advancing ambient time.
       const show =
-        started === undefined ? 0 : time === 0 || time < started ? 1 : fade(time - started, 0, 0.18)
+        started === undefined ? 0 : w.flow || time === 0 || time < started ? 1 : fade(time - started, 0, 0.18)
       if (wanted && show < 1) settled = false
       c.globalAlpha = base * wanted * show
       for (const { k, key, x, y } of cells) {

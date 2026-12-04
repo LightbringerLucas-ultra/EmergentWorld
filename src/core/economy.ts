@@ -1,9 +1,13 @@
 import { fund, paid } from './lifeEvents'
+import { dispatch } from './freight'
+import { freightLane, type Lane } from './freightRoute'
 import { draw, hash } from './random'
 import { closed } from './industry'
 import { embargo } from './social'
 import { machineTask } from './orbit'
 import { coastTrade, fieldwork } from './landUse'
+import { planGather, unload, backfill } from './extraction'
+export { collect } from './extraction'
 import { habitat, initNature, grow, settleNature, disperse, type Nature } from './ecology'
 import { eras, type Town, type Labor, type World, type Emit } from './types'
 
@@ -21,7 +25,7 @@ export const goods = [
   '芯片',
 ] as const
 export type Resource = (typeof goods)[number]
-type Good = '粮食' | Resource
+export type Good = '粮食' | Resource
 type Cost = Partial<Record<Resource, number>>
 type Task = '休眠' | '农务' | '演算' | '制造'
 type Deal = {
@@ -46,7 +50,16 @@ type Loan = {
   left: number
 }
 import { plan, ongoing, conclude } from './plans'
+type Production = {
+  labor: Labor
+  units: ReturnType<typeof dispatchMachines>
+  burned: number
+  sky: number
+  shield: boolean
+  fishing: number
+}
 export interface Economy {
+  pending?: Production
   fish?: { stock: number; max: number; grew: number; caught: number }
   nature: Nature
   stock: Record<Resource, number>
@@ -187,7 +200,7 @@ export const discoveries: Discovery[] = [
 ]
 const unitCost: Cost = { 芯片: 2, 机件: 4, 能量: 10 }
 const unitLimit = 48
-const reserve = 120
+export const reserve = 120
 const prices: Record<Good, number> = {
   粮食: 1,
   木材: 2,
@@ -280,6 +293,16 @@ export function gift(w: World, t: Town, power: '矿脉' | '灵泉'): string {
   if (power === '矿脉') {
     t.eco.ore += 360
     t.eco.coal += 240
+    if (w.flow) {
+      const k = backfill(w, t, 360, 240)
+      return (
+        '在 (' +
+        (k % w.map.width) +
+        ', ' +
+        Math.floor(k / w.map.width) +
+        ') 补入矿石 360 和煤炭 240，下次开工可采。'
+      )
+    }
     return '地下新增矿石 360 和煤炭 240，生产者可逐季开采。'
   }
   if (!w.setup.magic) throw Error('这个世界没有魔法')
@@ -294,7 +317,7 @@ function pay(e: Economy, cost: Cost) {
 }
 
 // Power is dispatched before autonomous tasks. Priority rotates during shortages.
-function dispatch(w: World, t: Town) {
+function dispatchMachines(w: World, t: Town) {
   const e = t.eco,
     s = e.stock
   if ((w.orbit?.seat[t.id]?.outage ?? 0) > 0) {
@@ -332,18 +355,20 @@ function dispatch(w: World, t: Town) {
   return counts
 }
 
-function industry(t: Town, workers: number) {
+function industry(t: Town, workers: number, delivered = false) {
   if (!workers) return
   const e = t.eco,
     s = e.stock
   const loads = Math.ceil(workers / 2)
-  const mine = Math.min(loads, e.ore, Math.max(0, reserve - s.矿石))
-  const coal = Math.min(loads, e.coal, Math.max(0, reserve - s.煤炭))
-  e.ore -= mine
-  e.coal -= coal
-  s.矿石 += mine
-  s.煤炭 += coal
-  e.nature.flow.extraction = mine + coal
+  if (!delivered) {
+    const mine = Math.min(loads, e.ore, Math.max(0, reserve - s.矿石))
+    const coal = Math.min(loads, e.coal, Math.max(0, reserve - s.煤炭))
+    e.ore -= mine
+    e.coal -= coal
+    s.矿石 += mine
+    s.煤炭 += coal
+    e.nature.flow.extraction = mine + coal
+  }
   s.石料 = Math.min(reserve, s.石料 + loads)
   if (known(e, '冶炼')) {
     const metal = Math.min(s.矿石, s.木材, loads, Math.max(0, 36 - s.金属))
@@ -396,9 +421,11 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
   const e = t.eco,
     s = e.stock,
     g = labor.采集
+  const openingOre = e.ore
   retire(t, emit)
+  if (w.flow && t.id !== 16 && e.ore > openingOre) backfill(w, t, e.ore - openingOre)
   const fuel = s.煤炭
-  const units = dispatch(w, t)
+  const units = dispatchMachines(w, t)
   const burned = fuel - s.煤炭
   const season = w.tick % 4
   const weather = draw(w, 100)
@@ -419,6 +446,37 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
         : '天候平稳'
   const sky = hazard ? (shield ? 83 : t.drought ? 26 : 54) : weather >= 80 ? 119 : 100
   grow(w, t, labor)
+  const production = { labor, units, burned, sky, shield, fishing: 0 }
+  if (w.flow && t.id !== 16) {
+    const equipped = t.pop > 0 && (w.industry?.cities[t.id]?.supplies ?? 0) > 0
+    const loads = Math.ceil((labor.生产 + units.制造 * 2 + (equipped ? 2 : 0)) / 2)
+    const space = Math.max(t.pop, t.capacity) * 4 + t.pop - t.food - e.nature.flow.hunt * 3 - units.农务 * 5
+    production.fishing = planGather(w, t, loads, units.制造 > 0, g, space)
+    e.pending = production
+    t.harvest = e.shipping = e.gained = 0
+    t.need = t.pop
+    e.foodNote = '本季作业正在进行，第 12 刻结算收获。'
+    return
+  }
+  finishProduction(w, t, emit, production)
+}
+
+export function deliver(w: World, emit: Emit) {
+  if (w.flow?.phase !== 12) return
+  for (const t of w.towns) {
+    if (!t.eco.pending) continue
+    const fish = unload(w, t)
+    finishProduction(w, t, emit, t.eco.pending, fish)
+    delete t.eco.pending
+  }
+}
+
+function finishProduction(w: World, t: Town, emit: Emit, p: Production, landed?: number) {
+  const { labor, units, burned, sky, shield } = p
+  const season = w.tick % 4,
+    e = t.eco,
+    s = e.stock,
+    g = labor.采集
   const { hunt } = e.nature.flow
   s.纤维 = Math.min(reserve, s.纤维 + Math.ceil(g / 6))
   s.草药 = Math.min(reserve, s.草药 + Math.ceil((g * e.trees) / e.forestMax / 9))
@@ -426,10 +484,15 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
   const equipped = t.pop > 0 && (w.industry?.cities[t.id]?.supplies ?? 0) > 0
   const ore = e.ore,
     coal = e.coal
-  industry(t, labor.生产 + units.制造 * 2 + (equipped ? 2 : 0))
+  industry(t, labor.生产 + units.制造 * 2 + (equipped ? 2 : 0), landed !== undefined)
   settleNature(w, t, labor, emit, burned)
   const space = Math.max(t.pop, t.capacity) * 4 + t.pop - t.food - hunt * 3 - units.农务 * 5
-  const fish = w.living ? fieldwork(w, t, ore - e.ore, coal - e.coal, g, space) : undefined
+  const fish =
+    landed !== undefined
+      ? { food: landed, labor: p.fishing }
+      : w.living
+        ? fieldwork(w, t, ore - e.ore, coal - e.coal, g, space)
+        : undefined
   const catchFood = fish?.food ?? 0
   const fieldLabor = g - (fish?.labor ?? 0)
   const base = Math.round(fieldLabor * 2.5 + labor.生产 * 1.2 + labor.贸易 * 0.3 + labor.守护 * 0.5)
@@ -495,7 +558,7 @@ function targets(w: World, t: Town) {
 
 export const interest = (t: Town) => 5 + Math.ceil((100 - t.eco.credit) / 5)
 
-function repay(w: World, t: Town, amount: number) {
+export function repay(w: World, t: Town, amount: number) {
   const debt = t.eco.loan
   if (!debt) return
   const payment = Math.min(amount, debt.left, t.eco.cash)
@@ -576,6 +639,7 @@ function borrow(w: World, t: Town, bank: Town, g: Good, amount: number, emit: Em
 }
 
 export function trade(w: World, emit: Emit): void {
+  if (w.flow && w.flow.phase !== 12) return
   disperse(w, emit)
   for (const t of w.towns) settle(w, t, emit)
   const active = w.towns.filter((t) => t.pop && !closed(w, t))
@@ -585,10 +649,12 @@ export function trade(w: World, emit: Emit): void {
   for (let i = 0; i < active.length; i++) {
     const buyer = active[(i + w.tick) % active.length]
     const be = buyer.eco
+    const pending = w.flow?.shipments.filter((s) => s.to === buyer.id)
+    if (pending && (pending.length >= 2 || pending.some((s) => s.start === (w.tick - 1) * 24 + 12))) continue
     const orders: { k: Good; woven: boolean }[] = []
     for (const k of Object.keys(wanted[buyer.id]) as Good[])
       if (wanted[buyer.id][k]! > quantity(buyer, k)) orders.push({ k, woven: false })
-    if (known(be, '文字') && be.cash >= 40 && be.stock.纤维 >= 6 && !be.sails)
+    if ((known(be, '文字') || w.flow) && be.cash >= 40 && be.stock.纤维 >= 6 && !be.sails)
       orders.push({ k: '纤维', woven: true })
     if (!orders.length) continue
     const bank = be.cash < 12 ? creditor(w, buyer, active) : undefined
@@ -600,13 +666,14 @@ export function trade(w: World, emit: Emit): void {
         )
       : 0
     market: for (const { k, woven } of orders) {
+      if (pending?.some((s) => s.good === k)) continue
       const target = woven ? 6 : wanted[buyer.id][k]!
       const short = woven ? 6 : target - quantity(buyer, k)
       if (short <= 0) continue
       const limit = Math.min(48, Math.max(!be.borrowed && k === '粮食' ? 24 : 0, Math.floor(exports / 2)))
       const budget = be.cash + (bank ? Math.min(bank.eco.cash, limit) : 0)
       if (!budget) continue
-      let best: { seller: Town; n: number; price: number; spare: number } | undefined
+      let best: { seller: Town; n: number; price: number; spare: number; lane?: Lane } | undefined
       for (const seller of active) {
         if (
           seller === buyer ||
@@ -634,13 +701,20 @@ export function trade(w: World, emit: Emit): void {
             price < best.price ||
             (price === best.price &&
               (n > best.n || (n === best.n && seller.eco.cash < best.seller.eco.cash))))
-        )
-          best = { seller, n, price, spare }
+        ) {
+          const lane = w.flow ? freightLane(w, seller, buyer) : undefined
+          if (w.flow && (!lane || (woven && !known(be, '文字') && !lane.sea))) continue
+          best = { seller, n, price, spare, lane }
+        }
       }
       if (!best) continue
       const { seller, n, price, spare } = best
       const funded = bank && be.cash < price * n
       if (funded) borrow(w, buyer, bank, k, price * n - be.cash, emit)
+      if (w.flow) {
+        dispatch(w, seller, buyer, k, n, price, woven, best.lane!, emit)
+        break market
+      }
       transfer(buyer, k, n)
       transfer(seller, k, -n)
       if (woven) {

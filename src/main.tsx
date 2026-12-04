@@ -101,14 +101,27 @@ type Domain = keyof typeof domains
 type Modal = 'find' | Domain | 'new' | 'files' | 'help' | Exclude<Section, 'village'> | null
 const classic = new URLSearchParams(location.search).get('classic') === '1'
 const liveMode = !classic && !new URLSearchParams(location.search).has('progress')
+const flowMode = liveMode && !new URLSearchParams(location.search).has('living')
+import { StreamMap } from './StreamMap'
 const standard = classic
   ? defaults
-  : { ...defaults, progressive: true, ...(liveMode ? { living: true } : {}) }
+  : {
+      ...defaults,
+      progressive: true,
+      ...(liveMode ? { living: true } : {}),
+      ...(flowMode ? { flow: true } : {}),
+    }
 import { episodes, type Episode } from './episodes'
 import { LiveMap } from './LiveMap'
 function App() {
   const [simple, simplify] = useState(!classic)
-  const [phasePause, autoPause] = useState(true)
+  const [phasePause, autoPause] = useState(!flowMode)
+  const [cinema, setCinema] = useState(true),
+    [rate, setRate] = useState(1)
+  const [browsing, setBrowsing] = useState(false)
+  const [subject, setSubject] = useState('')
+  const meter = useRef<HTMLSpanElement>(null),
+    pulseBusy = useRef(false)
   const [processKey, setProcess] = useState<string>()
   const [episodeKey, setEpisodeKey] = useState<string>()
   const sceneClick = useRef<(key: string) => void>(() => {})
@@ -231,6 +244,9 @@ function App() {
       }
     } else w = await run(command)
     setEpisodeKey(undefined)
+    setSubject('')
+    setBrowsing(false)
+    view.current?.stream.reset()
     view.current?.replayEpisode()
     view.current?.reset()
     endWatch()
@@ -261,7 +277,12 @@ function App() {
     if (m === 'files' || m === 'time') void act(refresh)
     if (m === 'new') {
       setSeed(randomSeed())
-      setSetup({ ...(world?.setup ?? defaults), progressive: standard.progressive, living: standard.living })
+      setSetup({
+        ...(world?.setup ?? defaults),
+        progressive: standard.progressive,
+        living: standard.living,
+        flow: standard.flow,
+      })
     }
     if (m === 'history') {
       viewLog(undefined)
@@ -282,6 +303,8 @@ function App() {
       (x, y) => {
         select(null)
         setTracked(null)
+        setEpisodeKey(undefined)
+        view.current?.replayEpisode()
         setTile([x, y])
       },
       track,
@@ -323,6 +346,7 @@ function App() {
     if (modal) dialog.current?.showModal()
   }, [modal])
   useEffect(() => {
+    if (world?.flow) return
     view.current?.pace(playing ? 950 / speed : 5500)
     if (!playing) return
     // The fixed interval controls submission only. Busy ticks are skipped, never queued.
@@ -330,7 +354,41 @@ function App() {
       if (!locked.current && !document.hidden) void advance(1)
     }, 1000 / speed)
     return () => clearInterval(handle)
-  }, [playing, speed])
+  }, [playing, speed, !!world?.flow])
+  useEffect(() => {
+    const map = view.current
+    if (!map || !world?.flow) return
+    map.stream.rate(playing && !browsing ? rate : 0)
+    let raf = 0,
+      alive = true
+    const draw = () => {
+      if (!alive) return
+      if (meter.current) meter.current.style.transform = 'scaleX(' + map.stream.position(world) / 24 + ')'
+      if (!playing || browsing) return
+      if (!document.hidden && !locked.current && !pulseBusy.current && map.stream.ready(world)) {
+        pulseBusy.current = true
+        void run({ type: 'pulse' })
+          .then((w) => {
+            setWorld(w)
+            if (w.flow?.phase === 24 && w.tick === maxTick) play(false)
+          })
+          .catch((err) => {
+            play(false)
+            tell(errorText(err))
+          })
+          .finally(() => {
+            pulseBusy.current = false
+          })
+        return
+      }
+      raf = requestAnimationFrame(draw)
+    }
+    draw()
+    return () => {
+      alive = false
+      cancelAnimationFrame(raf)
+    }
+  }, [world, playing, rate, browsing])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
@@ -350,6 +408,11 @@ function App() {
       if (e.code === 'Space') {
         e.preventDefault()
         play((p) => !p)
+      }
+      if (world.flow && (e.code === 'ArrowRight' || e.code === 'ArrowLeft')) {
+        e.preventDefault()
+        setRate((r) => Math.min(16, Math.max(0.5, e.code === 'ArrowRight' ? 2 * r : r / 2)))
+        return
       }
       if (e.code === 'ArrowRight') {
         e.preventDefault()
@@ -409,6 +472,7 @@ function App() {
   }, [status, processKey, warning, traveler?.mode])
   if (!world) return <div className="loading">{msg || '正在生成大陆…'}</div>
   const { tick, towns } = world
+  const elapsedTick = world.flow && world.flow.phase !== 24 ? tick - 1 : tick
   const town = selected === null ? null : towns[selected]
   const traveling = world.trips.reduce((s, r) => s + r.people.length, 0)
   const total = (field: 'pop' | 'food') =>
@@ -570,7 +634,7 @@ function App() {
   const chooseEpisode = (e?: Episode, w = world) => {
     setEpisodeKey(e?.key)
     if (e) {
-      play(false)
+      if (!w.flow) play(false)
       show(null)
       setProcess(undefined)
       pick(null)
@@ -656,12 +720,18 @@ function App() {
   const apply = (action: Action) => {
     play(false)
     void act(async () => {
-      if (action.power === '启用进程' || action.power === '启用现场') {
+      if (action.power === '启用连续世界' || action.power === '启用进程' || action.power === '启用现场') {
         const parent = Number(await db.save(world, branch.current, true))
         const w = await run({ type: 'act', action })
         branch.current = { parent, fork: world.tick }
         setWorld(w)
-        tell(w.living ? '已保存原进度，推进一季看地图现场。' : '已保存原进度，从本季启用逐季进程。')
+        tell(
+          w.flow
+            ? '已保存原进度，点播放启动连续世界。'
+            : w.living
+              ? '已保存原进度，推进一季看地图现场。'
+              : '已保存原进度，从本季启用逐季进程。',
+        )
         return
       }
       const w = await run({ type: 'act', action })
@@ -712,7 +782,7 @@ function App() {
     act(async () => {
       branch.current = { parent: Number(await db.save(world, branch.current)), fork: tick }
       learned('save')
-      tell('已保存 · ' + date(tick))
+      tell('已保存 · ' + date(tick) + (world.flow ? ' · 第 ' + world.flow.phase + ' 刻' : ''))
       if (modal === 'files' || modal === 'time') await refresh()
     })
   function lesson(k: Lesson) {
@@ -778,7 +848,13 @@ function App() {
     )
   }
   return (
-    <main className={(big ? 'expanded ' : '') + (simple ? 'quiet' : 'full')}>
+    <main
+      className={
+        (world.flow ? 'stream ' + (cinema ? 'cinema ' : '') : '') +
+        (big ? 'expanded ' : '') +
+        (simple ? 'quiet' : 'full')
+      }
+    >
       <header>
         <Sprite kind="globe" size={46} />
         <div className="brand">
@@ -960,7 +1036,23 @@ function App() {
             </nav>
             <div className="map panel">
               <div ref={host} className="canvas" />
-              {world.living && (
+              {world.flow && (
+                <StreamMap
+                  w={world}
+                  map={view.current}
+                  current={episodeKey ? episodes(world).find((e) => e.key === episodeKey) : undefined}
+                  choose={chooseEpisode}
+                  inspect={inspect}
+                  tile={tile}
+                  clearTile={() => setTile(null)}
+                  subject={subject}
+                  watching={setSubject}
+                  browsing={setBrowsing}
+                  playing={playing && !browsing}
+                  decelerate={() => setRate((n) => Math.min(n, 1))}
+                />
+              )}
+              {world.living && !world.flow && (
                 <LiveMap
                   w={world}
                   map={view.current}
@@ -1148,63 +1240,111 @@ function App() {
               <b data-testid="date">{date(tick)}</b>
               <small>
                 <i className={playing ? 'live' : ''} />
-                {playing ? '推演中' : '已暂停'} · <span data-testid="tick">{tick}</span> 季已过
+                {playing && !browsing ? '推演中' : '已暂停'} · <span data-testid="tick">{elapsedTick}</span>{' '}
+                季
+                {world.flow ? (
+                  <>
+                    {' '}
+                    已过 · <span data-testid="phase">{world.flow.phase}</span>/24 刻
+                  </>
+                ) : (
+                  '已过'
+                )}
               </small>
             </div>
             <div className="spacer" />
+            {world.flow && (
+              <div className="beatLine" title="本季经过">
+                <span ref={meter} />
+              </div>
+            )}
             <button className="accent" onClick={() => play(!playing)}>
               {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
-              {playing ? '暂停' : '开始'}
+              {playing ? '暂停' : world.flow ? '播放' : '开始'}
             </button>
-            <button
-              disabled={busy}
-              onClick={() => {
-                play(false)
-                void advance(1)
-              }}
-            >
-              <StepForward />
-              下一季
-            </button>
-            {simple && (
-              <select
-                className="paceSelect"
-                aria-label="播放速度"
-                value={speed}
-                onChange={(e) => setSpeed(+e.target.value)}
-              >
-                {[0.25, 0.5, 1, 2, 4, 8].map((n) => (
-                  <option key={n} value={n}>
-                    {n < 1 ? 1 / n + ' 秒/季' : n + ' 季/秒'}
-                  </option>
-                ))}
-              </select>
-            )}
-            <div className="rates">
-              {[1, 2, 4, 8].map((v) => (
+            {world.flow ? (
+              <>
                 <button
-                  aria-pressed={speed === v}
-                  key={v}
-                  onClick={(e) => {
-                    setSpeed(v)
-                    if (e.detail > 0) e.currentTarget.blur()
+                  aria-label="快进"
+                  title="快进一档，最高 16 倍"
+                  onClick={() => {
+                    setRate((n) => Math.min(16, n * 2))
+                    play(true)
                   }}
                 >
-                  {v}×
+                  <FastForward size={17} fill="currentColor" />
                 </button>
-              ))}
-            </div>
-            <button
-              disabled={busy}
-              title="暂停并推进 40 季"
-              onClick={() => {
-                play(false)
-                void advance(40)
-              }}
-            >
-              <FastForward />
-              十年
-            </button>
+                <select
+                  className="flowRate"
+                  aria-label="连续倍速"
+                  value={rate}
+                  onChange={(e) => setRate(Number(e.target.value))}
+                >
+                  {[0.5, 1, 2, 4, 8, 16].map((n) => (
+                    <option key={n} value={n}>
+                      {n}×
+                    </option>
+                  ))}
+                </select>
+                {simple && !big && (
+                  <button aria-expanded={!cinema} onClick={() => setCinema(!cinema)}>
+                    {cinema ? '世界' : '收起'}
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    play(false)
+                    void advance(1)
+                  }}
+                >
+                  <StepForward />
+                  下一季
+                </button>
+                {simple && (
+                  <select
+                    className="paceSelect"
+                    aria-label="播放速度"
+                    value={speed}
+                    onChange={(e) => setSpeed(+e.target.value)}
+                  >
+                    {[0.25, 0.5, 1, 2, 4, 8].map((n) => (
+                      <option key={n} value={n}>
+                        {n < 1 ? 1 / n + ' 秒/季' : n + ' 季/秒'}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <div className="rates">
+                  {[1, 2, 4, 8].map((v) => (
+                    <button
+                      aria-pressed={speed === v}
+                      key={v}
+                      onClick={(e) => {
+                        setSpeed(v)
+                        if (e.detail > 0) e.currentTarget.blur()
+                      }}
+                    >
+                      {v}×
+                    </button>
+                  ))}
+                </div>
+                <button
+                  disabled={busy}
+                  title="暂停并推进 40 季"
+                  onClick={() => {
+                    play(false)
+                    void advance(40)
+                  }}
+                >
+                  <FastForward />
+                  十年
+                </button>
+              </>
+            )}
           </footer>
         </div>
         <aside ref={side}>
@@ -1320,7 +1460,13 @@ function App() {
               }}
               follow={(id) => focusResident(world, id)}
               liveMode={liveMode}
-              enable={() => apply({ power: liveMode ? '启用现场' : '启用进程', town: current.id })}
+              flowMode={flowMode}
+              enable={() =>
+                apply({
+                  power: flowMode ? '启用连续世界' : liveMode ? '启用现场' : '启用进程',
+                  town: current.id,
+                })
+              }
             />
           ) : (
             <>
@@ -1859,6 +2005,7 @@ function App() {
                         ...setup,
                         progressive: e.target.checked,
                         living: e.target.checked && liveMode,
+                        flow: e.target.checked && flowMode,
                       })
                     }
                   />
@@ -1869,9 +2016,21 @@ function App() {
                     <input
                       type="checkbox"
                       checked={!!setup.living}
-                      onChange={(e) => setSetup({ ...setup, living: e.target.checked })}
+                      onChange={(e) =>
+                        setSetup({ ...setup, living: e.target.checked, flow: e.target.checked && flowMode })
+                      }
                     />
                     地图现场与地貌作业（关闭后采用 2.3 规则）
+                  </label>
+                )}
+                {flowMode && setup.living && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!!setup.flow}
+                      onChange={(e) => setSetup({ ...setup, flow: e.target.checked })}
+                    />
+                    连续世界（关闭后采用 2.4 回放规则）
                   </label>
                 )}
                 <SetupPanel value={setup} change={setSetup} />
@@ -1891,8 +2050,8 @@ function App() {
             <>
               <p>
                 存档保存在当前浏览器。读取或导入会替换当前进度，建议先保存，并定期导出备份。可导入 1.1–1.3 和
-                2.0–2.4 的 JSON。2.x
-                旧档保留原有规则。要看地图现场，在简洁界面展开「此世界沿用旧规则」并保存升级。1.x
+                2.0–2.5 的 JSON。2.x
+                旧档保留原有规则。要开启连续世界，在简洁界面展开「此世界沿用旧规则」并保存升级。1.x
                 接续后，未来的迁徙和分裂时间可能改变。
               </p>
               <div className="line">
@@ -1939,7 +2098,9 @@ function App() {
                         {s.world?.actions?.length ? ' · 最近' + s.world.actions.at(-1)?.power : ''}
                       </small>
                       <small>
-                        {date(s.world?.tick)} · {new Date(s.time).toLocaleString('zh-CN')}
+                        {date(s.world?.tick)}
+                        {s.world.phase != null ? ' · 第 ' + s.world.phase + ' 刻' : ''} ·{' '}
+                        {new Date(s.time).toLocaleString('zh-CN')}
                       </small>
                     </div>
                     <button
@@ -1991,7 +2152,10 @@ function App() {
                 个，空城可复居。领地按人口、时代与地形划分。右侧旗帜颜色代表所属国家。点「下一突破」停在任一聚落迈入新时代的那一季，单次最多推进
                 1,000 年。点击地图上的旗帜或右侧聚落查看收支，点击纪事展开原因。
               </p>
-              <p>空格开始或暂停，→ 推进一季，Esc 取消选择。十年按钮一次结算 40 季。切换到后台会暂停。</p>
+              <p>
+                空格播放或暂停，连续世界用左右箭头调速，旧规则用右箭头推进一季，Esc 取消选择。十年按钮一次结算
+                40 季。切换到后台会暂停。
+              </p>
               <p>刷新后回到默认大陆。离开前请手动保存，重要进度请导出 JSON。</p>
               <p>
                 全图的人点对应大陆全部在世居民，密集时会重叠。把鼠标放在聚落上滚轮放大，双击聚落或点「寻人」可直达近处。触屏可双指缩放。移动和建筑细节会随比例显现，聚落内的步行路线是生活示意。点击居民可查看档案或附身。用
@@ -2002,10 +2166,11 @@ function App() {
                 点击地块后点坐标可改造土地。实验面板支持千年快进、历史分支和存档对照。新世界可设置气候、初始人口、魔法和神力规则。
               </p>
               <p>
-                打开「地图现场」可跟看居民作业、出生、离世、收付和地貌变化。拖动或重看只播放当季画面。「等下次出生」「等年老离世」「等海贸船」会推进世界。账目较多时，在「收付」里点「补齐本季收付」后再按姓名或编号查询。
+                点「正在发生」选择现场，点播放或快进跟随过程。每季 24
+                刻。暂停时可以移动镜头，查看当前库存、账户和在途货款。选「自动跟看」会在目标出现时定位并减速。打开「世界」查看建筑、外交与迁徙等进程。旧版世界可在右栏备份并升级。
               </p>
               <small>
-                地图现场 · v2.4　支持导入 1.1–1.3 和 2.0–2.4 的 JSON，更早的存档请用原版游戏打开。
+                连续世界 · v2.5　支持导入 1.1–1.3 和 2.0–2.5 的 JSON，更早的存档请用原版游戏打开。
               </small>
             </>
           )}

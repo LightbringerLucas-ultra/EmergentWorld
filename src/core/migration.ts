@@ -1,6 +1,7 @@
 import { baggage, fund, paid } from './lifeEvents'
 import { deployed } from './campaign'
 import { waystation } from './landUse'
+import { withdraw } from './resources'
 import { siteAt } from './continent'
 import { initEco } from './economy'
 import { attach } from './nations'
@@ -640,7 +641,8 @@ function provision(w: World, r: Trip, emit: Emit) {
     const rich = type === 3 || type === 4 || type === 8
     const rate =
       (rich ? 100 : type < 2 && r.sea ? 72 : type === 2 || type === 5 ? 55 : 0) * (w.tick % 4 === 3 ? 0.5 : 1)
-    const amount = Math.min(people - r.food, Math.ceil((people * rate) / 100))
+    const planned = Math.min(people - r.food, Math.ceil((people * rate) / 100))
+    const amount = w.flow && type < 2 ? withdraw(w, k, '鱼群', planned) : planned
     r.food += amount
     r.received += amount
     r.gathered += amount

@@ -1,6 +1,6 @@
 import type { World } from '../core/types'
 import type { Account, Figure } from '../core/lifeEvents'
-import { episodes, cast, type Episode } from '../episodes'
+import { episodes, cast, caption, lifePosition, type Episode } from '../episodes'
 import { farewell, welcome, payee, pay, coin, glint } from './hearthArt'
 import { pen, type C } from './draw'
 import type { XY } from './travel'
@@ -44,6 +44,8 @@ export function hearthScene(site: (town: number, id: number) => XY) {
       if (e.kind === '作业' || e.kind === '地形') continue
       const type = e.kind + e.town
       if (used.has(type)) continue
+      if (!focus && w.flow && !(lifePosition(e, w.flow.phase) > 0 && lifePosition(e, w.flow.phase) < 1))
+        continue
       const ids = cast(e)
       if (!focus && e.kind === '收付' && ids.some((id) => busy.has(id))) continue
       used.add(type)
@@ -86,7 +88,7 @@ export function hearthScene(site: (town: number, id: number) => XY) {
     px: number,
     width: number,
     height: number,
-    u: number,
+    progress: number,
     focus?: string,
   ) {
     hits = []
@@ -94,6 +96,8 @@ export function hearthScene(site: (town: number, id: number) => XY) {
       const { e, at, to } = row,
         here = point(at.x, at.y)
       if (!focus && (here.x < -70 || here.x > width + 70 || here.y < -70 || here.y > height + 70)) continue
+      const u = w.flow ? lifePosition(e, progress) : progress
+      const label = w.flow ? caption(e, progress) : e.title
       const hue = tint[e.kind]
       const marker = (q: XY, ex: number, ey: number) =>
         hits.push({
@@ -102,7 +106,7 @@ export function hearthScene(site: (town: number, id: number) => XY) {
           width: 2 * ex,
           height: 2 * ey,
           target: e.key,
-          title: e.title,
+          title: label,
           info: w.towns[e.town].name + ' · ' + e.kind,
           hue,
         })
@@ -174,9 +178,9 @@ export function hearthScene(site: (town: number, id: number) => XY) {
         if (e.kind === '收付') {
           if (to) {
             tag(here, e.data.from.name)
-            tag(dest, e.data.to.name + ' +' + e.data.amount + e.data.unit)
+            tag(dest, e.data.to.name + (w.flow && u < 0.78 ? ' 待收 ' : ' +') + e.data.amount + e.data.unit)
           } else tag(here, e.data.from.name + ' → ' + e.data.to.name + ' · ' + e.data.amount + e.data.unit)
-        } else tag(here, e.title)
+        } else tag(here, label)
       }
     }
   }

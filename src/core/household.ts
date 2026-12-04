@@ -45,6 +45,7 @@ export function sumGold(w: World) {
   return (
     w.towns.reduce((n, t) => n + t.eco.cash, w.orbit?.colony?.eco.cash ?? 0) +
     w.trips.reduce((n, r) => n + r.cash, 0) +
+    (w.flow?.shipments.reduce((n, s) => n + s.escrow, 0) ?? 0) +
     (w.orbit?.flights.reduce((n, f) => n + f.cash, 0) ?? 0)
   )
 }

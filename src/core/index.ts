@@ -17,7 +17,9 @@ import { migrate, travel, supplyTrip } from './migration'
 import { encounter } from './encounter'
 import { hash } from './random'
 import { continent, siteAt } from './continent'
-import { initEco, produce, trade, develop, gift } from './economy'
+import { newFlow } from './flow'
+import { advanceCargo } from './freight'
+import { initEco, produce, trade, develop, gift, collect, deliver } from './economy'
 import { initPeople, labor, live, influence, processBatches } from './people'
 import { initPolity, found, politics } from './polity'
 import { beginLife } from './lifeEvents'
@@ -124,8 +126,13 @@ export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
   }
   check(opts.progressive === undefined || typeof opts.progressive === 'boolean')
   check(opts.living === undefined || typeof opts.living === 'boolean')
-  if (opts.progressive || opts.living) w.setup.progressive = w.progressive = true
-  if (opts.living) w.setup.living = w.living = true
+  check(opts.flow === undefined || typeof opts.flow === 'boolean')
+  if (opts.progressive || opts.living || opts.flow) w.setup.progressive = w.progressive = true
+  if (opts.living || opts.flow) w.setup.living = w.living = true
+  if (opts.flow) {
+    w.setup.flow = true
+    w.flow = newFlow()
+  }
   if (opts.drive !== undefined) {
     check(opts.drive === '光帆' || (magic && opts.drive === '灵航'), '星港路线与魔法规则冲突')
     w.setup.drive = opts.drive
@@ -189,7 +196,7 @@ function initialize(w: World) {
   w.industry = initIndustry(w)
   w.society = initSociety(w)
 }
-export function step(w: World) {
+function openSeason(w: World) {
   check(w.tick < maxTick, '已到达一万年推演上限，请回溯或创建新世界')
   const begin = w.nextId,
     emit = recorder(w)
@@ -202,9 +209,13 @@ export function step(w: World) {
   wild(w, emit)
   const food = w.towns.map((t) => t.food)
   for (const t of w.towns) produce(w, t, labor(w, t), emit)
-  trade(w, emit)
+  return { begin, food }
+}
+function settleTowns(w: World, begin: number, food: number[], emit: Emit, phase?: number) {
   const offset = w.towns.length > 4 ? w.tick % w.towns.length : 0
   for (let i = 0; i < w.towns.length; i++) {
+    // Preserve the existing rotated town order while spreading settlements over time.
+    if (phase !== undefined && phase !== 16 + Math.floor((i * 5) / w.towns.length)) continue
     const t = w.towns[(i + offset) % w.towns.length]
     const pop = t.pop
     const balance = t.food - t.need
@@ -253,6 +264,8 @@ export function step(w: World) {
     t.drought = Math.max(0, t.drought - 1)
     t.blessing = Math.max(0, t.blessing - 1)
   }
+}
+function institutions(w: World, emit: Emit) {
   if (w.progressive && processBatches(w, emit)) succession(w, emit)
   social(w, emit)
   politics(w, emit)
@@ -261,8 +274,78 @@ export function step(w: World) {
   industry(w, emit)
   orbit(w, emit)
   if (w.progressive) settlePlans(w, emit)
+}
+
+export function step(w: World) {
+  if (w.flow) {
+    advancePhase(w, 24)
+    return
+  }
+  const { begin, food } = openSeason(w),
+    emit = recorder(w)
+  trade(w, emit)
+  settleTowns(w, begin, food, emit)
+  institutions(w, emit)
   if (w.tick % 20 === 0) sample(w)
   flush(w, begin)
+}
+
+function toPhase(w: World, target: number) {
+  const f = w.flow!,
+    { begin, food } = f.opening!,
+    emit = recorder(w)
+  while (f.phase < target) {
+    const p = ++f.phase
+    advanceCargo(w, emit)
+    if (p === 8) collect(w)
+    if (p === 12) {
+      deliver(w, emit)
+      trade(w, emit)
+    }
+    if (p >= 16 && p <= 20) settleTowns(w, begin, food, emit, p)
+    if (p === 22) institutions(w, emit)
+    if (p === 24) {
+      if (w.tick % 20 === 0) sample(w)
+      delete f.opening
+      delete f.plan
+      flush(w, begin)
+    }
+  }
+}
+
+// Derive conditional intentions on an isolated branch. No person, balance,
+// RNG or event on that branch is ever installed as the actual world. Replay
+// the real transitions only as the clock reaches them, and replan on edits.
+function planSeason(w: World) {
+  const f = w.flow!
+  delete f.plan
+  const fork = structuredClone({
+    ...w,
+    map: undefined,
+    source: undefined,
+    history: [],
+    series: [],
+    sources: {},
+    actions: [],
+  }) as unknown as World
+  fork.actions = w.actions // never appended by intra-season transitions
+  fork.history = w.history.slice() // old log records are immutable
+  fork.sources = { ...w.sources }
+  fork.map = w.map // immutable until next season's terraform
+  toPhase(fork, 24)
+  f.plan = fork.life
+}
+export function advancePhase(w: World, target: number) {
+  const f = w.flow
+  check(f && Number.isInteger(target) && target >= 0 && target <= 24, '无效的季内时刻')
+  if (f.phase === 24) {
+    check(w.tick < maxTick, '已到达推演上限')
+    f.phase = 0
+    f.opening = openSeason(w)
+    if (target !== 24) planSeason(w)
+  }
+  check(target >= f.phase, '世界时间不能倒退')
+  toPhase(w, target)
 }
 
 export function intervene(w: World, action: Action) {
@@ -280,6 +363,13 @@ export function intervene(w: World, action: Action) {
   const altered: [number, number][] = []
   let note = ''
   switch (power) {
+    case '启用连续世界':
+      check(!w.flow, '已经启用连续世界')
+      w.progressive = w.living = true
+      w.flow = newFlow()
+      beginLife(w)
+      note = '从下一季开始逐刻结算。此前历史沿用原规则。'
+      break
     case '启用现场':
       check(!w.living, '已启用地图现场')
       w.progressive = w.living = true
@@ -442,7 +532,7 @@ export function intervene(w: World, action: Action) {
       break
   }
   w.devotion -= cost
-  w.actions.push({ ...a, tick: w.tick })
+  w.actions.push({ ...a, tick: w.tick, ...(w.flow && w.flow.phase !== 24 ? { phase: w.flow.phase } : {}) })
   const start = w.nextId
   w.catalysts[town] = recorder(w)(
     t,
@@ -458,6 +548,7 @@ export function intervene(w: World, action: Action) {
   }
   if (!w.progressive && (power === '疫病' || power === '迁入')) succession(w, recorder(w))
   flush(w, start)
+  if (w.flow && w.flow.phase < 24) planSeason(w)
 }
 
 /** Only called with a separate snapshot obtained from our own IndexedDB, never JSON uploads. */
@@ -550,10 +641,17 @@ export function replay(
       Array.isArray(f.actions) &&
       f.actions.length <= maxActions,
   )
-  let previous = 0
+  const validPhase = (p: unknown) =>
+    p === undefined || (Number.isInteger(p) && Number(p) >= 0 && Number(p) < 24)
+  check(validPhase(f.phase) && (!('phase' in f) || f.tick > 0))
+  let previous = 0,
+    lastTime = -1
   for (const a of f.actions) {
     check(a && Number.isInteger(a.tick) && a.tick >= previous && a.tick <= f.tick)
+    const time = a.tick * 25 + (a.phase ?? 24)
+    check(validPhase(a.phase) && time >= lastTime && time <= f.tick * 25 + (f.phase ?? 24))
     previous = a.tick
+    lastTime = time
   }
   if (f.source !== undefined) {
     check(
@@ -575,12 +673,22 @@ export function replay(
     // Read-only inspectors can finish early at an explicit rewind target.
     // A full import always runs to completion and validates the digest.
     if (observe?.(w) === false && target !== undefined) return w
-    while (f.actions[i]?.tick === w.tick) {
+    while (f.actions[i]?.tick === w.tick && (f.actions[i].phase ?? 24) === (w.flow?.phase ?? 24)) {
       intervene(w, f.actions[i++])
       if (observe?.(w) === false && target !== undefined) return w
     }
-    if (w.tick === end) break
-    step(w)
+    const goal = w.tick === f.tick ? (f.phase ?? 24) : 24
+    if (w.tick === end && (w.flow?.phase ?? 24) === goal) break
+    if (w.flow) {
+      const season = w.tick + Number(w.flow.phase === 24)
+      const next = f.actions[i]
+      const at = next?.tick === season ? (next.phase ?? 24) : season === f.tick ? (f.phase ?? 24) : 24
+      check(season <= end && (w.tick < season || at > w.flow.phase))
+      advancePhase(w, at)
+    } else {
+      check(w.tick < end && !(f.actions[i]?.tick === w.tick))
+      step(w)
+    }
     if (w.tick % 80 === 0) progress?.(Math.floor((w.tick / end) * 100))
   }
   if (target === undefined) {

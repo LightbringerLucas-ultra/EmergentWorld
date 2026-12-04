@@ -1,0 +1,134 @@
+.streamMenu {
+  position: absolute;
+  z-index: 15;
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  white-space: nowrap;
+}
+.streamMenu button {
+  font-size: 14px;
+  padding: 7px 12px;
+  background: #142837f4;
+  border-color: #668885;
+  color: #98ecd0;
+}
+.streamMenu .signal {
+  color: #ffe094;
+}
+.tileStock > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 5px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.tileStock b {
+  color: #9bedd1;
+}
+.observe .liveHead {
+  gap: 3px;
+}
+.map:has(.observe) .radar {
+  display: none;
+}
+.streamPopup .liveRows {
+  max-height: 52dvh;
+}
+main.stream.quiet.cinema .workspace {
+  grid-template-columns: minmax(0, 1fr);
+}
+main.stream.quiet.cinema .workspace > aside {
+  display: none;
+}
+.stream footer .flowRate {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  width: 78px;
+  padding: 6px;
+}
+.stream footer .beatLine {
+  flex: 1;
+  max-width: 440px;
+  height: 4px;
+  background: #30475b;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.beatLine span {
+  display: block;
+  background: #81d9bb;
+  height: 100%;
+  transform-origin: left;
+}
+@container (max-width:570px) {
+  .streamMenu {
+    left: auto;
+    right: 8px;
+    transform: none;
+    top: 52px;
+  }
+  .streamMenu button {
+    font-size: 12px;
+    padding: 6px;
+  }
+  .observe .liveHead button {
+    padding: 4px 6px;
+  }
+}
+@media (max-width: 650px) {
+  .stream footer .beatLine,
+  .stream footer .season {
+    display: none;
+  }
+  .stream footer .flowRate {
+    width: 59px;
+    padding: 4px;
+  }
+  .stream footer .time small {
+    font-size: 10px;
+  }
+}
+.autoFollow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: #90e4ca;
+  padding-top: 8px;
+}
+.autoFollow select {
+  padding: 4px 7px;
+}
+@media (max-width: 500px) {
+  main.stream footer.panel {
+    gap: 3px;
+    padding: 4px;
+  }
+  main.stream footer button {
+    padding: 5px 7px;
+  }
+}
+main.stream > [role='status'] {
+  top: 144px;
+  pointer-events: none;
+  z-index: 20;
+}
+main.stream.expanded > [role='status'] {
+  top: 55px;
+}
+@media (max-width: 600px) {
+  main.stream > [role='status'] {
+    top: auto;
+    bottom: 13vh;
+  }
+}
+
+@media (max-width: 850px) {
+  main.stream.quiet.cinema:not(.expanded) .map {
+    min-height: max(390px, calc(100dvh - 150px));
+  }
+}

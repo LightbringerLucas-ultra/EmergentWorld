@@ -1,4 +1,7 @@
 import { useState } from 'react'
+import { duration } from './core/freightProgress'
+import { embargo } from './core/social'
+import { closed } from './core/industry'
 import {
   Wheat,
   Trees,
@@ -156,6 +159,12 @@ function Credit({ w, t }: { w: World; t: Town }) {
         <b>
           现金 {e.cash}　应收 {owed}　应还 {due}　现金与净债权合计 {e.cash + owed - due} 币
         </b>
+        {w.flow && (
+          <p>
+            另有 {w.flow.shipments.reduce((n, v) => n + (v.to === t.id ? v.escrow : 0), 0)}{' '}
+            金托管在货运订单中。
+          </p>
+        )}
         {debtors.map((v) => (
           <p key={v.id}>
             {date(v.eco.loan!.due)} 应收 {v.name} {v.eco.loan!.left} 币。
@@ -175,8 +184,9 @@ function Credit({ w, t }: { w: World; t: Town }) {
       </div>
       <p>
         现金不足 12 币且信用至少 55，可向有过 2 笔往来、关系至少 15 的富裕伙伴借款。四年基息为
-        5%，信用离满分每差 5 分加 1 个百分点，不足 5 分按 5
-        分计。额度为近 16 季内留存出口收入的一半，首笔救粮保底 24 币。销售收入优先偿债，无债出口可恢复信用。逾期核销会损害信用、关系和凝聚力。
+        5%，信用离满分每差 5 分加 1 个百分点，不足 5 分按 5 分计。额度为近 16
+        季内留存出口收入的一半，首笔救粮保底 24
+        币。销售收入优先偿债，无债出口可恢复信用。逾期核销会损害信用、关系和凝聚力。
       </p>
     </>
   )
@@ -380,13 +390,44 @@ export function EconomyPanel({ w, t }: { w: World; t: Town }) {
       {tab === 2 && (
         <>
           <p>
-            村民优先购买口粮，再购买研究或生产缺少的材料。价格随供需浮动，成交量受公库和双方运力限制。关系低于
+            聚落优先购买口粮，再购买研究或生产缺少的材料。价格随供需浮动，成交量受公库和双方运力限制。关系低于
             −50 时禁运。
           </p>
           <p>
-            合织帆材剩余 {e.sails} 季。掌握文字后，公库有 40 币即可订购异地纤维，与本地纤维各取 6
-            份合织。帆材提高农法和风电效率，每 8 季需更新。
+            合织帆材剩余 {e.sails} 季。{w.flow ? '海路订单不要求文字，陆路订单须掌握文字。' : '掌握文字后，'}
+            公库至少有 40 币才会订购异地纤维，与本地纤维各取 6 份合织。帆材提高农法和风电效率，每 8 季需更新。
           </p>
+          {w.flow && (
+            <>
+              <h3>在途货运</h3>
+              <p>
+                每季第 12 刻下单。卖方装货，买方托管货款。陆路每刻走 1 格，水路最多 4
+                格。货到才结算，路线中断或禁运时退回货款与物资。
+              </p>
+              {!w.flow.shipments.some((v) => v.to === t.id || v.from === t.id) && <p>本城尚无在途订单。</p>}
+              {w.flow.shipments
+                .filter((v) => v.to === t.id || v.from === t.id)
+                .map((v) => (
+                  <div className="eco-box" key={v.id}>
+                    <b>
+                      #{v.id}　{w.towns[v.from].name} → {w.towns[v.to].name}　{v.good} {v.n} 份
+                    </b>
+                    <p>
+                      {v.sea ? '海运' : '陆运'} · 已走 {v.cursor}/{v.route.length - 1} 格 · 预计还有{' '}
+                      {duration(v) - ((w.tick - 1) * 24 + w.flow!.phase - v.start)} 刻 · 托管 {v.escrow} 金
+                      {v.woven ? '，买方另封存 6 份纤维' : ''}。
+                    </p>
+                  </div>
+                ))}
+              {w.flow.depot
+                .filter((d) => d.town === t.id)
+                .map((d) => (
+                  <p key={d.good}>
+                    栈房暂存{d.good} {d.quantity} 份。仓库腾出空位后自动入库。
+                  </p>
+                ))}
+            </>
+          )}
           <div className="eco-env">
             {w.towns
               .filter((v) => v.id !== t.id)
@@ -395,7 +436,16 @@ export function EconomyPanel({ w, t }: { w: World; t: Town }) {
                   {v.name}
                   <b>{t.polity.contacts[v.id]} 笔</b>
                   <p>
-                    关系 {t.polity.relations[v.id]} · {t.polity.relations[v.id] < -50 ? '禁运' : '可交易'}
+                    关系 {t.polity.relations[v.id]} ·{' '}
+                    {t.polity.relations[v.id] < -50 || v.polity.relations[t.id] < -50 || embargo(w, t, v)
+                      ? '禁运'
+                      : closed(w, t) || closed(w, v)
+                        ? '道路封闭'
+                        : !t.pop || !v.pop
+                          ? '无人交接'
+                          : w.flow
+                            ? '按路线撮合'
+                            : '可交易'}
                   </p>
                 </div>
               ))}

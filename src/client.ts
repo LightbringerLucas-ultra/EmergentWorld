@@ -40,9 +40,11 @@ function bind() {
         latest =
           data.type === 'world'
             ? data.world
-            : data.type === 'season'
-              ? unpackSeason(latest, data.delta)
-              : { ...latest, ...data.state }
+            : data.type === 'beat'
+              ? { ...latest, flow: { ...latest.flow!, phase: data.phase, shipments: data.shipments } }
+              : data.type === 'season'
+                ? unpackSeason(latest, data.delta)
+                : { ...latest, ...data.state }
         job.resolve(latest)
       } catch (err) {
         job.reject(err instanceof Error ? err : new Error('无法读取季节数据'))

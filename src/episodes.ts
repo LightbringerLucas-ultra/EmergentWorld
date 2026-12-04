@@ -2,6 +2,27 @@ import type { World } from './core/types'
 import type { LandUse } from './core/landUse'
 import type { Birth, Death, Payment } from './core/lifeEvents'
 import type { Earth } from './core/earth'
+import { freightActs } from './map/freightActs'
+export const workKey = (w: World, id: string) => (w.flow ? 'task' + id : 'work' + w.tick + '-' + id)
+export function due(e: Episode) {
+  return e.kind === '出生' || e.kind === '离世' || e.kind === '收付' ? e.data.at : undefined
+}
+export function lifePosition(e: Episode, phase: number) {
+  const at = due(e)
+  if (at === undefined) return 1
+  // The child, memorial and receipt appear at exactly the authoritative boundary.
+  const mark = e.kind === '出生' ? 0.43 : e.kind === '收付' ? 0.78 : 0.32
+  const lead = e.kind === '收付' ? Math.min(8, at) : at
+  if (phase < at) return mark * Math.max(0, 1 - (at - phase) / lead)
+  return Math.min(1, mark + 0.000001 + ((1 - mark) * (phase - at)) / Math.max(1, Math.min(4, 24 - at)))
+}
+export function caption(e: Episode, phase: number) {
+  if ((due(e) ?? 0) > phase) {
+    if (e.kind === '出生') return e.data.mother.name + ' · 待产'
+    if (e.kind === '离世') return e.data.person.name + ' · 临别'
+  }
+  return e.title
+}
 export type Episode = { key: string; town: number; title: string; detail: string; participants: number[] } & (
   | { kind: '出生'; data: Birth }
   | { kind: '离世'; data: Death }
@@ -24,11 +45,13 @@ export function missingReceipts(w: World) {
   if (extra.has(w) || !w.life) return false
   return w.life.totals.slice(0, 16).some((t) => t.payments > t.kept.reduce((a, b) => a + b, 0))
 }
-const memo = new WeakMap<World, { tick: number; n: number; rows: Episode[] }>()
+const forecasts = new WeakMap<object, { towns: number; rows: Episode[] }>()
+const memo = new WeakMap<World, { tick: number; n: number; phase?: number; rows: Episode[] }>()
 export function episodes(w: World): Episode[] {
   if (!w.living) return []
   const cached = memo.get(w)
-  if (cached && cached.tick === w.tick && cached.n === w.nextId) return cached.rows
+  if (cached && cached.tick === w.tick && cached.n === w.nextId && cached.phase === w.flow?.phase)
+    return cached.rows
   const rows: Episode[] = []
   const add = (e: Episode) => {
     if (w.towns[e.town]) rows.push(e)
@@ -51,18 +74,22 @@ export function episodes(w: World): Episode[] {
       data: earth,
       participants: [],
     })
-  for (const a of w.landUse ?? [])
+  for (const a of [...(w.landUse ?? []), ...freightActs(w)])
     add({
       kind: '作业',
-      key: 'work' + w.tick + '-' + a.id,
+      key: workKey(w, a.id),
       title: a.kind + ' · ' + a.amount + ' ' + a.unit,
       detail: a.detail,
       town: a.town,
       data: a,
       participants: a.person ? [a.person] : [],
     })
-  const l = w.life
-  if (l?.tick === w.tick) {
+  const l = w.flow?.plan ?? w.life
+  const planned = l && w.flow?.plan ? forecasts.get(l) : undefined
+  if (planned?.towns === w.towns.length) {
+    for (const row of planned.rows) rows.push(row)
+  } else if (l?.tick === w.tick) {
+    const start = rows.length
     for (const d of l.births)
       add({
         kind: '出生',
@@ -109,7 +136,15 @@ export function episodes(w: World): Episode[] {
       if (!w.towns[d.from.town] || !w.towns[d.to.town]) return
       add({
         kind: '收付',
-        key: (i >= l.payments.length ? 'extra' + w.nextId + '-' : 'money') + w.tick + '-' + i,
+        key:
+          (w.flow
+            ? 'pay' + d.from.town + '-' + d.from.id + '-' + d.to.id + '-' + d.reason + '-'
+            : i >= l.payments.length
+              ? 'extra' + w.nextId + '-'
+              : 'money') +
+          w.tick +
+          '-' +
+          i,
         title: d.reason + ' · ' + d.amount + ' ' + d.unit,
         detail: d.from.name + ' → ' + d.to.name + '，实付 ' + d.amount + ' ' + d.unit + '。',
         town: d.from.town,
@@ -117,8 +152,9 @@ export function episodes(w: World): Episode[] {
         participants: [d.from, d.to].filter((x) => x.kind === '居民').map((x) => x.id),
       })
     })
+    if (w.flow?.plan) forecasts.set(l, { towns: w.towns.length, rows: rows.slice(start) })
   }
-  memo.set(w, { tick: w.tick, n: w.nextId, rows })
+  memo.set(w, { tick: w.tick, n: w.nextId, phase: w.flow?.phase, rows })
   return rows
 }
 export function category(e: Episode) {

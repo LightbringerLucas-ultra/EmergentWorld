@@ -3,13 +3,14 @@ import type { Trip } from './migration'
 import { effort, type Person } from './people'
 import { deployed } from './campaign'
 
-/** Successful operations only. These are receipts for the current season,
- * captured before consumption, deaths or changes of occupation. */
+/** Season receipts, or in flow mode planned and in-transit deliveries. */
 export type LandUse = {
   id: string
   tick: number
   town: number
-  kind: '伐木' | '采矿' | '捕鱼' | '狩猎' | '海贸' | '补给' | '采集'
+  kind: '伐木' | '采矿' | '捕鱼' | '狩猎' | '海贸' | '补给' | '采集' | '陆运'
+  phase?: '出发' | '运回' | '入库'
+  cargo?: { good: '木材' | '矿石' | '煤炭' | '粮食'; amount: number }[]
   person?: number
   trip?: number
   event?: number
@@ -22,7 +23,15 @@ export type LandUse = {
 }
 
 type SeaSite = { approach: number[]; boat: number[]; capacity: number }
-type Sites = { wood?: number[]; ore?: number[]; hunt?: number[]; port?: SeaSite }
+type Field = { tile: number; score: number }
+type Options = {
+  parent: Map<number, number>
+  wave: Map<number, number>
+  forest: Field[]
+  rock: Field[]
+  sea: number[]
+}
+type Sites = { wood?: number[]; ore?: number[]; hunt?: number[]; port?: SeaSite; options?: Options }
 type Network = { sites: Map<number, Sites>; passages: Map<string, number[] | undefined> }
 // terraform() replaces the map each season it edits it.
 const cache = new WeakMap<World['map'], Network>()
@@ -42,16 +51,16 @@ function neighbours(w: World, k: number) {
     (v) => v >= 0 && v < w.map.tiles.length,
   )
 }
-function trace(parent: Map<number, number>, k: number) {
+export function trace(parent: Map<number, number>, k: number) {
   const route = []
   for (let i = k; i !== -1; i = parent.get(i)!) route.push(i)
   return route.reverse()
 }
-function grounds(w: World, t: Town): Sites {
+export function grounds(w: World, t: Town): Sites {
   const start = center(w, t),
     memo = network(w).sites
   const existing = memo.get(start)
-  if (existing) return existing
+  if (existing && (!w.flow || existing.options)) return existing
   const out: Sites = {},
     tiles = w.map.tiles
   memo.set(start, out)
@@ -59,6 +68,9 @@ function grounds(w: World, t: Town): Sites {
   // Terrain is the only cached input. A town's woodland, ore and herd are
   // pooled reserves, not independent inventories at every map pixel.
   const parent = new Map([[start, -1]])
+  const options: Options | undefined = w.flow
+    ? { parent, wave: new Map(), forest: [], rock: [], sea: [] }
+    : undefined
   let frontier = [start]
   let grove = -1,
     rock = -1,
@@ -73,12 +85,14 @@ function grounds(w: World, t: Town): Sites {
     for (const k of frontier) {
       const type = tiles[k],
         nearest = Math.abs(step - 13)
+      if (step <= 20 && type === 4) options?.forest.push({ tile: k, score: nearest })
       if (step <= 20 && type === 4 && nearest < woodDist) {
         grove = k
         woodDist = nearest
       }
       if (type === 5 || type === 6) {
         const score = nearest + (type === 5 ? 21 : 0)
+        options?.rock.push({ tile: k, score })
         if (score < oreDist) {
           rock = k
           oreDist = score
@@ -122,6 +136,15 @@ function grounds(w: World, t: Town): Sites {
       frontier = next
     }
     out.port = { approach: trace(parent, quay), boat: trace(wave, dest), capacity: wave.size * 2 }
+    if (options) {
+      options.wave = wave
+      options.sea = Array.from(wave.keys()).reverse()
+    }
+  }
+  if (options) {
+    options.forest.sort((a, b) => a.score - b.score)
+    options.rock.sort((a, b) => a.score - b.score)
+    out.options = options
   }
   return out
 }
@@ -162,7 +185,7 @@ function add(w: World, t: Town, work: Work, by?: Person) {
   const id = t.id + ':' + work.kind + ':' + (work.event ?? work.trip ?? '城')
   ;(w.landUse ??= []).push({ id, town: t.id, tick: w.tick, ...work })
 }
-function workers(w: World, t: Town) {
+export function workers(w: World, t: Town) {
   const busy = deployed(w, t.id),
     city = w.industry?.cities[t.id]
   for (const x of w.landUse ?? []) if (x.person) busy.add(x.person)
@@ -260,6 +283,9 @@ export function fieldwork(w: World, t: Town, ore: number, coal: number, availabl
   )
   return { food: take, labor }
 }
+
+// Freight can use other landings on the same coast as well as the fishing pier.
+export { passage as seaPassage }
 
 export function coastTrade(
   w: World,

@@ -49,6 +49,7 @@ type Props = {
   expand: (f: Flow) => void
   history: (id?: number) => void
   follow: (id: number) => void
+  flowMode?: boolean
   liveMode?: boolean
   enable: () => void
 }
@@ -312,12 +313,12 @@ export function ProcessPanel(props: Props) {
               </button>
             </div>
           )}
-          {(!w.progressive || (props.liveMode && !w.living)) && (
+          {((props.flowMode && !w.flow) || !w.progressive || (props.liveMode && !w.living)) && (
             <details>
               <summary>此世界沿用旧规则</summary>
               <p>可先自动保存，再从本季启用新规则。旧进度可在存档中读取。</p>
               <button disabled={busy} onClick={props.enable}>
-                {props.liveMode ? '保存并启用现场' : '保存并启用进程'}
+                {props.flowMode ? '保存并启用连续世界' : props.liveMode ? '保存并启用现场' : '保存并启用进程'}
               </button>
             </details>
           )}
