@@ -6,10 +6,12 @@ import { tripColor, atStep, type Itinerary, type Trip, type XY } from './travel'
 type Rect = XY & { w: number; h: number }
 type Pin = { trip: Trip; moving: boolean; site: XY; box: Rect; end: XY; active: boolean }
 const within = (r: Rect, p: XY) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
-export const pinAt = (pins: Pin[], pt: XY) =>
+export const pinAt = (pins: Pin[], pt: XY, routes = true) =>
   pins.find((i) => within(i.box, pt)) ??
   pins.find((i) => Math.hypot(pt.x - i.site.x, pt.y - i.site.y) < 10) ??
-  pins.find((i) => i.trip.to === -1 && Math.abs(pt.x - i.end.x) < 17 && Math.abs(pt.y - i.end.y + 6) < 19)
+  pins.find(
+    (i) => routes && i.trip.to === -1 && Math.abs(pt.x - i.end.x) < 17 && Math.abs(pt.y - i.end.y + 6) < 19,
+  )
 
 export function plot(
   c: C,
@@ -19,6 +21,7 @@ export function plot(
   width: number,
   height: number,
   obstacles: Rect[],
+  routes = true,
 ) {
   const occupied = [
     ...obstacles,
@@ -33,9 +36,10 @@ export function plot(
   for (const { trip, points, step } of linesInOrder) {
     const active = tracked === trip.id,
       hue = tripColor(trip)
-    const screen = points.map((p) => project(p.x, p.y))
-    const end = screen.at(-1)!,
-      site = atStep(screen, step)
+    const screen = routes ? points.map((p) => project(p.x, p.y)) : []
+    const q = atStep(points, step),
+      site = project(q.x, q.y)
+    const end = screen.at(-1) ?? site
     const { x, y } = site
     c.globalAlpha = tracked === null || active ? 1 : 0.55
     function path(last: number, thin: boolean) {
@@ -53,10 +57,10 @@ export function plot(
       c.strokeStyle = hue
       c.stroke()
     }
-    path(screen.length - 1, true)
-    if (step > 0) path(Math.floor(step), false)
+    if (routes) path(screen.length - 1, true)
+    if (routes && step > 0) path(Math.floor(step), false)
     c.setLineDash([])
-    if (trip.to < 0) {
+    if (routes && trip.to < 0) {
       const { o, r, p } = pen(c, end.x, end.y)
       o('#16283b', 0, 0, 17, 8)
       o(hue, 0, 0, 15, 6)

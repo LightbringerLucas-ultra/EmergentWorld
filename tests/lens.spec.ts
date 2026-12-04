@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 import { create } from '../src/core'
 import { defaults } from '../src/core/rules'
-const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1'
 test('从大陆在光标下连续放大进入聚落，再缩回，画布和季数不变', async ({ page: p, context }) => {
   await context.setOffline(true)
   const errors: string[] = []

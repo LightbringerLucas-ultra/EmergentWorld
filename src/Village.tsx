@@ -51,6 +51,9 @@ export function Village({
   const site = focus && 'site' in focus ? focus.site : -1
   const chosen = focus && 'person' in focus ? alive.find((p) => p.id === focus.person) : undefined
   const state = places(t)
+  const city = w.industry.cities[t.id]
+  const progress = city.project
+  const future = progress?.sites.find((p) => p.tile === parcel)
   const env = conditions(t)
   const capacity = 26
   const n = Math.max(1, Math.ceil(alive.length / capacity)),
@@ -245,9 +248,16 @@ export function Village({
           {parcel !== undefined && (
             <>
               <b>
-                {w.industry.cities[t.id].sites.find((p) => p.tile === parcel)?.type ?? '主街'} · #{parcel}
+                {future ? '在建' + future.type : (city.sites.find((p) => p.tile === parcel)?.type ?? '主街')}{' '}
+                · #{parcel}
               </b>
-              <span>地价 {w.industry.cities[t.id].value[parcel]} 铜</span>
+              <span>地价 {city.value[parcel]} 铜</span>
+              {future && progress && (
+                <small>
+                  {progress.pause ? '停工 · ' + progress.pause : progress.stage} · 本格 {future.work}/
+                  {future.need} 工 · 工程 {progress.done}/{progress.total} 工
+                </small>
+              )}
               <button onClick={industry}>街区账本</button>
             </>
           )}
@@ -477,8 +487,11 @@ function Avenue({ w, t, back, industry }: { w: World; t: Town; back: () => void;
   const [selected, set] = useState(-1)
   const art = useMemo(() => (b ? blockArt(t, b, w.tick % 4) : ''), [t, b, w.tick])
   const cart = b?.orders.at(-1)
-  const index = selected >= 0 ? selected : cart?.escrow ? cart.cell : (b?.road[0] ?? 31)
+  const index =
+    selected >= 0 ? selected : cart?.escrow ? cart.cell : (b?.project?.sites[0]?.tile ?? b?.road[0] ?? 31)
   const parcel = b?.sites.find((p) => p.tile === index)
+  const project = b?.project,
+    planned = project?.sites.find((p) => p.tile === index)
   return (
     <div className="village avenue">
       <div className="vstrip vtop">
@@ -500,7 +513,9 @@ function Avenue({ w, t, back, industry }: { w: World; t: Town; back: () => void;
             {b.value.map((_, i) => {
               const type = b.sites.find((p) => p.tile === i)?.type
               const truck = !!cart?.escrow && cart.cell === i
-              const name = b.block === i ? '断路' : truck ? '货车' : (type ?? '空地')
+              const pending = project?.sites.find((p) => p.tile === i)
+              const name =
+                b.block === i ? '断路' : truck ? '货车' : (type ?? (pending ? '在建' + pending.type : '空地'))
               return (
                 <button
                   key={i}
@@ -527,18 +542,29 @@ function Avenue({ w, t, back, industry }: { w: World; t: Town; back: () => void;
           </div>
           <div className="vstrip vbottom" aria-live="polite">
             <b>
-              #{index} {parcel?.type ?? '空地'} · 地价 {b.value[index]} 铜
+              #{index} {parcel?.type ?? (planned ? '在建' + planned.type : '空地')} · 地价 {b.value[index]} 铜
             </b>
             <span>
-              {!b.road.length
-                ? b.status
-                : b.block === index
-                  ? '道路阻断'
-                  : cart?.cell === index && cart.escrow
-                    ? '订单 #' + cart.id + ' · ' + cart.status
-                    : parcel
-                      ? '建于第 ' + parcel.tick + ' 季'
-                      : '点击地块或用方向键查看'}
+              {planned && project
+                ? (project.pause ? '停工 · ' + project.pause : project.stage) +
+                  ' · 本格 ' +
+                  planned.work +
+                  '/' +
+                  planned.need +
+                  ' 工 · 工程 ' +
+                  project.done +
+                  '/' +
+                  project.total +
+                  ' 工'
+                : !b.road.length
+                  ? b.status
+                  : b.block === index
+                    ? '道路阻断'
+                    : cart?.cell === index && cart.escrow
+                      ? '订单 #' + cart.id + ' · ' + cart.status
+                      : parcel
+                        ? '建于第 ' + parcel.tick + ' 季'
+                        : '点击地块或用方向键查看'}
             </span>
             {cart?.escrow ? <button onClick={() => set(-1)}>跟随货车</button> : null}
           </div>

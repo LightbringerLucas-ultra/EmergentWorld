@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { encode } from '../src/core/rules'
 import { create, step } from '../src/core'
-const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1'
 const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
 async function snapshot(p: Page) {
   await button(p, '存档').click()
@@ -24,7 +24,7 @@ for (const url of [file, 'http://127.0.0.1:' + (process.env.TEST_PORT || 4191)])
       })
       if (url === file) await context.setOffline(true)
       const start = Date.now()
-      await p.goto(url)
+      await p.goto(url === file ? file : url + '/?classic=1')
       const tick = p.getByTestId('tick')
       await expect(tick).toHaveText('0')
       await expect(p.locator('canvas')).toBeVisible()

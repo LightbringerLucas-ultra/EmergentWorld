@@ -4,7 +4,7 @@ const dev = process.env.INDUSTRY_URL
 const url = dev ?? pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
 async function scene(p: Page) {
   if (!dev) await p.context().setOffline(true)
-  await p.goto(url)
+  await p.goto(url + (url.includes('?') ? '&classic=1' : '?classic=1'))
   await p.getByRole('button', { name: '下一季', exact: true }).click()
   await expect(p.getByTestId('tick')).toHaveText('1')
   await p.getByRole('button', { name: '城市', exact: true }).click()

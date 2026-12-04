@@ -19,7 +19,7 @@ test('网页从各历史场景恢复真实世界，离线单文件复演饥荒',
     await expect(p.getByTestId('tick')).toHaveText(String(n))
     if (await p.locator('dialog').count()) await p.keyboard.press('Escape')
   }
-  await p.goto(server)
+  await p.goto(server + '/?classic=1')
   for (const [label, file] of Object.entries(samples)) {
     await choose(label, file.tick)
     await btn('存档').click()
@@ -30,7 +30,7 @@ test('网页从各历史场景恢复真实世界，离线单文件复演饥荒',
     await btn('关闭').click()
   }
   await context.setOffline(true)
-  await p.goto(pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href)
+  await p.goto(pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1')
   await choose('饥荒谷底', 266)
   await expect(p.locator('.metrics>div').first()).toContainText('42')
   await btn('下一季').click()

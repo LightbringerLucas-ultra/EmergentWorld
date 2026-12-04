@@ -43,6 +43,7 @@ type Loan = {
   total: number
   left: number
 }
+import { plan, ongoing, conclude } from './plans'
 export interface Economy {
   nature: Nature
   stock: Record<Resource, number>
@@ -751,20 +752,44 @@ function assemble(w: World, t: Town) {
   t.eco.units.push({ id: ++t.eco.assembled, born: w.tick, task: '休眠', wear: 0 })
 }
 export function develop(w: World, t: Town, emit: Emit): void {
+  const pending = ongoing(w, t.id, '研究')
   const e = t.eco
   if (t.food > 0)
     for (const d of discoveries) {
+      if (pending && (pending.subject !== d.name || w.tick < pending.due || t.pop < d.people)) continue
       if (
-        !available(w, t, d) ||
-        t.pop < d.people ||
-        e.knowledge < d.knowledge * (t.effort ?? 1) ||
-        !pay(e, d.cost)
+        !pending &&
+        (!available(w, t, d) ||
+          t.pop < d.people ||
+          e.knowledge < d.knowledge * (t.effort ?? 1) ||
+          !pay(e, d.cost))
       )
         continue
-      e.knowledge -= d.knowledge * (t.effort ?? 1)
+      if (!pending) {
+        e.knowledge -= d.knowledge * (t.effort ?? 1)
+        if (w.progressive) {
+          plan(
+            w,
+            t,
+            '研究',
+            d.name,
+            '投入知识 ' +
+              d.knowledge * (t.effort ?? 1) +
+              ' 和' +
+              costLabel(d.cost) +
+              '。试验两季，需余粮和至少 ' +
+              d.people +
+              ' 位居民才能推广。',
+            2,
+            emit,
+          )
+          return
+        }
+      } else conclude(w, pending, '已推广 · ' + d.effect)
       const unlock = t.era < d.era
       t.era = Math.max(t.era, d.era)
       const parents = d.requires.map((r) => e.tech[path(e, r)!]!)
+      if (pending) parents.push(pending.id)
       const deal = e.deals
         .slice()
         .reverse()

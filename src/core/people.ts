@@ -1,4 +1,6 @@
 import { offworld } from './orbit'
+import { deployed } from './campaign'
+import { conclude, ongoing } from './plans'
 import { vows, intention, fulfill, blankVow, type PromiseFields } from './social'
 import { draw } from './random'
 import { annualBudget, bequest, blankBudget, issuance, pay, transfer, upgradeAccounts } from './household'
@@ -495,9 +497,10 @@ export function effort(p: Person): number {
   const base = moves[op][4] + Math.floor(p.traits[j] / 10) + affinity(p, j) + Math.floor(p.skill / 5)
   return Math.floor((base * (100 + p.health) * (p.age + 48 >= p.life ? 75 : 100)) / 20000)
 }
-export function labor(_w: World, t: Town): Labor {
+export function labor(w: World, t: Town): Labor {
   const result: Labor = { 采集: 0, 生产: 0, 研究: 0, 贸易: 0, 守护: 0 }
-  for (const p of t.people.alive) result[p.job] += effort(p)
+  const absent = w.progressive ? deployed(w, t.id) : undefined
+  for (const p of t.people.alive) if (!absent?.has(p.id)) result[p.job] += effort(p)
   for (const j of jobs) result[j] /= 100
   return result
 }
@@ -582,7 +585,7 @@ export function space(w: World, t: Town) {
   for (const v of w.towns) if (v.id !== t.id) available -= v.pop
   return Math.max(0, Math.min(localSpace(w, t), available - t.people.alive.length))
 }
-function breed(w: World, t: Town, shortage: number, humans: number) {
+function breed(w: World, t: Town, shortage: number, humans: number, absent?: Set<number>) {
   const a = t.people.alive,
     pool = t.people,
     n = a.length,
@@ -607,7 +610,7 @@ function breed(w: World, t: Town, shortage: number, humans: number) {
   if (slots <= 0) return
   const women: Person[] = [],
     men: Person[] = []
-  for (const p of a) if (eligible(w, p)) (p.sex === '女' ? women : men).push(p)
+  for (const p of a) if (eligible(w, p) && !absent?.has(p.id)) (p.sex === '女' ? women : men).push(p)
   while (slots && women.length && men.length) {
     const i = draw(w, women.length)
     const m = women[i]
@@ -631,6 +634,7 @@ function breed(w: World, t: Town, shortage: number, humans: number) {
 }
 
 export function live(w: World, t: Town, shortage: number, emit: Emit): void {
+  const absent = w.progressive ? deployed(w, t.id) : undefined
   const pool = t.people,
     a = pool.alive,
     n = a.length
@@ -643,7 +647,7 @@ export function live(w: World, t: Town, shortage: number, emit: Emit): void {
     humans = 0
   for (let i = 0; i < n; i++) {
     const p = a[i]
-    if (p.age >= adult) work(w, t, p)
+    if (p.age >= adult && !absent?.has(p.id)) work(w, t, p)
     if (missed && (i - offset + n) % n < missed) {
       if (p.fearsUntil <= w.tick) remember(w, p, '本季没领到口粮')
       p.fearsUntil = w.tick + 16
@@ -687,10 +691,10 @@ export function live(w: World, t: Town, shortage: number, emit: Emit): void {
       p.order = 0
       remember(w, p, '指派结束，恢复自主选择')
     }
-    if (p.phase) continue
+    if (p.phase || absent?.has(p.id)) continue
     choose(w, p, s)
   }
-  breed(w, t, shortage, humans)
+  breed(w, t, shortage, humans, absent)
   if (w.tick % 16 === 0) befriend(w, pool)
   refresh(pool)
   t.pop = a.length
@@ -698,8 +702,76 @@ export function live(w: World, t: Town, shortage: number, emit: Emit): void {
     emit(t, 'loss', starved + '人死于饥饿', '本季短缺 ' + shortage + ' 份口粮，连续或反复挨饿使健康降至零。')
 }
 
-export function influence(w: World, t: Town, action: Action): string {
+// The following intervention or disaster log owns the ID. The starting
+// population sets the ceiling; residents are selected at each season's end.
+function beginBatch(w: World, t: Town, kind: '迁入' | '疫病', species: Action['species']) {
+  if (ongoing(w, t.id, kind)) throw Error('本城的' + kind + '进程尚未结束')
+  const count = kind === '迁入' ? Math.min(10, space(w, t)) : Math.ceil(t.pop / 4)
+  if (!count) throw Error(kind === '迁入' ? '聚落或世界人口已达上限' : '此地没有居民')
+  const reason =
+    kind === '迁入'
+      ? '登记 ' + count + ' 名' + (species ?? '居民') + '，从下季起分四季落户，每季复核空位。'
+      : '疫病初发，从下季起分四季结算，预计最多 ' + count + ' 人离世。'
+  ;(w.plans ??= []).push({
+    id: w.nextId,
+    kind,
+    town: t.id,
+    subject: kind === '迁入' ? '分批落户' : '疫病流行',
+    reason,
+    start: w.tick,
+    due: w.tick + 4,
+    batch: { count, done: 0, ...(species ? { species } : {}) },
+    notes: [{ tick: w.tick, text: reason }],
+  })
+  return reason
+}
+
+export function processBatches(w: World, emit: Emit) {
+  let changed = false
+  for (const p of w.plans ?? []) {
+    const b = p.batch
+    if (!b || p.end !== undefined || w.tick <= p.start || (p.kind !== '疫病' && p.kind !== '迁入')) continue
+    const t = w.towns[p.town],
+      enter = p.kind === '迁入',
+      before = t.pop
+    const requested = Math.floor((b.count * (w.tick - p.start)) / 4) - b.done
+    const n = Math.min(requested, enter ? space(w, t) : before, b.count - b.done)
+    if (n > 0) {
+      influence(w, t, { town: t.id, power: p.kind, species: b.species }, n)
+      t.delta += t.pop - before
+      b.done += Math.abs(t.pop - before)
+      changed = true
+    }
+    const result = '累计' + (enter ? '落户' : '离世') + ' ' + b.done + ' 人'
+    const text =
+      '本季' +
+      (enter ? '落户' : '离世') +
+      ' ' +
+      n +
+      ' 人，' +
+      result +
+      '。' +
+      (enter && n < requested ? '落户空位不足。' : '')
+    p.notes!.push({ tick: w.tick, text })
+    const finished = w.tick >= p.due || (!enter && !t.pop)
+    if (finished)
+      conclude(
+        w,
+        p,
+        (enter ? '落户' : '疫病') +
+          '结束，' +
+          result +
+          (enter && b.done < b.count ? '，未落户 ' + (b.count - b.done) + ' 人' : ''),
+      )
+    emit(t, p.kind, t.name + ' · ' + (p.result ?? result), text, finished, [p.id])
+  }
+  return changed
+}
+
+export function influence(w: World, t: Town, action: Action, batch?: number): string {
   if (t.id !== action.town) throw Error('聚落不匹配')
+  if (w.progressive && batch === undefined && (action.power === '迁入' || action.power === '疫病'))
+    return beginBatch(w, t, action.power, action.species)
   const pool = t.people,
     a = pool.alive
   if (action.power === '指派') {
@@ -715,7 +787,7 @@ export function influence(w: World, t: Town, action: Action): string {
     return p.name + '（#' + p.id + '）将从事' + job + ' 24 季'
   }
   if (action.power === '迁入') {
-    const k = Math.min(10, space(w, t))
+    const k = Math.min(batch ?? 10, space(w, t))
     const kind = action.species
     if (kind !== undefined && kind !== '人类' && kind !== '森灵') throw Error('未知物种')
     if (k <= 0) throw Error('聚落或世界人口已达上限')
@@ -729,7 +801,7 @@ export function influence(w: World, t: Town, action: Action): string {
   }
   if (action.power === '疫病') {
     const n = a.length,
-      k = Math.ceil(n / 4)
+      k = batch ?? Math.ceil(n / 4)
     if (!n) throw Error('此地没有居民')
     let remain = k,
       keep = 0

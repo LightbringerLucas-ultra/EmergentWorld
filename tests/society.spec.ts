@@ -7,7 +7,7 @@ import { encode } from '../src/core/rules'
 test('接济与断交的两种结局，易帜与受灾居民可以追查', async ({ page: p, context }) => {
   const errors: string[] = []
   p.on('pageerror', (e) => errors.push(e.message))
-  const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+  const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1'
   const btn = (name: string) => p.getByRole('button', { name, exact: true })
   const w = create()
   for (let i = 0; i < 2; i++) intervene(w, { town: 0, power: '迁入' })

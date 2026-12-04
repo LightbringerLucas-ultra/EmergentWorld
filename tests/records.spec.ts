@@ -1,7 +1,7 @@
 import { create, step } from '../src/core'
 import { test, expect } from '@playwright/test'
 import { pathToFileURL } from 'node:url'
-const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1'
 test('在途传记与过期选票均可重建，主世界原样继续', async ({ context, page: p }) => {
   test.setTimeout(90000)
   await context.setOffline(true)

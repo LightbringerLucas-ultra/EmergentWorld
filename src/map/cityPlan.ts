@@ -26,6 +26,8 @@ export type Lot = XY & {
   hx: number
   hy: number
   parcel?: number
+  pending?: boolean
+  crates?: boolean
   kind?: Building
   tree?: boolean
   field?: boolean
@@ -55,18 +57,21 @@ function streets(w: World, t: Town) {
     if (i < 0 || i >= width) return 0
     return tiles[i + j * width] ?? 0
   }
+  const construction = b?.project?.sites ?? []
+  const warehouse = b && b.warehouse >= 0 ? b.warehouse : construction.find((v) => v.type === '仓库')?.tile
+  const main = b?.road.length || construction.some((s) => s.type === '道路')
   const hubs = [
     turn(-2.64, -2.2),
     turn(1.74, 2.51),
     turn(-0.3, -2.83),
     turn(3.13, -0.1),
     turn(2.58, -2.42),
-    b?.road.length ? pos(-0.29, 1.79) : pos(0, 0),
+    main ? pos(-0.29, 1.79) : pos(0, 0),
     turn(-1.23, 2.82),
     turn(-3.62, 1.17),
     turn(2.72, 2.28),
     turn(1.05, 3.52),
-    b && b.warehouse >= 0 ? parcelPos(b.warehouse) : turn(-1.49, -1.48),
+    warehouse !== undefined ? parcelPos(warehouse) : turn(-1.49, -1.48),
     turn(-2.99, 2.46),
     turn(-3.58, -0.52),
     turn(-2.73, 0.24),
@@ -93,14 +98,18 @@ function streets(w: World, t: Town) {
   lot(11, 0.38, 0.31)
   lot(12, 0.35, 0.33)
   lot(13, 0.25, 0.22)
-  if (!b || b.warehouse < 0) lot(10, 0.32, 0.29)
-  for (const entry of b?.sites ?? []) {
+  if (warehouse === undefined) {
+    lot(10, 0.32, 0.29)
+    if (w.progressive) lots[lots.length - 1].crates = true
+  }
+  for (const entry of [...(b?.sites ?? []), ...construction]) {
     const parcel = entry.tile,
       kind = entry.type
     lots.push({
       ...parcelPos(parcel),
       site: { 仓库: 10, 道路: 5, 工坊: 1, 住宅: 6 }[kind],
       parcel,
+      pending: construction.some((v) => v.tile === parcel),
       kind,
       hx: kind === '道路' ? 0.246 : 0.217,
       hy: kind === '道路' ? 0.19 : 0.213,
@@ -206,7 +215,7 @@ function grid(plan: ReturnType<typeof streets>, d: number, block: number) {
     if (x * x + y * y < (R - 0.22) ** 2 && (!water(terrain(x, y)) || paved(x, y))) allowed[i] = 1
   })
   for (const lot of lots) {
-    if (lot.kind === '道路' && lot.parcel !== block) continue
+    if (lot.kind === '道路' && lot.parcel !== block && !lot.pending) continue
     const v = near(pos(lot.x - lot.hx - 1.1 * d, lot.y - lot.hy - 1.1 * d))
     const u = near(pos(lot.x + lot.hx + 1.1 * d, lot.y + lot.hy + 1.1 * d))
     for (let y = Math.floor(v / cols); y <= Math.floor(u / cols); y++)

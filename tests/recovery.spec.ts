@@ -5,7 +5,7 @@ import { create, step, replay } from '../src/core'
 import { encode } from '../src/core/rules'
 import { create as oldCreate, step as oldStep } from '../src/v13'
 import { encode as oldEncode } from '../src/v13/rules'
-const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1'
 const btn = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
 async function upload(p: Page, record: unknown) {
   await expect(btn(p, '导入')).toBeEnabled()

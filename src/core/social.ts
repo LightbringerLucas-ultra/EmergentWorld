@@ -1,6 +1,9 @@
 import type { World, Town, Emit, Action } from './types'
 import { jobs, remember, civilLoss, type Person } from './people'
 import { support, changeFlag } from './nations'
+import type { Alliance, Campaign, Mission } from './campaign'
+import { diplomacy, prepareDiplomacy, sendMission, travelMission, validateAllies } from './diplomacy'
+import { battle, negotiate, propose, noteCampaign, returnHome } from './conflict'
 
 export const aspirations = ['照料乡邻', '传承工艺', '研习学问', '开通商路', '守护家人']
 export const customs = ['共仓节', '传艺会', '读书夜', '互市日', '巡邻礼']
@@ -33,6 +36,7 @@ type Camp = {
 }
 type Stage = '交涉' | '战事' | '重建' | '结束'
 export type Dispute = {
+  campaign?: Campaign
   sides: [Camp, Camp]
   stage: Stage
   since: number
@@ -48,7 +52,13 @@ export type Dispute = {
   flag: number
   end: number
 }
-export type Society = { guilds: Guild[]; cases: Dispute[]; cooling: number[] }
+export type Society = {
+  guilds: Guild[]
+  cases: Dispute[]
+  cooling: number[]
+  allies?: Alliance[]
+  missions?: Mission[]
+}
 function guild(t: Town, rite: number, root: number, tick: number): Guild {
   const cult = t.polity.cult
   return {
@@ -265,6 +275,7 @@ function camp(t: Town): Camp {
   return { town: t.id, nation: t.polity.nation, food: 0, short: 0, score: 0, lost: [], hurt: [], wood: 0 }
 }
 export function dispute(w: World, a: Town, b: Town, id: number) {
+  if (w.progressive) prepareDiplomacy(w)
   const cases = w.society.cases
   if (cases.length >= 24)
     cases.splice(
@@ -287,6 +298,7 @@ export function dispute(w: World, a: Town, b: Town, id: number) {
     flag: -1,
     end: -1,
   })
+  if (w.progressive) cases[cases.length - 1].campaign = propose(w)
   bond(a, b, -78)
   a.polity.conflicts++
   b.polity.conflicts++
@@ -304,6 +316,7 @@ export function socialPower(w: World, a: Town, action: Action) {
   if (!b?.pop || !a.pop || a.polity.nation === b.polity.nation)
     throw Error('请选择不同国家的两个有人居住的城址')
   const pair = a.name + '与' + b.name
+  if (action.power === '结盟' || action.power === '解盟') return sendMission(w, a, b, action.power)
   if (action.power === '争端') {
     if (!canDispute(w, a) || !canDispute(w, b)) throw Error('已有争端或仍受停战约束')
     dispute(w, a, b, w.nextId)
@@ -317,6 +330,7 @@ export function socialPower(w: World, a: Town, action: Action) {
     a.food -= amount
     b.food += amount
     c.gift += amount
+    noteCampaign(w, c, a.name + '送出 ' + amount + ' 份粮。双方同意和谈。')
     c.peace = true
     c.cut = false
     c.log = w.nextId
@@ -324,11 +338,13 @@ export function socialPower(w: World, a: Town, action: Action) {
   }
   if (action.power === '断交' && c.stage === '交涉' && !c.cut) {
     c.cut = true
+    noteCampaign(w, c, '两国断交，停止贸易。')
     c.peace = false
     c.log = w.nextId
     return pair + '断交，两国停止贸易。若交涉期内没有转机，将进入战事。'
   }
   if (action.power === '和谈' && !c.peace) {
+    noteCampaign(w, c, '议会接受和谈，下一季停战。')
     c.peace = true
     c.cut = false
     c.log = w.nextId
@@ -336,12 +352,12 @@ export function socialPower(w: World, a: Town, action: Action) {
   }
   throw Error('此时无法执行这项外交操作')
 }
-function impact(w: World, side: Camp, other: Camp, c: Dispute, loss: boolean) {
+export function impact(w: World, side: Camp, other: Camp, c: Dispute, loss: boolean, picked?: Person) {
   const t = w.towns[side.town]
   // Pick an adult deterministically, favoring those in public service.
   const pool = t.people.alive
-  let p: Person | undefined
-  for (let k = 0; k < pool.length; k++) {
+  let p: Person | undefined = picked
+  for (let k = 0; !picked && k < pool.length; k++) {
     const v = pool[(k + w.tick) % pool.length]
     if (v.age < 64 || side.hurt.includes(v.id)) continue
     p = v
@@ -378,7 +394,7 @@ function impact(w: World, side: Camp, other: Camp, c: Dispute, loss: boolean) {
     p.focus = Math.max(0, p.focus - 16)
   }
 }
-function cease(w: World, c: Dispute, emit: Emit, why: string, settle: boolean) {
+export function cease(w: World, c: Dispute, emit: Emit, why: string, settle: boolean) {
   const [x, y] = c.sides,
     a = w.towns[x.town],
     b = w.towns[y.town]
@@ -396,7 +412,7 @@ function cease(w: World, c: Dispute, emit: Emit, why: string, settle: boolean) {
   c.outcome = why
   const account = (s: Camp) =>
     w.towns[s.town].name +
-    '累计支持 ' +
+    (c.campaign ? '累计战果 ' : '累计支持 ') +
     s.score +
     '，耗粮 ' +
     s.food +
@@ -415,13 +431,21 @@ function cease(w: World, c: Dispute, emit: Emit, why: string, settle: boolean) {
     a.name + '与' + b.name + '结束争端',
     why + account(x) + account(y) + '接济 ' + c.gift + ' 份粮。',
     true,
-    [c.id, c.log],
+    c.campaign ? [c.id, c.log, c.campaign.last] : [c.id, c.log],
   )
   if (won && Math.max(x.score, y.score) * 4 >= Math.min(x.score, y.score) * 5) {
     c.flag = changeFlag(w, win, lose, emit, c.log)
   }
   for (const s of c.sides) w.society.cooling[s.nation] = w.tick + (fought ? 64 : 24)
   c.stage = fought ? '重建' : '结束'
+  if (c.campaign) {
+    c.campaign.phase = c.stage
+    noteCampaign(
+      w,
+      c,
+      why + (c.flag >= 0 ? lose.name + '易帜。' : '') + (fought ? '队伍撤回，两城开始重建。' : ''),
+    )
+  }
   c.since = w.tick
   if (!fought) c.end = w.tick
 }
@@ -431,16 +455,23 @@ function advance(w: World, c: Dispute, emit: Emit) {
     b = w.towns[y.town]
   const elapsed = w.tick - c.since
   if (c.stage === '重建') {
+    const returned = !c.campaign || returnHome(w, c)
     for (const s of c.sides) {
       const t = w.towns[s.town]
-      if (t.pop && t.eco.stock.木材 >= 1) {
+      if (elapsed <= 8 && t.pop && t.eco.stock.木材 >= 1) {
         s.wood++
         t.eco.stock.木材--
         t.polity.unity = Math.min(100, t.polity.unity + 2)
       }
     }
-    if (elapsed >= 8) {
+    if (c.campaign && elapsed <= 8)
+      noteCampaign(w, c, '重建第 ' + elapsed + ' 季，累计用木 ' + x.wood + ' / ' + y.wood + '。')
+    if (elapsed >= 8 && returned) {
       c.stage = '结束'
+      if (c.campaign) {
+        c.campaign.phase = '结束'
+        noteCampaign(w, c, '重建期结束。')
+      }
       c.end = w.tick
       c.log = emit(
         a,
@@ -459,6 +490,11 @@ function advance(w: World, c: Dispute, emit: Emit) {
   }
   if (c.peace) {
     cease(w, c, emit, c.gift ? '双方接受粮援和约。' : '双方接受和约。', false)
+    return
+  }
+  if (w.progressive && c.campaign) {
+    if (c.stage === '交涉') negotiate(w, c, emit)
+    else battle(w, c, emit)
     return
   }
   if (c.stage === '交涉') {
@@ -500,7 +536,29 @@ function advance(w: World, c: Dispute, emit: Emit) {
   }
   if (elapsed >= 8) cease(w, c, emit, '八季后按累计支持议定停战。', true)
 }
+// A crisis can remove someone between seasons. Do not leave them on the map.
+export function validateRoster(w: World, emit: Emit) {
+  if (!w.progressive) return
+  validateAllies(w, emit)
+  for (const m of w.society.missions ?? [])
+    if (m.phase !== '结束' && !w.towns[m.from].people.alive.some((p) => p.id === m.envoy))
+      travelMission(w, m, emit)
+  for (const c of w.society.cases)
+    if (c.campaign && staffed(c))
+      c.campaign.sides.forEach((s, i) => {
+        if (!s.ids.length) return
+        const t = w.towns[c.sides[i].town],
+          present = new Set(t.people.alive.map((p) => p.id))
+        const gone = s.ids.filter((id) => !present.has(id))
+        if (!gone.length) return
+        noteCampaign(w, c, t.name + '队伍减员，#' + gone.join('、#') + ' 已不在名册。')
+        s.ids = s.ids.filter((id) => present.has(id))
+      })
+}
+
 export function social(w: World, emit: Emit) {
+  if (w.progressive) validateRoster(w, emit)
+  if (w.progressive) diplomacy(w, emit)
   if (w.tick % 4 === 0) for (const t of w.towns) if (t.pop) assembly(w, t, emit)
   for (const c of w.society.cases) if (staffed(c)) advance(w, c, emit)
 }

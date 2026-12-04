@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { encode, defaults } from '../src/core/rules'
 import { create, step } from '../src/core'
-const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1'
 test('万人世界 · 断网千年推演、浏览器复现与资料面板', async ({ context, page: p, browser }) => {
   test.setTimeout(180000)
   const errs: string[] = []

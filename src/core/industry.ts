@@ -2,9 +2,33 @@ import type { Action, Emit, Town, World } from './types'
 import { remember, type Person } from './people'
 import { transfer } from './household'
 import { hash } from './random'
+import { deployed } from './campaign'
 
 export type Building = '住宅' | '工坊' | '道路' | '仓库'
-export type Site = { tile: number; type: Building; cost: number; tick: number; builder: number }
+export type Site = {
+  tile: number
+  type: Building
+  cost: number
+  tick: number
+  builder: number
+  project?: number
+}
+export type Planned = Pick<Site, 'tile' | 'type' | 'cost'> & { work: number; need: number }
+export type Project = {
+  id: number
+  title: '主街' | '住宅'
+  sites: Planned[]
+  stage: '选址' | '备料' | '施工' | '启用'
+  pause: string
+  builder: number
+  done: number
+  total: number
+  wood: number
+  stone: number
+  cost: number
+  paid: number
+  log: { tick: number; until: number; text: string }[]
+}
 type Share = { id: number; name: string }
 type Firm = {
   id: number
@@ -46,6 +70,8 @@ export type Note = {
   end: number
 }
 export type City = {
+  project?: Project
+  projects?: Project[]
   road: number[]
   sites: Site[]
   value: number[]
@@ -88,7 +114,7 @@ function local(w: World, t: Town): City {
     value[j] =
       1 + (hash(w.seed + '/' + t.id + '/' + j) % 3) + (g <= 1 || g === 7 ? 4 : g === 5 || g === 6 ? 2 : 0)
   }
-  return {
+  const city: City = {
     road: [],
     sites: [],
     value,
@@ -117,6 +143,8 @@ function local(w: World, t: Town): City {
     status: '等待议会勘选地块',
     defaulted: 0,
   }
+  if (w.progressive === true && t.pop) plan(w, t, city)
+  return city
 }
 export const initIndustry = (w: World): Industry => ({ next: 1, cities: w.towns.map((t) => local(w, t)) })
 export const closed = (w: World, t: Town) => (w.industry?.cities[t.id]?.block ?? -1) >= 0
@@ -151,19 +179,15 @@ function join(w: World, t: Town, p: Person, id: number) {
   transfer(w, t, p, null, 4, 14)
   remember(w, p, '以 4 铜入股' + t.name + '工坊 #' + id + '，取得一半分配权。')
 }
-const builder = (t: Town) =>
-  t.people.alive.find((p) => adult(p) && p.job === '生产') ?? t.people.alive.find(adult)
+const builder = (t: Town, absent?: Set<number>) =>
+  t.people.alive.find((p) => adult(p) && p.job === '生产' && !absent?.has(p.id)) ??
+  t.people.alive.find((p) => adult(p) && !absent?.has(p.id))
 function build(w: World, t: Town, c: City, p: Person, type: Building, tile: number) {
   const cost = c.value[tile]
   if (type === '住宅') transfer(w, t, null, p, cost, 13)
   c.sites.push({ tile, type, tick: w.tick, cost, builder: p.id })
 }
-function buildStreet(w: World, t: Town, c: City, emit: Emit) {
-  const s = t.eco.stock
-  c.status = '筹建主街，需木材 3、石料 3、成年居民与公库铜币'
-  if (s.木材 < 3 || s.石料 < 3) return
-  const p = builder(t)
-  if (!p) return
+function streetPlan(c: City, budget: number) {
   let best = Infinity,
     road: number[] = [],
     warehouse = -1,
@@ -179,7 +203,7 @@ function buildStreet(w: World, t: Town, c: City, emit: Emit) {
             const f = r[0] + a,
               h = r[r.length - 1] + b,
               price = cost + c.value[f] + c.value[h]
-            if (price + 12 > t.people.bank) continue
+            if (price + 12 > budget) continue
             const score = price + (z - x) - (c.ground[f] === 4 ? 5 : 0) - (c.ground[h] === 8 ? 5 : 0)
             if (score >= best) continue
             best = score
@@ -188,6 +212,15 @@ function buildStreet(w: World, t: Town, c: City, emit: Emit) {
             workshop = f
           }
       }
+  return { road, warehouse, workshop, best }
+}
+function buildStreet(w: World, t: Town, c: City, emit: Emit) {
+  const s = t.eco.stock
+  c.status = '筹建主街，需木材 3、石料 3、成年居民与公库铜币'
+  if (s.木材 < 3 || s.石料 < 3) return
+  const p = builder(t)
+  if (!p) return
+  const { road, warehouse, workshop, best } = streetPlan(c, t.people.bank)
   if (!road.length) return
   c.road = road
   c.warehouse = warehouse
@@ -221,10 +254,7 @@ function buildStreet(w: World, t: Town, c: City, emit: Emit) {
   )
   c.anchor = emit(t, '街区', t.name + '主街落成', note, true)
 }
-function housing(w: World, t: Town, c: City) {
-  if (w.tick % 4 || t.eco.stock.木材 < 2 || c.houses >= 8 || t.pop <= c.houses * 20) return
-  const p = builder(t)
-  if (!p) return
+function housePlan(c: City) {
   let cost = Infinity,
     plot = -1
   for (const k of c.road)
@@ -235,6 +265,13 @@ function housing(w: World, t: Town, c: City) {
         plot = tile
       }
     }
+  return { plot, cost }
+}
+function housing(w: World, t: Town, c: City) {
+  if (w.tick % 4 || t.eco.stock.木材 < 2 || c.houses >= 8 || t.pop <= c.houses * 20) return
+  const p = builder(t)
+  if (!p) return
+  const { plot, cost } = housePlan(c)
   if (t.people.bank < cost + 12) return
   build(w, t, c, p, '住宅', plot)
   t.eco.stock.木材 -= 2
@@ -244,6 +281,180 @@ function housing(w: World, t: Town, c: City) {
     c,
     '议会用木材 2，按地价付 ' + p.name + ' #' + p.id + ' ' + cost + ' 铜，住宅落在地块 ' + plot + '。',
   )
+}
+function trace(w: World, p: Project, text: string) {
+  const prior = p.log.at(-1)
+  if (prior?.text === text && prior.until + 1 === w.tick) prior.until = w.tick
+  else p.log.push({ tick: w.tick, until: w.tick, text })
+}
+function plan(w: World, t: Town, c: City) {
+  const street = c.road.length === 0
+  const sites: Planned[] = []
+  function add(type: Building, tile: number) {
+    const cost = c.value[tile]
+    const need = type === '道路' ? 2 + Math.floor(cost / 2) : (type === '住宅' ? 9 : 6) + cost
+    sites.push({ type, tile, cost, need, work: 0 })
+  }
+  let note = ''
+  if (street) {
+    let d = streetPlan(c, t.people.bank)
+    if (!d.road.length) d = streetPlan(c, Infinity)
+    for (const tile of d.road) add('道路', tile)
+    add('工坊', d.workshop)
+    add('仓库', d.warehouse)
+    note = '比较地价、路程及林河位置，选定方案 ' + d.best + ' 分。'
+  } else {
+    if (w.tick % 4 || c.block >= 0 || c.houses >= 8 || t.pop <= c.houses * 20) return
+    const { plot } = housePlan(c)
+    if (plot < 0) return
+    add('住宅', plot)
+    note = t.pop + ' 人，现有 ' + c.houses + ' 栋住宅，每栋按 20 人筹建，选择沿街最便宜的空地。'
+  }
+  const project: Project = {
+    id: w.tick,
+    title: street ? '主街' : '住宅',
+    sites,
+    stage: '选址',
+    pause: '',
+    builder: 0,
+    done: 0,
+    total: sites.reduce((s, p) => s + p.need, 0),
+    wood: 0,
+    stone: 0,
+    cost: sites.reduce((s, p) => s + p.cost, 0),
+    paid: 0,
+    log: [],
+  }
+  c.project = project
+  if (street) c.status = '议会已选定主街地块'
+  trace(
+    w,
+    project,
+    '选址 · ' +
+      note +
+      sites.map((v) => v.type + ' #' + v.tile).join('、') +
+      '。预算 ' +
+      project.cost +
+      ' 铜。',
+  )
+}
+export const materials = (p: Project) => (p.title === '主街' ? { wood: 3, stone: 3 } : { wood: 2, stone: 0 })
+function construct(w: World, t: Town, c: City, emit: Emit) {
+  const p = c.project!
+  if (w.tick === p.id) return
+  function pause(text: string) {
+    p.pause = text
+    trace(w, p, '停工 · ' + text)
+    if (p.title === '主街') c.status = p.title + '停工 · ' + text
+  }
+  p.pause = ''
+  const absent = deployed(w, t.id)
+  const worker =
+    t.people.alive.find((r) => r.id === p.builder && adult(r) && !absent.has(r.id)) ?? builder(t, absent)
+  p.builder = worker?.id ?? 0
+  if (!worker) return pause(t.pop ? '缺少可在城内领工的健康成年人' : '城址无人，待复居')
+  if (c.block >= 0) return pause('道路 #' + c.block + ' 阻断')
+  // An unfinished street cannot hire shareholders or ship orders. Retain
+  // a public reserve of twelve copper coins; transfer only on completion.
+  if (t.people.bank < p.cost - p.paid + 12) return pause('民生公账需至少 ' + (p.cost - p.paid + 12) + ' 铜')
+  const m = materials(p),
+    s = t.eco.stock
+  if (p.wood < m.wood || p.stone < m.stone) {
+    p.stage = '备料'
+    const wood = Math.min(m.wood - p.wood, s.木材, 2),
+      stone = Math.min(m.stone - p.stone, s.石料, 2)
+    if (!wood && !stone)
+      return pause(
+        '公仓缺' +
+          [p.wood < m.wood ? '木材' : '', p.stone < m.stone ? '石料' : ''].filter(Boolean).join('与'),
+      )
+    s.木材 -= wood
+    p.wood += wood
+    s.石料 -= stone
+    p.stone += stone
+    const ready = p.wood === m.wood && p.stone === m.stone
+    trace(w, p, '备料 · 从公仓领木材 ' + wood + '、石料 ' + stone + (ready ? '，下季可施工。' : '。'))
+    if (p.title === '主街') c.status = ready ? '主街材料到齐' : '主街正在备料'
+    return
+  }
+  p.stage = '施工'
+  let skilled = 0
+  for (const r of t.people.alive)
+    if (adult(r) && r.job === '生产' && !absent.has(r.id) && ++skilled === 4) break
+  const strain = t.food === 0 || worker.hunger > 60,
+    proficient = worker.skill >= 24 && worker.job === '生产'
+  const capacity = 2 + skilled + Number(proficient) + Math.min(2, t.era)
+  const work = Math.min(p.total - p.done, strain ? Math.ceil(capacity / 2) : capacity)
+  p.done += work
+  worker.focus = Math.max(0, worker.focus - 2)
+  const result: string[] = []
+  for (let left = work; left > 0;) {
+    const next = p.sites[0]
+    const delta = Math.min(next.need - next.work, left)
+    next.work += delta
+    left -= delta
+    const complete = next.work === next.need
+    result.push(
+      next.type + ' #' + next.tile + ' +' + delta + (complete ? '，验收付 ' + next.cost + ' 铜' : ''),
+    )
+    if (!complete) continue
+    const { tile, type, cost } = p.sites.shift()!
+    transfer(w, t, null, worker, cost, 13)
+    p.paid += cost
+    c.sites.push({ tile, type, cost, tick: w.tick, builder: worker.id, project: p.id })
+    if (type === '道路') c.road.push(tile)
+    if (type === '住宅') c.houses++
+    if (type === '仓库') c.warehouse = tile
+    if (type === '工坊') c.workshop = tile
+  }
+  trace(
+    w,
+    p,
+    '施工 · ' +
+      worker.name +
+      ' #' +
+      worker.id +
+      ' 领工。基础 2、生产劳力 +' +
+      skilled +
+      (proficient ? '、熟练 +1' : '') +
+      '、时代 +' +
+      Math.min(2, t.era) +
+      (strain ? '，粮食吃紧减半' : '') +
+      '，本季完成 ' +
+      work +
+      ' 工。' +
+      result.join('。') +
+      '。',
+  )
+  if (p.title === '主街') c.status = '主街施工 ' + p.done + ' / ' + p.total + ' 工'
+  if (p.sites.length) return
+  p.stage = '启用'
+  const summary =
+    '第 ' +
+    p.id +
+    ' 季选址，第 ' +
+    w.tick +
+    ' 季验收。投入木材 ' +
+    p.wood +
+    '、石料 ' +
+    p.stone +
+    '，完成 ' +
+    p.done +
+    ' 工，实付 ' +
+    p.paid +
+    ' 铜。'
+  trace(w, p, '启用 · ' + summary)
+  record(w, c, p.title + '落成。' + summary)
+  const event = emit(t, p.title === '主街' ? '街区' : '落成', t.name + p.title + '落成', summary, true, [
+    c.anchor,
+    t.polity.founder,
+  ])
+  if (p.title === '主街') {
+    c.anchor = event
+    c.status = '主街已启用，下季招募工坊业主'
+  }
+  ;(c.projects ??= []).push(p)
+  delete c.project
 }
 // Public deposits back the street bank in full. One note is shared by debtor
 // and creditor. Cash in escrow or the bank is never part of council cash.
@@ -463,10 +674,11 @@ function order(w: World, t: Town, c: City) {
   const input = c.stock ? 0 : 2
   if (input) {
     const all = t.people.alive
+    const away = w.progressive ? deployed(w, t.id) : undefined
     let employee: Person | undefined
     for (let i = 0; i < all.length; i++) {
       const p = all[(i + f.batches) % all.length]
-      if (adult(p) && (p.job === '生产' || p.job === '贸易')) {
+      if (adult(p) && (p.job === '生产' || p.job === '贸易') && !away?.has(p.id)) {
         employee = p
         break
       }
@@ -528,12 +740,12 @@ function cityTurn(w: World, t: Town, c: City, emit: Emit) {
     c.used++
     c.supplies--
   }
-  if (!c.road.length) {
+  if (!w.progressive && !c.road.length) {
     if (t.pop) buildStreet(w, t, c, emit)
     if (!c.road.length) return
   }
   if (c.block >= 0 && w.tick - c.broken >= 28 && t.eco.stock.石料 >= 2 && t.people.bank >= 4) {
-    const b = builder(t)
+    const b = builder(t, w.progressive ? deployed(w, t.id) : undefined)
     if (b) {
       t.eco.stock.石料 -= 2
       transfer(w, t, null, b, 4, 13)
@@ -541,8 +753,14 @@ function cityTurn(w: World, t: Town, c: City, emit: Emit) {
       c.block = -1
     }
   }
+  if (w.progressive === true) {
+    if (t.pop && !c.project) plan(w, t, c)
+    const street = c.project?.title === '主街'
+    if (c.project) construct(w, t, c, emit)
+    if (street || !c.road.length) return
+  }
   if (c.block < 0 && t.pop) {
-    housing(w, t, c)
+    if (!w.progressive) housing(w, t, c)
     if (!c.firm) incorporate(w, t, c, emit)
   }
   const f = c.firm

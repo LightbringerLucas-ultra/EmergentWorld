@@ -1,3 +1,4 @@
+import { deployed } from './campaign'
 import { siteAt } from './continent'
 import { initEco } from './economy'
 import { attach } from './nations'
@@ -9,6 +10,8 @@ import { maxTowns, type Emit, type Town, type World } from './types'
 
 type Site = ReturnType<typeof siteAt>
 export type Trip = {
+  survey?: number
+  notes?: { tick: number; text: string }[]
   id: number
   from: number
   to: number
@@ -236,6 +239,7 @@ function volunteers(
 ) {
   const kin = to && new Set(to.people.alive.map((p) => p.id))
   const ranked: Choice[] = []
+  const absent = w.progressive ? deployed(w) : undefined
   for (const group of groups) {
     if (group.length > room) continue
     let count = 0,
@@ -243,7 +247,7 @@ function volunteers(
       lead: Person | undefined
     for (const p of group) {
       if (p.age < 64) continue
-      if (p.id === src.polity.leader || p.order > w.tick || p.health < 40) {
+      if (p.id === src.polity.leader || p.order > w.tick || p.health < 40 || absent?.has(p.id)) {
         lead = undefined
         break
       }
@@ -409,6 +413,7 @@ function depart(w: World, src: Town, site: Site, chosen: Choice, building: boole
     ...Object.values(skills),
   ])
   w.trips.push({
+    ...(w.progressive ? { notes: [{ tick: w.tick, text: '启程 · ' + reason }] } : {}),
     id,
     from: src.id,
     to: to?.id ?? -1,
@@ -456,6 +461,11 @@ export function supplyTrip(w: World, id: number): string {
   r.received += amount
   r.anchor = w.nextId // intervene records the intervention next.
   r.note = '队伍 #' + id + ' 获得额外口粮 ' + amount + ' 份，可供全队 2 季。'
+  if (w.progressive) {
+    const notes = (r.notes ??= [{ tick: r.departed, text: r.reason }])
+    notes.push({ tick: w.tick, text: r.note })
+    if (notes.length > 48) notes.splice(1, 1)
+  }
   return r.note
 }
 
@@ -511,6 +521,7 @@ function arrival(w: World, r: Trip, emit: Emit) {
     }
   }
   w.moves.push({
+    ...(r.notes ? { notes: [...r.notes, { tick: w.tick, text: tag + to.name + ' · ' + why }] } : {}),
     from: r.from,
     to: to.id,
     tick: w.tick,
@@ -741,7 +752,26 @@ export function travel(w: World, emit: Emit) {
       r.note += '原地等待救援，修改地形后或来春重试通路。'
     } else if (rest) r.mode = '补给'
     else if (r.cursor < r.route.length - 1) move(w, r, emit)
-    if (!r.blocked && r.cursor === r.route.length - 1) {
+    if (w.progressive) {
+      if (
+        !r.returning &&
+        !r.blocked &&
+        r.cursor === r.route.length - 1 &&
+        validSite(w, r) &&
+        r.survey === undefined
+      ) {
+        r.survey = w.tick
+        r.mode = '扎营'
+        r.note += r.to < 0 ? '抵达预定城址。勘查土地，下季复核后建村。' : '抵达城外扎营，下季确认接纳后定居。'
+      }
+      const notes = (r.notes ??= [{ tick: r.departed, text: r.reason }])
+      notes.push({
+        tick: w.tick,
+        text: r.mode + ' · ' + r.cursor + '/' + (r.route.length - 1) + ' 格，余粮 ' + r.food + '。' + r.note,
+      })
+      if (notes.length > 48) notes.splice(1, 1)
+    }
+    if (!r.blocked && r.cursor === r.route.length - 1 && r.survey !== w.tick) {
       if (validSite(w, r)) {
         arrival(w, r, emit)
         continue

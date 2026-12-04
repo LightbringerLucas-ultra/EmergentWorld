@@ -2,6 +2,8 @@ import type { World, Town, Emit, Action } from './types'
 import { initEco, goods } from './economy'
 import { initPeople, resettle, live } from './people'
 import { initPolity, found } from './polity'
+import { plan, ongoing, conclude } from './plans'
+import { deployed } from './campaign'
 import { households } from './migration'
 import { assembly } from './council'
 import { hash } from './random'
@@ -199,23 +201,43 @@ function buildPort(w: World, t: Town, emit: Emit) {
     e = t.eco,
     s = e.stock,
     c = o.seat[t.id]
-  const arc = w.setup.drive !== '光帆' && w.setup.magic && e.tech.灵能机 !== undefined && s.灵晶 >= 6
-  if (w.setup.drive === '灵航' && !arc) return
-  if (
-    t.era < 4 ||
-    !c.active ||
-    t.pop < 40 ||
-    e.knowledge < 100 ||
-    s.机件 < 4 ||
-    !s.芯片 ||
-    (!arc && (e.tech.风电 === undefined || s.纤维 < 8))
-  )
-    return
-  e.knowledge -= 100
-  s.机件 -= 4
-  s.芯片--
-  if (arc) s.灵晶 -= 6
-  else s.纤维 -= 8
+  const pending = w.plans?.find((p) => p.kind === '星港' && p.end === undefined)
+  if (pending && (pending.town !== t.id || pending.due > w.tick || !t.pop || c.outage)) return
+  const arc = pending
+    ? pending.subject === '灵航'
+    : w.setup.drive !== '光帆' && w.setup.magic && e.tech.灵能机 !== undefined && s.灵晶 >= 6
+  if (!pending) {
+    if (w.setup.drive === '灵航' && !arc) return
+    if (
+      t.era < 4 ||
+      !c.active ||
+      t.pop < 40 ||
+      e.knowledge < 100 ||
+      s.机件 < 4 ||
+      !s.芯片 ||
+      (!arc && (e.tech.风电 === undefined || s.纤维 < 8))
+    )
+      return
+    e.knowledge -= 100
+    s.机件 -= 4
+    s.芯片--
+    if (arc) s.灵晶 -= 6
+    else s.纤维 -= 8
+    if (w.progressive) {
+      plan(
+        w,
+        t,
+        '星港',
+        arc ? '灵航' : '光帆',
+        '投入知识 100、机件 4、芯片 1 和' +
+          (arc ? '灵晶 6' : '纤维 8') +
+          '。建设四季，有人值守且供电时验收。',
+        4,
+        emit,
+      )
+      return
+    }
+  } else conclude(w, pending, '星港通电启用')
   o.mode = arc ? '灵航' : '光帆'
   o.port = t.id
   o.milestone = emit(
@@ -224,18 +246,24 @@ function buildPort(w: World, t: Town, emit: Emit) {
     t.name + '建成' + o.mode + '星港',
     '耗费知识 100、机件 4、芯片 1 和' + (arc ? '灵晶 6' : '纤维 8') + '。航线连接母星与邻近恒星系的晨星。',
     true,
-    [e.tech.机械生命 ?? -1, c.anchor, o.milestone],
+    [e.tech.机械生命 ?? -1, c.anchor, o.milestone, pending?.id ?? -1],
   )
   line(w, t.name + '建成' + o.mode + '星港。')
 }
 export const awaySeasons = 12
 const flightCost = 60
 function settlers(t: Town, w: World) {
+  const absent = w.progressive ? deployed(w) : undefined
   const groups = households(t).filter(
     (g) =>
       g.some((p) => p.age >= 64 && p.age < 170 && p.traits[4] >= 40) &&
       g.every(
-        (p) => p.health > 32 && p.id !== t.polity.leader && p.order <= w.tick && p.age + awaySeasons < p.life,
+        (p) =>
+          !absent?.has(p.id) &&
+          p.health > 32 &&
+          p.id !== t.polity.leader &&
+          p.order <= w.tick &&
+          p.age + awaySeasons < p.life,
       ),
   )
   const choice: Person[] = []
@@ -591,10 +619,34 @@ function sustain(w: World, t: Town, emit: Emit) {
           : t.pop * 5 >= o.garden * 4 && o.garden < 185
             ? '水培'
             : undefined
-    if (type && s.矿石 >= 6 && (type === '工厂' || s.机件)) {
+    const pending = w.plans?.find((p) => p.kind === '晨星' && p.end === undefined)
+    if (pending) {
+      if (w.tick >= pending.due && t.pop) {
+        block(w, pending.subject as Module)
+        conclude(w, pending, '曙港启用' + pending.subject)
+        emit(
+          w.towns[pending.town],
+          '落成',
+          pending.result!,
+          '晨星建设历时 ' + (w.tick - pending.start) + ' 季。',
+          true,
+          [pending.id],
+        )
+      }
+    } else if (type && s.矿石 >= 6 && (type === '工厂' || s.机件)) {
       s.矿石 -= 6
       if (type !== '工厂') s.机件--
-      block(w, type)
+      if (w.progressive)
+        plan(
+          w,
+          w.towns[o.port],
+          '晨星',
+          type,
+          '曙港投料 6 矿石' + (type === '工厂' ? '' : '、1 机件') + '，四季后验收。',
+          4,
+          emit,
+        )
+      else block(w, type)
     }
   }
   t.capacity = Math.min(160, o.garden)

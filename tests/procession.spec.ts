@@ -6,7 +6,7 @@ import { encode } from '../src/core/rules'
 import { procession } from '../src/map/procession'
 
 test('断网在甲板上找到林庭棠，逐季追踪到登陆和建村', async ({ context, page: p }) => {
-  const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+  const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1'
   const errors: string[] = []
   p.on('pageerror', (e) => errors.push(e.message))
   const btn = (name: string) => p.getByRole('button', { name, exact: true })

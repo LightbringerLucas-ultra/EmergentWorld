@@ -1,5 +1,6 @@
 import type { Town } from '../core/types'
 import { details, detailStrength } from './cityCostume'
+import { worksite } from './worksite'
 import { barrier, cart, crate, premises } from './avenue'
 import { building } from './building'
 import { colors, pen, rng, surface, tree, type C } from './draw'
@@ -105,6 +106,15 @@ function lotArt(c: C, t: Town, s: Lot, q: () => number) {
     era = t.era,
     team = t.polity.nation >= 0 ? t.polity.nation : t.id
   const timber = era < 3
+  if (s.pending) return
+  if (s.crates) {
+    o('#41543988', 0, 6, 26, 12)
+    for (const x of [-13, -3, 7]) crate(c, x, 8)
+    crate(c, 2, -1)
+    r('#725340', 8, -24, 2, 26)
+    flag(c, 9, -24, colors[team], 0)
+    return
+  }
   if (s.tree) {
     o('#37574142', 11, 11, 27, 8)
     const height = 1.65 + q() * 0.95
@@ -389,6 +399,12 @@ export function animateTown(c: C, t: Town, p: Plan, street: City | undefined, ti
       ),
     )
   if (street) {
+    const build = street.project
+    if (build)
+      for (const s of build.sites) {
+        const a = parcelPos(s.tile)
+        worksite(c, a.x * 100, a.y * 100, s, build.stage, !!build.pause)
+      }
     if (street.block >= 0) {
       const a = parcelPos(street.block)
       barrier(c, a.x * 100, a.y * 100 + 4)

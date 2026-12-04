@@ -6,6 +6,7 @@ import { cityPlan, cityRadius, cityZoom, squared, parcelPos, type Plan } from '.
 import { crowd, type Crowd, type Body } from './cityPeople'
 import { actor, animateTown, townArt, dots } from './cityArt'
 import { nextStop } from './nextStop'
+import { units } from './processData'
 
 export { cityRadius, cityZoom }
 type Match = { town: number; focus: NonNullable<Focus>; parcel?: number }
@@ -76,6 +77,7 @@ export function cityScene() {
     at = -1,
     actions = -1
   let visible: Visible[] = []
+  let away = new Set<number>()
   function clear() {
     cities.clear()
     visible = []
@@ -87,6 +89,7 @@ export function cityScene() {
     if (world && (world.seed !== w.seed || at > w.tick || actions > w.actions.length)) clear()
     if (w !== world || at !== w.tick || actions !== w.actions.length) {
       world = w
+      away = new Set(units(w).flatMap((v) => v.members.map((p) => p.id)))
       at = w.tick
       actions = w.actions.length
       revision++
@@ -112,6 +115,8 @@ export function cityScene() {
       t.pop > 5000,
       b?.block,
       b?.sites.map((s) => s.tile + s.type).join(':'),
+      b?.project?.sites.map((s) => s.tile + s.type).join(':'),
+      w.progressive,
     ].join('/')
     const paint = [
       t.era,
@@ -123,7 +128,7 @@ export function cityScene() {
     if (!s || s.layout !== layout || s.plan.open.length < t.people.alive.length) {
       const plan = cityPlan(w, t)
       const people = crowd(plan)
-      people.refresh(t, s?.people.members, s?.driver)
+      people.refresh(t, s?.people.members, s?.driver, away)
       s = { layout, paint, plan, people, level: 0, high: false, driver: s?.driver, rev: revision }
       cities.set(t.id, s)
     } else {
@@ -131,7 +136,7 @@ export function cityScene() {
         s.art = undefined
         s.paint = paint
       }
-      s.people.refresh(t)
+      s.people.refresh(t, undefined, undefined, away)
       s.rev = revision
       s.level = 0
     }

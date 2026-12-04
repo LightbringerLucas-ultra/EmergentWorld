@@ -1,13 +1,14 @@
 import type { World, Town } from '../core/types'
 import type { C } from './draw'
+import { allied } from '../core/campaign'
 
-export function connection(a: Town, b: Town, tick: number) {
+export function connection(a: Town, b: Town, tick: number, world?: World) {
   if (!a.pop || !b.pop) return
   const bond = a.polity.relations[b.id]
   const kind =
     a.polity.nation === b.polity.nation
       ? 'federal'
-      : bond >= 60
+      : (world?.progressive ? allied(world, a, b) : bond >= 60)
         ? 'allied'
         : bond < -50
           ? 'embargo'
@@ -45,7 +46,7 @@ export function links(w: World, selected: number | null) {
   for (const a of w.towns)
     for (const b of w.towns) {
       if (a.id >= b.id || (selected !== null && a.id !== selected && b.id !== selected)) continue
-      const status = connection(a, b, w.tick)
+      const status = connection(a, b, w.tick, w)
       if (!status) continue
       if (
         selected === null &&

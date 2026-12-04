@@ -1,7 +1,10 @@
 import { influence } from './people'
+import { ongoing } from './plans'
 import { draw } from './random'
 import { maxTowns, type World, type Town, type Emit } from './types'
 import { dispute, canDispute, pending, embargo } from './social'
+import { allied, opposed } from './campaign'
+import { considerMission, validateAllies } from './diplomacy'
 import { nations, distance, succession } from './nations'
 export { unionName } from './names'
 
@@ -231,6 +234,7 @@ function meet(w: World, a: Town, b: Town, emit: Emit) {
     return
   }
   if (pending(w, a, b) || embargo(w, a, b)) return
+  if (w.progressive && opposed(w, a, b)) return
   // Dormant distant contacts do not create new annual negotiations.
   // Established treaties and tensions still receive an occasional review.
   const separation = distance(a, b)
@@ -285,16 +289,19 @@ function meet(w: World, a: Town, b: Town, emit: Emit) {
     bond = -77
   } else if (before >= -50 && bond < -50) treaty('互相禁运', '关系低于 -50，贸易暂停。')
   else if (before < -50 && bond >= -50) treaty('恢复贸易', '双方解除禁运。')
-  else if (before < 60 && bond >= 60) {
+  else if (!w.progressive && before < 60 && bond >= 60) {
     treaty('缔结学术同盟', '双方共享知识，关系提升至 75。')
     bond = 75
-  } else if (before >= 60 && bond < 60) {
+  } else if (!w.progressive && before >= 60 && bond < 60) {
     treaty('解除同盟', '知识交流停止，关系降至 45。')
     bond = 45
   }
-  if (bond >= 60) {
-    a.eco.knowledge += b.era + 1
-    b.eco.knowledge += a.era + 1
+  if (w.progressive) bond = considerMission(w, a, b, bond, emit, reason)
+  if (bond >= 60 && (!w.progressive || allied(w, a, b))) {
+    if (!w.progressive) {
+      a.eco.knowledge += b.era + 1
+      b.eco.knowledge += a.era + 1
+    }
     if (p.cult !== q.cult && Math.abs(p.zeal - q.zeal) >= 15 && draw(w, 6) === 0) {
       const [src, dst] = p.zeal > q.zeal ? [a, b] : [b, a]
       dst.polity.cult = src.polity.cult
@@ -356,7 +363,12 @@ function society(w: World, t: Town, emit: Emit) {
   const herbal = ec.stock.草药 >= 8
   const pressure = (crowded ? 4 : -3) + p.hungry + (wooded ? 0 : 1) - (herbal ? 1 : 0)
   p.risk = clamp(p.risk + pressure)
-  if (p.risk > 65 && draw(w, 100) < (p.risk - 64) / 4 && t.pop >= 20) {
+  if (
+    p.risk > 65 &&
+    draw(w, 100) < (p.risk - 64) / 4 &&
+    t.pop >= 20 &&
+    (!w.progressive || !ongoing(w, t.id, '疫病'))
+  ) {
     const old = t.pop
     const note = influence(w, t, { town: t.id, power: '疫病' })
     t.delta += t.pop - old
@@ -364,12 +376,12 @@ function society(w: World, t: Town, emit: Emit) {
     p.crisis = emit(
       t,
       '灾害',
-      t.name + '暴发疫病，' + (old - t.pop) + ' 人离世',
+      w.progressive ? t.name + '暴发疫病' : t.name + '暴发疫病，' + (old - t.pop) + ' 人离世',
       '人口密度、粮食与药材共同决定压力。风险指数达 ' +
         p.risk +
         '，' +
         note +
-        '。' +
+        (w.progressive ? '' : '。') +
         (herbal ? '以 8 份草药缓解恐慌。' : '草药不足，恐慌加重。'),
       true,
       [p.crisis, w.catalysts[t.id], p.anchor],
@@ -441,6 +453,7 @@ export function politics(w: World, emit: Emit) {
     assembly(w, t, emit)
   }
   nations(w, emit)
+  if (w.progressive) validateAllies(w, emit)
   for (const a of active) for (const b of active) if (b.id > a.id) meet(w, a, b, emit)
   for (const t of w.towns) institutions(w, t, emit)
   for (const t of active) t.polity.prior = [...t.polity.contacts]

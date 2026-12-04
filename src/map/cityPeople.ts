@@ -73,12 +73,12 @@ export function crowd(plan: Plan) {
     b.x = pts[b.cell].x
     b.y = pts[b.cell].y
   }
-  function refresh(t: Town, previous?: Map<number, Body>, driver?: number) {
+  function refresh(t: Town, previous?: Map<number, Body>, driver?: number, away?: Set<number>) {
     version++
     pending = true
     for (const p of t.people.alive) {
       const b = members.get(p.id)
-      if (b) b.sequence = version
+      if (b && !away?.has(p.id)) b.sequence = version
     }
     for (const [id, b] of members)
       if (b.sequence !== version) {
@@ -87,6 +87,7 @@ export function crowd(plan: Plan) {
       }
     const oldDriver = driver === undefined ? undefined : previous?.get(driver)
     const assign = (person: Person) => {
+      if (away?.has(person.id)) return
       const target = wish(person, t)
       let b = members.get(person.id)
       if (!b) {

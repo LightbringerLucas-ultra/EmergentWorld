@@ -2,6 +2,9 @@ import { hash } from './random'
 import type { Setup, Power, Action, World } from './types'
 export const defaults: Setup = { limit: 1000, start: 100, climate: '温和', magic: true, faith: false }
 export const costs: Record<Power, number> = {
+  启用进程: 0,
+  结盟: 3,
+  解盟: 3,
   援粮: 10,
   阻路: 8,
   修路: 4,

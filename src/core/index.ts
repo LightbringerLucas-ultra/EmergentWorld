@@ -18,8 +18,9 @@ import { encounter } from './encounter'
 import { hash } from './random'
 import { continent, siteAt } from './continent'
 import { initEco, produce, trade, develop, gift } from './economy'
-import { initPeople, labor, live, influence } from './people'
+import { initPeople, labor, live, influence, processBatches } from './people'
 import { initPolity, found, politics } from './polity'
+import { settlePlans } from './plans'
 import { defaults, costs, names, maxTick, maxActions, encode, type RecordFile } from './rules'
 import type { Setup, World, Log, Town, Emit, Action } from './types'
 export type { Terrain } from './terrain'
@@ -119,6 +120,8 @@ export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
     catalysts: [-1, -1, -1, -1],
     sources: {},
   }
+  check(opts.progressive === undefined || typeof opts.progressive === 'boolean')
+  if (opts.progressive) w.setup.progressive = w.progressive = true
   if (opts.drive !== undefined) {
     check(opts.drive === '光帆' || (magic && opts.drive === '灵航'), '星港路线与魔法规则冲突')
     w.setup.drive = opts.drive
@@ -241,12 +244,14 @@ export function step(w: World) {
     t.drought = Math.max(0, t.drought - 1)
     t.blessing = Math.max(0, t.blessing - 1)
   }
+  if (w.progressive && processBatches(w, emit)) succession(w, emit)
   social(w, emit)
   politics(w, emit)
   travel(w, emit)
   if (w.tick % 4 === 0) migrate(w, emit)
   industry(w, emit)
   orbit(w, emit)
+  if (w.progressive) settlePlans(w, emit)
   if (w.tick % 20 === 0) sample(w)
   flush(w, begin)
 }
@@ -266,12 +271,19 @@ export function intervene(w: World, action: Action) {
   const altered: [number, number][] = []
   let note = ''
   switch (power) {
+    case '启用进程':
+      check(!w.progressive, '已启用逐季进程')
+      w.progressive = true
+      note = '保留已经发生的事情，新战事、盟约和工程按进程规则演化。'
+      break
     case '磁暴':
     case '复电':
     case '封航':
     case '通航':
       note = orbitPower(w, t, a)
       break
+    case '结盟':
+    case '解盟':
     case '争端':
     case '接济':
     case '断交':
@@ -407,7 +419,7 @@ export function intervene(w: World, action: Action) {
     w.history.at(-1)!.altered = altered
     rezone(w)
   }
-  if (power === '疫病' || power === '迁入') succession(w, recorder(w))
+  if (!w.progressive && (power === '疫病' || power === '迁入')) succession(w, recorder(w))
   flush(w, start)
 }
 

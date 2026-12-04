@@ -8,7 +8,7 @@ try {
   async function session(path, previous) {
     const p = await c.newPage()
     const press = (name) => p.getByRole('button', { name, exact: true }).click({ timeout: 10000 })
-    await p.goto(pathToFileURL(path).href)
+    await p.goto(pathToFileURL(path).href + '?classic=1')
     if (previous) {
       await press('存档')
       await p.waitForFunction(() => !document.getElementById('import').disabled)

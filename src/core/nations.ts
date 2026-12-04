@@ -1,4 +1,6 @@
 import { activeCountry } from './social'
+import { plan, ongoing, conclude } from './plans'
+import { allied } from './campaign'
 import { independenceAt, minimumTenure, unionName } from './names'
 import { electors, referendum } from './referendum'
 import type { Town, World, Emit } from './types'
@@ -68,7 +70,9 @@ export function changeFlag(w: World, win: Town, lose: Town, emit: Emit, settleme
     seat = w.towns[win.polity.nation]
   if (old === seat || !seat.pop || (old === lose && members(w, old.id).length > 1)) return -1
   const why =
-    '停战时对方累计支持至少高出四分之一，本城转归' +
+    '停战时对方累计' +
+    (w.progressive && w.society.cases.some((c) => c.campaign && c.log === settlement) ? '战果' : '支持') +
+    '至少高出四分之一，本城转归' +
     seat.name +
     '。保留产权、债务和家系，低效忠时仍可独立公投。'
   belong(w, lose, seat, why, 36)
@@ -222,7 +226,29 @@ function secede(w: World, seat: Town, group: Town[], emit: Emit) {
   // Vote before updating membership or frontier relationships. All cities see
   // the same world, and every neighbour retains its own independent veto.
   const voters = electors(w, seat)
-  const proposal = referendum(w, head, head, seat, emit, voters)
+  const notice = ongoing(w, head.id, '公投')
+  if (w.progressive) {
+    if (!notice) {
+      plan(
+        w,
+        head,
+        '公投',
+        seat.name,
+        '效忠 ' + head.polity.loyalty + '。公示四季，来春复核效忠和表决资格，再由各户投票。',
+        4,
+        emit,
+      )
+      return
+    }
+    if (notice.subject !== seat.name || notice.due > w.tick) return
+  }
+  const proposal = referendum(w, head, head, seat, emit, voters, notice?.id)
+  if (notice)
+    conclude(
+      w,
+      notice,
+      (proposal.passed ? '通过' : '否决') + ' · 赞成 ' + proposal.yes + '，留国 ' + proposal.no,
+    )
   if (!proposal.passed) return
   const ballots = [proposal.id],
     rebels = [head]
@@ -290,6 +316,7 @@ function merge(w: World, active: Town[], emit: Emit) {
       const [host, guest] = a.power >= b.power ? [a, b] : [b, a]
       const seat = host.seat,
         other = guest.seat
+      if (w.progressive && !allied(w, seat, other)) continue
       if (seat.era < 2 || seat.polity.unity < 48) continue
       let strongest = 0,
         weakest = 0,
@@ -316,6 +343,23 @@ function merge(w: World, active: Town[], emit: Emit) {
       if (score < 66 || score <= best) continue
       best = score
       unite = () => {
+        const notice = ongoing(w, seat.id, '合并')
+        if (w.progressive) {
+          if (!notice) {
+            plan(
+              w,
+              seat,
+              '合并',
+              other.name,
+              '合并支持度 ' + score + '，门槛 66。协商四季后复核双方国力、盟约与其他提案。',
+              4,
+              emit,
+            )
+            return
+          }
+          if (notice.subject !== other.name || notice.due > w.tick) return
+          conclude(w, notice, '通过 · 支持度 ' + score)
+        }
         const before = unionName(w, other)
         const why =
           u.name +
@@ -353,6 +397,7 @@ function merge(w: World, active: Town[], emit: Emit) {
           [
             seat.polity.union,
             other.polity.union,
+            notice?.id ?? -1,
             u.polity.treaties[v.id] - 1,
             seat.polity.anchor,
             other.polity.anchor,

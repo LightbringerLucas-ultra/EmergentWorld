@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Action, Town, World } from './core/types'
-import type { Building, City, Order } from './core/industry'
+import { materials, type Building, type City, type Order } from './core/industry'
 import { costs } from './core/rules'
 import './industry.css'
 
@@ -37,6 +37,7 @@ function Tile({
     '#65aeac',
   ][g]
   const door = c.road.includes(i - 9)
+  const work = c.project?.sites.find((s) => s.tile === i)
   const roof = type === '仓库' ? '#398b8a' : type === '住宅' ? paints[era] : '#974c3a'
   return (
     <svg viewBox="0 0 32 32" aria-hidden>
@@ -47,7 +48,26 @@ function Tile({
         transform={'translate(' + (i % 4) + ' 0)'}
         d="M2 6h5v1H2zM14 13h2v2h-2zM21 26h5v1h-5zM12 30h2v1h-2z"
       />
-      {type === '道路' ? (
+      {work ? (
+        <g>
+          <path fill="#83624c" stroke="#ffd66b" strokeDasharray="3 2" d="M3 9H29V24H3Z" />
+          {work.work > 0 ? (
+            <path
+              stroke="#fbc485"
+              strokeWidth="2"
+              d="M7 22V6H25V22M7 21L25 6M7 6L25 21M6 14H26"
+              fill="none"
+            />
+          ) : (
+            <>
+              <path fill="#f1cf85" d="M12 7h2v16h-2Z" />
+              <path fill={c.project?.pause ? '#ce7056' : '#ffcb4e'} d="M14 7h11l-4 4 4 4h-11Z" />
+            </>
+          )}
+          <rect x="4" y="26" width="24" height="3" fill="#344248" />
+          <rect x="4" y="26" width={(24 * work.work) / work.need} height="3" fill="#5cf0ba" />
+        </g>
+      ) : type === '道路' ? (
         <>
           <path fill="#977c52" d="M0 8H32V25H0Z" />
           <path fill={era < 3 ? '#dec487' : '#707377'} d="M0 9H32V23H0Z" />
@@ -135,8 +155,18 @@ function Street({ w, t, apply, busy, inspect }: Props) {
   if (!c) return <p>当前街区尚未完成勘察。</p>
   const f = c.firm,
     o = c.orders.at(-1)
-  const selected = tile < 0 ? (c.block >= 0 ? c.block : (c.road[Math.floor(c.road.length / 2)] ?? 31)) : tile
+  const selected =
+    tile < 0
+      ? c.block >= 0
+        ? c.block
+        : (c.project?.sites[0].tile ?? c.road[Math.floor(c.road.length / 2)] ?? 31)
+      : tile
   const site = c.sites.find((s) => s.tile === selected)
+  const planned = c.project?.sites.find((s) => s.tile === selected)
+  const project =
+    (site?.project !== undefined ? c.projects?.find((p) => p.id === site.project) : undefined) ??
+    c.project ??
+    c.projects?.at(-1)
   const change = c.block < 0 ? '阻路' : '修路',
     cost = w.setup.faith ? costs[change] : 0
   const chosen = c.orders.find((x) => x.id === order) ?? o
@@ -184,6 +214,12 @@ function Street({ w, t, apply, busy, inspect }: Props) {
       <header>
         <b>{t.name}主街</b>
         <span>{c.status}</span>
+        {c.project && (
+          <button onClick={() => pick(-1)}>
+            {c.project.title} · {c.project.pause ? '停工' : c.project.stage} {c.project.done}/
+            {c.project.total}
+          </button>
+        )}
       </header>
       <div className="ip-cols">
         <section>
@@ -191,8 +227,13 @@ function Street({ w, t, apply, busy, inspect }: Props) {
             {c.value.map((_, i) => {
               const type = c.sites.find((b) => b.tile === i)?.type,
                 cart = !!o?.escrow && o.cell === i
+              const build = c.project?.sites.find((s) => s.tile === i)
               const label =
-                '地块 ' + i + ' · ' + (c.block === i ? '阻断' : (type ?? '空地')) + (cart ? ' · 货车' : '')
+                '地块 ' +
+                i +
+                ' · ' +
+                (c.block === i ? '阻断' : (type ?? (build ? '在建' + build.type : '空地'))) +
+                (cart ? ' · 货车' : '')
               return (
                 <button
                   key={i}
@@ -223,14 +264,49 @@ function Street({ w, t, apply, busy, inspect }: Props) {
             <span>青顶仓库</span>
             <span>金箱货车</span>
             <span>× 断路</span>
+            {w.progressive && <span>黄旗工地</span>}
           </div>
           <h3>
-            地块 {selected} · {site?.type ?? '空地'}
+            地块 {selected} · {site?.type ?? (planned ? '在建' + planned.type : '空地')}
           </h3>
           <p>
             原貌 {landscape[c.ground[selected]]} · 地价 {c.value[selected]} 铜
             {site ? ' · ' + date(site.tick) + ' 建成' : ''}
           </p>
+          {planned && (
+            <p>
+              本地块 {planned.work}/{planned.need} 工 · 验收后付 {planned.cost} 铜
+            </p>
+          )}
+          {project && (
+            <section className="ip-detail">
+              <b>
+                {project.title}工程 · {project.pause ? '停工' : project.stage} · {project.done}/
+                {project.total} 工
+              </b>
+              <progress
+                style={{ width: '100%' }}
+                value={project.done}
+                max={project.total}
+                aria-label="工程总进度"
+              />
+              <p>
+                领用木材 {project.wood}/{materials(project).wood}，石料 {project.stone}/
+                {materials(project).stone}。实付 {project.paid}/{project.cost} 铜。
+                {project.builder > 0 && <>领工 {person(project.builder)}</>}
+              </p>
+              <p>{project.log.at(-1)?.text}</p>
+              <details>
+                <summary>逐季施工记录 · {date(project.id)}选址</summary>
+                {project.log.map((l, i) => (
+                  <p key={i}>
+                    {date(l.tick)}
+                    {l.until > l.tick ? ' 至 ' + date(l.until) : ''}　{l.text}
+                  </p>
+                ))}
+              </details>
+            </section>
+          )}
           {site && (
             <p>
               公有 · 建造者 {person(site.builder)} 已收 {site.cost} 铜

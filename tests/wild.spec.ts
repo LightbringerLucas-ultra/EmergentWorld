@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { create, step, type World } from '../src/core'
 import { encode } from '../src/core/rules'
 import { territory } from '../src/core/territory'
-const url = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+const url = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1'
 const btn = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
 
 async function snapshot(p: Page) {

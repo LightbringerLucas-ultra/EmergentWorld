@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { encode } from '../src/core/rules'
 import { create, step } from '../src/core'
-const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1'
 test('自主建村、迁徙路线、新城干预、分裂与过去的版图', async ({ context, page: p }) => {
   test.setTimeout(90000)
   await context.setOffline(true)

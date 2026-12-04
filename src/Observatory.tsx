@@ -1,4 +1,7 @@
 import { policies } from './core/council'
+import { allied } from './core/campaign'
+import { ongoing } from './core/plans'
+import { embargo } from './core/social'
 import { Coins } from 'lucide-react'
 import { useState, useMemo } from 'react'
 import {
@@ -251,11 +254,13 @@ export function Politics({ w, t, inspect }: Props & { inspect: (id: number) => v
                   <td>
                     {p.nation === v.polity.nation
                       ? '联邦成员'
-                      : score >= 60
-                        ? '学术同盟'
-                        : score < -50
-                          ? '禁运'
-                          : '往来'}
+                      : w.progressive && (embargo(w, t, v) || score < -50)
+                        ? '禁运'
+                        : (w.progressive ? allied(w, t, v) : score >= 60)
+                          ? '学术同盟'
+                          : score < -50
+                            ? '禁运'
+                            : '往来'}
                   </td>
                   <td>{p.contacts[v.id]}</td>
                 </tr>
@@ -326,7 +331,10 @@ export function Miracles({
         {miracles.map(([power, Icon, desc]) => (
           <button
             disabled={
-              busy || (power === '灵泉' && !w.setup.magic) || (w.setup.faith && w.devotion < costs[power])
+              busy ||
+              (power === '灵泉' && !w.setup.magic) ||
+              (w.setup.faith && w.devotion < costs[power]) ||
+              (!!w.progressive && (power === '迁入' || power === '疫病') && !!ongoing(w, t.id, power))
             }
             key={power}
             onClick={() => use(power)}
@@ -334,7 +342,15 @@ export function Miracles({
             <Icon />
             {power}
             {w.setup.faith ? ' · ' + costs[power] : ''}
-            <small>{desc}</small>
+            <small>
+              {w.progressive && (power === '迁入' || power === '疫病')
+                ? ongoing(w, t.id, power)
+                  ? '进行中，见进程'
+                  : power === '迁入'
+                    ? '下季起，四季分批落户最多十人'
+                    : '下季起，四季内约四分之一人口离世'
+                : desc}
+            </small>
           </button>
         ))}
       </div>

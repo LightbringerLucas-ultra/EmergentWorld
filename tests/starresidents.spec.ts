@@ -7,7 +7,7 @@ import { encode } from '../src/core/rules'
 test('离线寻人可定位飞船乘员和晨星居民，点击微缩人物查实际经历', async ({ context, page: p }) => {
   const errors: string[] = []
   p.on('pageerror', (e) => errors.push(e.message))
-  const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+  const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1'
   const btn = (name: string) => p.getByRole('button', { name, exact: true })
   const w = create()
   while (w.tick < 2000 && !w.orbit.flights[0]?.people.length) step(w)

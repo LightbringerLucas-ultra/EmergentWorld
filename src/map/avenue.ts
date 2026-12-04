@@ -1,5 +1,6 @@
 import { pen, rng, surface, tree, peak, type C } from './draw'
 import { building } from './building'
+import { worksite } from './worksite'
 import type { Building, City } from '../core/industry'
 import type { Town } from '../core/types'
 
@@ -148,6 +149,7 @@ export function blockArt(t: Town, b: City, season: number) {
       }
       continue
     }
+    if (b.project?.sites.some((s) => s.tile === i)) continue
     const g = b.ground[i]
     if (g === 6 || g === 7) {
       peak(c, x, y + 16, g === 7, q)
@@ -189,6 +191,9 @@ export function blockArt(t: Town, b: City, season: number) {
       }
     }
   }
+  if (b.project)
+    for (const s of b.project.sites)
+      worksite(c, lead(s.tile), level(s.tile), s, b.project.stage, !!b.project.pause)
   if (b.block >= 0) barrier(c, lead(b.block), level(b.block) - 2)
   const order = b.orders.at(-1)
   if (order?.escrow) cart(c, lead(order.cell), level(order.cell) + 10, era)

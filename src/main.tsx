@@ -46,6 +46,10 @@ import { HouseholdPanel } from './HouseholdPanel'
 import { EconomyPanel } from './EconomyPanel'
 import { PeoplePanel } from './PeoplePanel'
 import { watch, related, change as personalChange } from './core/watch'
+import { flows, keyFor, type Flow } from './flows'
+import { ProcessPanel } from './ProcessPanel'
+import type { ProcessTarget } from './map'
+import { Settings, PanelsTopLeft } from 'lucide-react'
 import { Village } from './Village'
 import { Ambience } from './Ambience'
 import './observatory.css'
@@ -95,7 +99,14 @@ import { Factory, Network, Orbit } from 'lucide-react'
 const domains = { industry: '城市与企业', wild: '原野与流域', society: '社会与外交', orbit: '星际与机器议会' }
 type Domain = keyof typeof domains
 type Modal = 'find' | Domain | 'new' | 'files' | 'help' | Exclude<Section, 'village'> | null
+const classic = new URLSearchParams(location.search).get('classic') === '1'
+const standard = classic ? defaults : { ...defaults, progressive: true }
 function App() {
+  const [simple, simplify] = useState(!classic)
+  const [phasePause, autoPause] = useState(true)
+  const [processKey, setProcess] = useState<string>()
+  const feedback = useRef<(t: ProcessTarget) => void>(() => {})
+  const tools = useRef<HTMLDivElement>(null)
   const [guide, guiding] = useState(false)
   const [lessons, learn] = useState(new Set<Lesson>())
   const learned = (lesson: Lesson) => learn((done) => (done.has(lesson) ? done : new Set(done).add(lesson)))
@@ -128,7 +139,7 @@ function App() {
   const [selected, select] = useState<number | null>(null)
   const [tile, setTile] = useState<[number, number] | null>(null)
   const [playing, play] = useState(false),
-    [speed, setSpeed] = useState(1)
+    [speed, setSpeed] = useState(classic ? 1 : 0.5)
   const [modal, show] = useState<Modal>(null),
     [seed, setSeed] = useState('')
   const [files, setFiles] = useState<db.Save[]>([]),
@@ -188,6 +199,7 @@ function App() {
     setTile(null)
   }
   function track(id: number) {
+    setProcess('m' + id)
     pick(null)
     setLayer('migration')
     setTracked(id)
@@ -213,6 +225,7 @@ function App() {
     } else w = await run(command)
     view.current?.reset()
     endWatch()
+    setProcess(undefined)
     setFamily(false)
     remembered.current = {}
     branch.current = link
@@ -225,7 +238,11 @@ function App() {
     if (w.trips.length) track((w.trips.find((r) => r.mode === '渡海') ?? w.trips[0]).id)
     return w
   }
-  const advance = (count: number) => act(async () => setWorld(await run({ type: 'advance', count })))
+  const advance = (count: number) =>
+    act(async () => {
+      if (simple) message('')
+      setWorld(await run({ type: 'advance', count }))
+    })
   const refresh = async () => setFiles((await db.list()).reverse())
   function open(m: Modal) {
     setSpaceTarget(undefined)
@@ -235,7 +252,7 @@ function App() {
     if (m === 'files' || m === 'time') void act(refresh)
     if (m === 'new') {
       setSeed(randomSeed())
-      setSetup(world?.setup ?? defaults)
+      setSetup({ ...(world?.setup ?? defaults), progressive: standard.progressive })
     }
     if (m === 'history') {
       viewLog(undefined)
@@ -243,7 +260,7 @@ function App() {
     }
   }
   useEffect(() => {
-    void run({ type: 'create', seed: 'AURORA-01' })
+    void run({ type: 'create', seed: 'AURORA-01', setup: standard })
       .then(setWorld)
       .catch((e) => message(errorText(e)))
   }, [])
@@ -261,6 +278,7 @@ function App() {
       track,
       {
         street,
+        process: (t) => feedback.current(t),
         radar: () => radar.current,
         inspect: (id) => see.current(id),
         zoom: (level, scale, px) => {
@@ -364,6 +382,19 @@ function App() {
     () => (world && tile ? world.towns[territory(world)[tile[1] * world.map.width + tile[0]]] : undefined),
     [tile, world],
   )
+  const items = useMemo(() => (world ? flows(world) : []), [world])
+  const item = items.find((f) => f.key === processKey)
+  const traveler = world?.trips.find((r) => r.id === item?.trip)
+  const warning = !!traveler && traveler.food < traveler.people.length
+  const status = item?.stage
+  const previousStage = useRef<string>('')
+  useEffect(() => {
+    if (phasePause && processKey && simple) play(false)
+    if (item?.map && status === '集结' && previousStage.current === item.key + '交涉')
+      view.current?.followProcess(item.map)
+    previousStage.current = (item?.key ?? '') + (status ?? '')
+    if (!item && processKey) setProcess(undefined)
+  }, [status, processKey, warning, traveler?.mode])
   if (!world) return <div className="loading">{msg || '正在生成大陆…'}</div>
   const { tick, towns } = world
   const town = selected === null ? null : towns[selected]
@@ -524,9 +555,68 @@ function App() {
     open('people')
   }
   see.current = inspect
+  function chooseFlow(f?: Flow, w = world!, target?: ProcessTarget) {
+    if (f) play(false)
+    side.current?.scrollTo(0, 0)
+    setProcess(f?.key)
+    view.current?.followProcess(null)
+    if (!f) {
+      setTracked(null)
+      return
+    }
+    if (f.trip !== undefined) {
+      view.current?.update(w, null)
+      track(f.trip)
+      view.current?.track(f.trip)
+      return
+    }
+    pick(f.town)
+    view.current?.track(null)
+    view.current?.update(w, f.town)
+    if (f.map && !f.done) {
+      if (f.stage === '交涉') view.current?.focus(f.town)
+      view.current?.followProcess(target ?? f.map)
+    } else view.current?.focus(f.town)
+  }
+  feedback.current = (t) => {
+    const f = items.find((f) => f.key === keyFor(world, t))
+    if (!f) return
+    simplify(true)
+    expand(false)
+    chooseFlow(f, world, t)
+  }
+  function detailFlow(f: Flow) {
+    pick(f.town)
+    if (f.kind === '疫病' || (f.kind === '迁徙' && f.key.startsWith('p'))) {
+      open('history')
+      viewLog(f.id)
+      return
+    }
+    if (f.kind === '迁徙' || f.kind === '政事') {
+      showCountry(f.kind === '迁徙' ? 'moves' : f.title.includes('公投') ? 'polls' : 'atlas')
+      return
+    }
+    open(
+      f.kind === '战事' || f.kind === '外交'
+        ? 'society'
+        : f.kind === '研究'
+          ? 'economy'
+          : f.kind === '建筑' && !f.title.endsWith('星港')
+            ? 'industry'
+            : 'orbit',
+    )
+  }
   const apply = (action: Action) => {
     play(false)
     void act(async () => {
+      if (action.power === '启用进程') {
+        const parent = Number(await db.save(world, branch.current, true))
+        const w = await run({ type: 'act', action })
+        branch.current = { parent, fork: world.tick }
+        setWorld(w)
+        tell('已保存原进度，从本季启用逐季进程。')
+        return
+      }
       const w = await run({ type: 'act', action })
       setWorld(w)
       learned('act')
@@ -534,6 +624,12 @@ function App() {
       if (action.power !== '援粮') {
         setTracked(null)
         select(action.town)
+      }
+      if (simple && ['争端', '结盟', '解盟'].includes(action.power)) {
+        const fresh = flows(w).find(
+          (x) => !x.done && x.id >= world.nextId && (x.kind === '外交' || x.kind === '战事'),
+        )
+        if (fresh) chooseFlow(fresh, w)
       }
       tell(w.events.find((e) => e.id === w.catalysts[action.town])!.cause)
     })
@@ -628,7 +724,7 @@ function App() {
     )
   }
   return (
-    <main className={big ? 'expanded' : undefined}>
+    <main className={(big ? 'expanded ' : '') + (simple ? 'quiet' : 'full')}>
       <header>
         <Sprite kind="globe" size={46} />
         <div className="brand">
@@ -650,18 +746,108 @@ function App() {
           <Copy />
         </button>
         <div className="spacer" />
-        <button
-          className="tutorial-trigger"
-          aria-label="新手引导"
-          aria-pressed={guide}
-          onClick={() => {
-            guiding(!guide)
-            play(false)
-          }}
-        >
-          <BookOpen />
-          <span>引导</span>
-        </button>
+        {simple && (
+          <button className="tool-menu" popoverTarget="world-tools">
+            <Settings />
+            工具与设置
+          </button>
+        )}
+        {!simple && (
+          <button onClick={() => simplify(true)} title="切回简洁界面">
+            <PanelsTopLeft />
+            进程
+          </button>
+        )}
+        {simple && (
+          <div className="settings-menu" popover="auto" id="world-tools" ref={tools}>
+            <h2>世界工具</h2>
+            <div className="settings-grid">
+              {(Object.keys(sections) as Section[]).map((k) => {
+                const Icon = sections[k].icon
+                return (
+                  <button
+                    key={k}
+                    onClick={() => {
+                      tools.current?.hidePopover()
+                      if (k === 'village') enter()
+                      else if (k === 'polity') showCountry('atlas')
+                      else open(k)
+                    }}
+                  >
+                    <Icon />
+                    {sections[k].label}
+                  </button>
+                )
+              })}
+            </div>
+            <details>
+              <summary>城市、原野、社会与星际</summary>
+              <div className="settings-grid">
+                {(Object.keys(domains) as Domain[]).map((k) => (
+                  <button
+                    key={k}
+                    onClick={() => {
+                      tools.current?.hidePopover()
+                      open(k)
+                    }}
+                  >
+                    {domains[k]}
+                  </button>
+                ))}
+              </div>
+            </details>
+            <h2>显示与播放</h2>
+            <label>
+              <input type="checkbox" checked={phasePause} onChange={(e) => autoPause(e.target.checked)} />{' '}
+              跟看换阶段或旅队缺粮时暂停
+            </label>
+            <div className="setting-controls">
+              <ReduceMotion />
+              <Ambience w={world} t={current} village={village} />
+              <button
+                onClick={() => {
+                  tools.current?.hidePopover()
+                  guiding(!guide)
+                  play(false)
+                }}
+              >
+                引导
+              </button>
+              <button
+                onClick={() => {
+                  tools.current?.hidePopover()
+                  open('help')
+                }}
+              >
+                说明
+              </button>
+            </div>
+            <button
+              onClick={() => {
+                tools.current?.hidePopover()
+                simplify(false)
+              }}
+            >
+              <PanelsTopLeft />
+              打开完整面板
+            </button>
+            <small>可在顶部点“进程”切回简洁界面。</small>
+          </div>
+        )}
+        {!simple && (
+          <button
+            className="tutorial-trigger"
+            aria-label="新手引导"
+            aria-pressed={guide}
+            onClick={() => {
+              guiding(!guide)
+              play(false)
+            }}
+          >
+            <BookOpen />
+            <span>引导</span>
+          </button>
+        )}
         <button onClick={saveNow} disabled={busy}>
           <Save />
           保存
@@ -674,11 +860,15 @@ function App() {
           <Plus />
           新世界
         </button>
-        <ReduceMotion />
-        <Ambience w={world} t={current} village={village} />
-        <button className="plain" title="操作说明" onClick={() => open('help')}>
-          <HelpCircle />
-        </button>
+        {!simple && (
+          <>
+            <ReduceMotion />
+            <Ambience w={world} t={current} village={village} />
+            <button className="plain" title="操作说明" onClick={() => open('help')}>
+              <HelpCircle />
+            </button>
+          </>
+        )}
       </header>
       <section className="workspace">
         <div className="left">
@@ -741,13 +931,34 @@ function App() {
                 />
               ) : (
                 <>
-                  <MapLayers
-                    mode={layer}
-                    change={(l) => {
-                      if (l !== 'migration') setTracked(null)
-                      setLayer(l)
-                    }}
-                  />
+                  {simple ? (
+                    <select
+                      className="layer-select"
+                      aria-label="地图图层"
+                      value={layer}
+                      onChange={(e) => setLayer(e.target.value as Layer)}
+                    >
+                      {Object.entries({
+                        terrain: '地形',
+                        territory: '疆域',
+                        migration: '迁徙',
+                        diplomacy: '外交',
+                        ecology: '生境',
+                      }).map(([k, n]) => (
+                        <option key={k} value={k}>
+                          图层 · {n}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <MapLayers
+                      mode={layer}
+                      change={(l) => {
+                        if (l !== 'migration') setTracked(null)
+                        setLayer(l)
+                      }}
+                    />
+                  )}
                   <div className="compass">
                     N
                     <svg viewBox="0 0 40 44">
@@ -888,6 +1099,20 @@ function App() {
               <StepForward />
               下一季
             </button>
+            {simple && (
+              <select
+                className="paceSelect"
+                aria-label="播放速度"
+                value={speed}
+                onChange={(e) => setSpeed(+e.target.value)}
+              >
+                {[0.25, 0.5, 1, 2, 4, 8].map((n) => (
+                  <option key={n} value={n}>
+                    {n < 1 ? 1 / n + ' 秒/季' : n + ' 季/秒'}
+                  </option>
+                ))}
+              </select>
+            )}
             <div className="rates">
               {[1, 2, 4, 8].map((v) => (
                 <button
@@ -1008,238 +1233,270 @@ function App() {
               )}
             </section>
           )}
-          <section className="panel">
-            <h2>
-              <Globe2 />
-              世界概览
-              <div className="spacer" />
-              <button
-                className="plain investigate"
-                title="推进到任一聚落时代跃迁，全体到达未来后改为下一里程碑。最多推进 1,000 年。"
-                disabled={busy || tick >= maxTick}
-                onClick={forward}
-              >
-                <FastForward />
-                {canAdvance ? '下一突破' : '下一大事'}
-              </button>
-            </h2>
-            <nav className="domains" aria-label="观察世界">
-              {(
-                [
-                  ['industry', Factory, '城市'],
-                  ['wild', Leaf, '原野'],
-                  ['society', Network, '社会'],
-                  ['orbit', Orbit, '星际'],
-                ] as const
-              ).map(([key, Icon, label]) => (
-                <button key={key} title={domains[key]} onClick={() => open(key)}>
-                  <Icon />
-                  {label}
-                </button>
-              ))}
-            </nav>
-            <div className="metrics">
-              {(
-                [
-                  ['people', '总人口', total('pop')],
-                  [
-                    'house',
-                    '聚落',
-                    towns.filter((t) => t.pop > 0).length + Number(!!world.orbit.colony?.pop),
-                  ],
-                  [
-                    'nation',
-                    '国家',
-                    countries(world).length + Number(world.orbit.independent && !!world.orbit.colony?.pop),
-                  ],
-                  ['grain', '粮食储备', total('food')],
-                ] as const
-              ).map(([k, label, n]) => (
-                <div key={k}>
-                  {k === 'nation' ? <Crown className="crownIcon" /> : <Sprite kind={k} color="#df8152" />}
-                  <strong>{n.toLocaleString()}</strong>
-                  <small>{label}</small>
-                </div>
-              ))}
-            </div>
-            {pioneer && towns.length < maxTowns && (
-              <button
-                className="plain"
-                style={{ width: '100%', margin: '6px auto 0', fontSize: 12 }}
-                title="查看建城条件"
-                onClick={() => {
-                  pick(pioneer.id)
-                  showCountry('atlas')
-                }}
-              >
-                {tick === 0 ? '四村起步 · 居民自主开拓' : pioneer.name + ' · 开拓筹备'}
-                <progress
-                  max={expeditionGoal(world, pioneer)}
-                  value={pioneer.expedition}
-                  style={{ width: 58, height: 6, accentColor: '#8be2be' }}
-                />
-                {Math.min(100, Math.floor((pioneer.expedition * 100) / expeditionGoal(world, pioneer)))}%
-              </button>
-            )}
-            <div className="quickTrips" role="group" aria-label="旅行与公投">
-              {traveling > 0 ? (
-                <button disabled={busy} title="追踪在途队伍" onClick={() => track(world.trips[0].id)}>
-                  <Footprints />
-                  {traveling} 人在途
-                </button>
-              ) : (
-                <button disabled={busy || tick >= maxTick} onClick={() => seek('trip')}>
-                  <Footprints />
-                  下次出发
-                </button>
-              )}
-              <button disabled={busy || tick >= maxTick} onClick={() => seek('sea')}>
-                <Ship />
-                下次渡海
-              </button>
-              <button disabled={busy || tick >= maxTick} onClick={() => seek('vote')}>
-                <Vote />
-                下次公投
-              </button>
-            </div>
-            <div className="seek">
-              <button className="plain" onClick={() => showCountry('moves')}>
-                <Route />
-                迁徙记录
-              </button>
-              <div className="spacer" />
-              <button
-                className="seekButton"
-                title="按条件推演并暂停，最多推进 1,000 年"
-                disabled={busy || tick >= maxTick || (eventType === 'frontier' && towns.length >= maxTowns)}
-                onClick={() => seek(eventType)}
-              >
-                <FastForward />
-                {eventType === 'frontier' && towns.length >= maxTowns ? '城址已满' : seeking[eventType]}
-              </button>
-              <select
-                aria-label="快进目标"
-                value={eventType}
-                onChange={(e) => setEventType(e.target.value as Until)}
-              >
-                {Object.entries(seeking).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </section>
-          {tracked !== null ? (
-            <TripPanel
-              id={tracked}
+          {simple ? (
+            <ProcessPanel
+              items={items}
+              item={item}
               w={world}
-              busy={busy}
-              track={track}
-              focus={focus}
-              exit={() => pick(null)}
-              aid={(id) => {
-                const r = world.trips.find((v) => v.id === id)
-                if (r) apply({ town: r.from, power: '援粮', target: id })
+              choose={chooseFlow}
+              town={town}
+              busy={busy || tick === maxTick}
+              seek={() => seek('trip')}
+              enter={enter}
+              clear={() => pick(null)}
+              apply={apply}
+              inspect={inspect}
+              expand={detailFlow}
+              history={(id) => {
+                open('history')
+                viewLog(id)
               }}
+              follow={(id) => focusResident(world, id)}
+              enable={() => apply({ power: '启用进程', town: current.id })}
             />
           ) : (
-            <section className="panel">
-              <h2>
-                <Flag />
-                {town ? '聚落详情' : '聚落一览'}
-                <div className="spacer" />
-                {town ? (
-                  <button className="plain" onClick={() => pick(null)}>
-                    <X />
-                    返回
+            <>
+              <section className="panel">
+                <h2>
+                  <Globe2 />
+                  世界概览
+                  <div className="spacer" />
+                  <button
+                    className="plain investigate"
+                    title="推进到任一聚落时代跃迁，全体到达未来后改为下一里程碑。最多推进 1,000 年。"
+                    disabled={busy || tick >= maxTick}
+                    onClick={forward}
+                  >
+                    <FastForward />
+                    {canAdvance ? '下一突破' : '下一大事'}
                   </button>
-                ) : (
-                  <small>
-                    <Users />
-                    人口　
-                    <Wheat />
-                    粮食
-                  </small>
-                )}
-              </h2>
-              {!town ? (
-                <div className="townscroll">
-                  {towns.map((t) => (
-                    <button
-                      title={t.pop ? unionName(world, t) : '空城'}
-                      className="row"
-                      key={t.id}
-                      onClick={() => pick(t.id)}
-                    >
-                      {t.pop && t.polity.nation === t.id ? (
-                        <Crown color={colors[t.id]} fill={colors[t.id]} />
-                      ) : (
-                        <Flag
-                          color={t.pop ? colors[t.polity.nation] : '#8fa2a7'}
-                          fill={t.pop ? colors[t.polity.nation] : '#8fa2a7'}
-                        />
-                      )}
-                      <b>
-                        {t.name}
-                        <em style={{ color: ['#e7d1ad', '#9be8ab', '#ccb0fe', '#f4ba82', '#80deef'][t.era] }}>
-                          {t.pop ? eras[t.era] : '空城'}
-                        </em>
-                      </b>
-                      <span>{t.pop}</span>
-                      <span>{t.food}</span>
-                      <ChevronRight />
+                </h2>
+                <nav className="domains" aria-label="观察世界">
+                  {(
+                    [
+                      ['industry', Factory, '城市'],
+                      ['wild', Leaf, '原野'],
+                      ['society', Network, '社会'],
+                      ['orbit', Orbit, '星际'],
+                    ] as const
+                  ).map(([key, Icon, label]) => (
+                    <button key={key} title={domains[key]} onClick={() => open(key)}>
+                      <Icon />
+                      {label}
                     </button>
                   ))}
+                </nav>
+                <div className="metrics">
+                  {(
+                    [
+                      ['people', '总人口', total('pop')],
+                      [
+                        'house',
+                        '聚落',
+                        towns.filter((t) => t.pop > 0).length + Number(!!world.orbit.colony?.pop),
+                      ],
+                      [
+                        'nation',
+                        '国家',
+                        countries(world).length +
+                          Number(world.orbit.independent && !!world.orbit.colony?.pop),
+                      ],
+                      ['grain', '粮食储备', total('food')],
+                    ] as const
+                  ).map(([k, label, n]) => (
+                    <div key={k}>
+                      {k === 'nation' ? <Crown className="crownIcon" /> : <Sprite kind={k} color="#df8152" />}
+                      <strong>{n.toLocaleString()}</strong>
+                      <small>{label}</small>
+                    </div>
+                  ))}
                 </div>
-              ) : (
-                <div className="detail">
-                  <b style={{ color: colors[town.polity.nation] }}>{town.name}</b> · {eras[town.era]}{' '}
+                {pioneer && towns.length < maxTowns && (
                   <button
-                    className="plain townlink"
-                    onClick={() => (village ? view.current?.reset() : enter())}
+                    className="plain"
+                    style={{ width: '100%', margin: '6px auto 0', fontSize: 12 }}
+                    title="查看建城条件"
+                    onClick={() => {
+                      pick(pioneer.id)
+                      showCountry('atlas')
+                    }}
                   >
-                    {village ? '大陆全图' : '进入小镇'}
-                    <ChevronRight />
+                    {tick === 0 ? '四村起步 · 居民自主开拓' : pioneer.name + ' · 开拓筹备'}
+                    <progress
+                      max={expeditionGoal(world, pioneer)}
+                      value={pioneer.expedition}
+                      style={{ width: 58, height: 6, accentColor: '#8be2be' }}
+                    />
+                    {Math.min(100, Math.floor((pioneer.expedition * 100) / expeditionGoal(world, pioneer)))}%
                   </button>
-                  <button className="plain allegiance" onClick={() => showCountry('atlas')}>
-                    {town.pop
-                      ? unionName(world, town) +
-                        ' · ' +
-                        (town.id === town.polity.nation ? '首都' : '忠诚 ' + town.polity.loyalty)
-                      : '空城'}
-                    <ChevronRight />
+                )}
+                <div className="quickTrips" role="group" aria-label="旅行与公投">
+                  {traveling > 0 ? (
+                    <button disabled={busy} title="追踪在途队伍" onClick={() => track(world.trips[0].id)}>
+                      <Footprints />
+                      {traveling} 人在途
+                    </button>
+                  ) : (
+                    <button disabled={busy || tick >= maxTick} onClick={() => seek('trip')}>
+                      <Footprints />
+                      下次出发
+                    </button>
+                  )}
+                  <button disabled={busy || tick >= maxTick} onClick={() => seek('sea')}>
+                    <Ship />
+                    下次渡海
                   </button>
-                  <p>
-                    人口 {town.pop}（{town.delta >= 0 ? '+' : ''}
-                    {town.delta}）　存粮 {town.food}
-                  </p>
-                  <p>
-                    {town.site} · 肥力 {town.fertility}% · 机械 {town.machines}
-                  </p>
-                  <p>
-                    {town.founded === tick && town.origin >= 0
-                      ? '从' + towns[town.origin].name + '迁来 ' + town.settlers + ' 人'
-                      : tick
-                        ? town.weather + ' · 产粮 ' + town.harvest + ' · 需求 ' + town.need
-                        : '初始聚落，尚未结算'}
-                  </p>
+                  <button disabled={busy || tick >= maxTick} onClick={() => seek('vote')}>
+                    <Vote />
+                    下次公投
+                  </button>
                 </div>
+                <div className="seek">
+                  <button className="plain" onClick={() => showCountry('moves')}>
+                    <Route />
+                    迁徙记录
+                  </button>
+                  <div className="spacer" />
+                  <button
+                    className="seekButton"
+                    title="按条件推演并暂停，最多推进 1,000 年"
+                    disabled={
+                      busy || tick >= maxTick || (eventType === 'frontier' && towns.length >= maxTowns)
+                    }
+                    onClick={() => seek(eventType)}
+                  >
+                    <FastForward />
+                    {eventType === 'frontier' && towns.length >= maxTowns ? '城址已满' : seeking[eventType]}
+                  </button>
+                  <select
+                    aria-label="快进目标"
+                    value={eventType}
+                    onChange={(e) => setEventType(e.target.value as Until)}
+                  >
+                    {Object.entries(seeking).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </section>
+              {tracked !== null ? (
+                <TripPanel
+                  id={tracked}
+                  w={world}
+                  busy={busy}
+                  track={track}
+                  focus={focus}
+                  exit={() => pick(null)}
+                  aid={(id) => {
+                    const r = world.trips.find((v) => v.id === id)
+                    if (r) apply({ town: r.from, power: '援粮', target: id })
+                  }}
+                />
+              ) : (
+                <section className="panel">
+                  <h2>
+                    <Flag />
+                    {town ? '聚落详情' : '聚落一览'}
+                    <div className="spacer" />
+                    {town ? (
+                      <button className="plain" onClick={() => pick(null)}>
+                        <X />
+                        返回
+                      </button>
+                    ) : (
+                      <small>
+                        <Users />
+                        人口　
+                        <Wheat />
+                        粮食
+                      </small>
+                    )}
+                  </h2>
+                  {!town ? (
+                    <div className="townscroll">
+                      {towns.map((t) => (
+                        <button
+                          title={t.pop ? unionName(world, t) : '空城'}
+                          className="row"
+                          key={t.id}
+                          onClick={() => pick(t.id)}
+                        >
+                          {t.pop && t.polity.nation === t.id ? (
+                            <Crown color={colors[t.id]} fill={colors[t.id]} />
+                          ) : (
+                            <Flag
+                              color={t.pop ? colors[t.polity.nation] : '#8fa2a7'}
+                              fill={t.pop ? colors[t.polity.nation] : '#8fa2a7'}
+                            />
+                          )}
+                          <b>
+                            {t.name}
+                            <em
+                              style={{
+                                color: ['#e7d1ad', '#9be8ab', '#ccb0fe', '#f4ba82', '#80deef'][t.era],
+                              }}
+                            >
+                              {t.pop ? eras[t.era] : '空城'}
+                            </em>
+                          </b>
+                          <span>{t.pop}</span>
+                          <span>{t.food}</span>
+                          <ChevronRight />
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="detail">
+                      <b style={{ color: colors[town.polity.nation] }}>{town.name}</b> · {eras[town.era]}{' '}
+                      <button
+                        className="plain townlink"
+                        onClick={() => (village ? view.current?.reset() : enter())}
+                      >
+                        {village ? '大陆全图' : '进入小镇'}
+                        <ChevronRight />
+                      </button>
+                      <button className="plain allegiance" onClick={() => showCountry('atlas')}>
+                        {town.pop
+                          ? unionName(world, town) +
+                            ' · ' +
+                            (town.id === town.polity.nation ? '首都' : '忠诚 ' + town.polity.loyalty)
+                          : '空城'}
+                        <ChevronRight />
+                      </button>
+                      <p>
+                        人口 {town.pop}（{town.delta >= 0 ? '+' : ''}
+                        {town.delta}）　存粮 {town.food}
+                      </p>
+                      <p>
+                        {town.site} · 肥力 {town.fertility}% · 机械 {town.machines}
+                      </p>
+                      <p>
+                        {town.founded === tick && town.origin >= 0
+                          ? '从' + towns[town.origin].name + '迁来 ' + town.settlers + ' 人'
+                          : tick
+                            ? town.weather + ' · 产粮 ' + town.harvest + ' · 需求 ' + town.need
+                            : '初始聚落，尚未结算'}
+                      </p>
+                    </div>
+                  )}
+                </section>
               )}
-            </section>
+              <section className="panel events">
+                <h2>
+                  <ScrollText />
+                  {town ? town.name + '纪事' : '世界纪事'}
+                  <div className="spacer" />
+                  <button className="plain" onClick={() => open('history')}>
+                    查看全部
+                    <ChevronRight />
+                  </button>
+                </h2>
+                {timeline(false)}
+              </section>
+            </>
           )}
-          <section className="panel events">
-            <h2>
-              <ScrollText />
-              {town ? town.name + '纪事' : '世界纪事'}
-              <div className="spacer" />
-              <button className="plain" onClick={() => open('history')}>
-                查看全部
-                <ChevronRight />
-              </button>
-            </h2>
-            {timeline(false)}
-          </section>
         </aside>
       </section>
       {!modal && (msg || progress !== undefined) && (
@@ -1523,7 +1780,18 @@ function App() {
                   ))}
                 </div>
               </details>
-              <SetupPanel value={setup} change={setSetup} />
+              <details className="worldOptions" open={!simple || undefined}>
+                <summary>高级设置 · 人口、环境与演化</summary>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!setup.progressive}
+                    onChange={(e) => setSetup({ ...setup, progressive: e.target.checked })}
+                  />
+                  逐季进程（关闭后采用 2.2 规则）
+                </label>
+                <SetupPanel value={setup} change={setSetup} />
+              </details>
               <p>相同种子和规则会重现同一世界。生成后，当前未保存的进度将丢失。</p>
               <div className="line">
                 <button type="button" disabled={busy} onClick={saveNow}>
@@ -1646,7 +1914,7 @@ function App() {
               <p>
                 点击地块后点坐标可改造土地。实验面板支持千年快进、历史分支和存档对照。新世界可设置气候、初始人口、魔法和神力规则。
               </p>
-              <small>连续地图 · v2.2　支持导入 1.1、1.2 和 1.3 的 JSON，更早的存档请用原版游戏打开。</small>
+              <small>逐季进程 · v2.3　支持导入 1.1、1.2 和 1.3 的 JSON，更早的存档请用原版游戏打开。</small>
             </>
           )}
           {rebuilding ? null : progress !== undefined ? (

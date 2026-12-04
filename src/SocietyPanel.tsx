@@ -11,8 +11,14 @@ function Case({ w, c, inspect }: { w: World; c: Dispute; inspect: Props['inspect
   return (
     <article className="ref-card">
       <b>
-        {name}　·　{c.stage}{' '}
-        {c.stage === '结束' ? '' : w.tick - c.since + ' / ' + (c.stage === '交涉' ? 4 : 8) + ' 季'}
+        {name}　·　{c.campaign?.phase ?? c.stage}{' '}
+        {c.stage === '结束'
+          ? ''
+          : c.campaign && c.stage === '战事'
+            ? '动员后 ' + (w.tick - c.since) + ' 季，已交锋 ' + c.campaign.round + ' 轮'
+            : c.campaign && c.stage === '重建' && w.tick - c.since >= 8
+              ? '等待队伍返乡'
+              : w.tick - c.since + ' / ' + (c.stage === '交涉' ? 4 : 8) + ' 季'}
       </b>
       <p>
         {date(c.start)}　事件 #{c.id}　
@@ -25,15 +31,22 @@ function Case({ w, c, inspect }: { w: World; c: Dispute; inspect: Props['inspect
           gap: 8,
         }}
       >
-        {c.sides.map((s) => (
+        {c.sides.map((s, i) => (
           <section key={s.town}>
             <strong>
-              {w.towns[s.town].name}　累计支持 {s.score}
+              {w.towns[s.town].name}　{c.campaign ? '战果' : '累计支持'} {s.score}
             </strong>
             <p>
               耗粮 {s.food}　欠粮 {s.short}　重建用木材 {s.wood}
             </p>
             <div className="ref-tools">
+              {c.campaign?.sides[i].ids
+                .filter((id) => !s.hurt.includes(id))
+                .map((id) => (
+                  <button key={id} onClick={() => inspect(id)}>
+                    随队 #{id}
+                  </button>
+                ))}
               {s.lost.map((id) => (
                 <button key={id} onClick={() => inspect(id)}>
                   遇难 #{id}
@@ -51,6 +64,16 @@ function Case({ w, c, inspect }: { w: World; c: Dispute; inspect: Props['inspect
       <p>
         粮援 {c.gift} 份　赔款 {c.transfer} 金币{c.flag >= 0 ? '　易帜事件 #' + c.flag : ''}　{c.outcome}
       </p>
+      {c.campaign && (
+        <details>
+          <summary>逐季战报</summary>
+          {c.campaign.notes.map((n, i) => (
+            <p key={i}>
+              {date(n.tick)}　{n.text}
+            </p>
+          ))}
+        </details>
+      )}
     </article>
   )
 }
@@ -63,6 +86,7 @@ export function SocietyPanel({ w, t, apply, busy, inspect }: Props) {
   const others = w.towns.filter((v) => v.pop && t.polity.nation !== v.polity.nation)
   const b = others.find((v) => v.id === target) ?? others.find((v) => pending(w, t, v)) ?? others[0]
   const c = b ? pending(w, t, b) : undefined
+  const modern = c ? !!c.campaign : w.progressive
   function order(power: Action['power'], enabled: boolean) {
     const price = w.setup.faith ? costs[power] : 0
     return (
@@ -122,12 +146,16 @@ export function SocietyPanel({ w, t, apply, busy, inspect }: Props) {
           )}
           <p>
             关系降至 −78
-            可自然发生争端。四季内可接济或和谈，下季生效。断交会阻止自行和解并禁运。战事持续最多八季，随后重建八季。
+            {modern
+              ? '可自然发生争端。四季交涉中若至少三季信仰相同，且两城储粮都够一季，议会会自行和解。断交阻止自行和解并禁运。两军集结后沿路接近，再逐季轮流攻守。停战前仍可接济或和谈，下季生效。'
+              : '可自然发生争端。四季内可接济或和谈，下季生效。断交会阻止自行和解并禁运。战事持续最多八季，随后重建八季。'}
           </p>
           <details>
             <summary>停战与易帜怎么算</summary>
             <p>
-              每季支持取决于守护居民、机体、人口、时代、国内协防与工料。缺粮时当季支持减半。自然停战时，弱方支付一成公库金币。支持差达四分之一时弱方城址可能易帜，多城国家首都除外。重建每季可耗一份木材恢复凝聚力。
+              {modern
+                ? '出征者暂停工作。攻守取决于参战居民、士气、技术、援助、物资、地形与临场变数。缺粮使士气和攻守各减 12。每轮按双方实力分配战果，扣除对方等量士气。交锋最多五轮，一方士气耗尽或无人能战可提前结束。按战果结算时，败方移交公库金币的一成。胜方战果高出至少四分之一可使败方城址易帜，多城国家首都除外。和谈免赔款。两军沿路返城，重建八季，每城每季可耗一份木材恢复凝聚力。'
+                : '每季支持取决于守护居民、机体、人口、时代、国内协防与工料。缺粮时当季支持减半。自然停战时，弱方支付一成公库金币。支持差达四分之一时弱方城址可能易帜，多城国家首都除外。重建每季可耗一份木材恢复凝聚力。'}
             </p>
           </details>
           {c && <Case inspect={inspect} c={c} w={w} />}

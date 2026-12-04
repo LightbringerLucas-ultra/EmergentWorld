@@ -16,6 +16,9 @@ import { plot, pinAt, showPins } from './convoy'
 import { detailTerrain } from './detail'
 import { cityScene, cityZoom, cityRadius } from './cityScene'
 import { procession } from './procession'
+import { processScene } from './processScene'
+import { units, type ProcessTarget } from './processData'
+export type { ProcessTarget } from './processData'
 import type { Focus } from './street'
 import { places } from './grounds'
 export type StreetState = { town: number; focus: Focus; driver?: number; parcel?: number; hint?: string }
@@ -32,11 +35,14 @@ export function mount(
     radar?: () => SVGSVGElement | null
     zoom: (level: number, factor: number, px: number) => void
     inspect: (id: number) => void
+    process?: (target: ProcessTarget) => void
   },
 ) {
   const terrain = detailTerrain(),
     cities = cityScene(),
-    travellers = procession()
+    travellers = procession(),
+    processes = processScene()
+  let operation: ProcessTarget | null = null
   cities.sync(w)
   let local: StreetState | null = null,
     following: number | undefined
@@ -106,6 +112,7 @@ export function mount(
     cy = bound(cy, w.map.height)
   }
   function reset() {
+    operation = null
     keys = null
     wheel = undefined
     following = undefined
@@ -147,6 +154,7 @@ export function mount(
       following = undefined
       return
     }
+    operation = null
     layer = 'migration'
     pointer = null
     pinned = undefined
@@ -155,6 +163,7 @@ export function mount(
     if (trip) frame(trip.points)
   }
   function focus(id: number, moveId?: number) {
+    operation = null
     const target = w.towns[id]
     if (!target) return
     pointer = null
@@ -190,7 +199,7 @@ export function mount(
       migration = traces(w, selected, pinned)
     } else {
       pins = []
-      journeys = []
+      journeys = itineraries(w)
     }
   }
   function layers(mode: Layer) {
@@ -229,6 +238,8 @@ export function mount(
   function enter(id: number, f: Focus = null, parcel?: number, go = true) {
     const town = w.towns[id]
     if (!town) return
+    if (f && 'person' in f && locateProcess(f.person)) return
+    operation = null
     following = undefined
     const driver = local?.town === id ? local.driver : undefined
     if (go && driver === undefined)
@@ -272,6 +283,7 @@ export function mount(
     for (const k of 'wasd') cities.key(k, false)
   }
   function locate(id: number) {
+    if (locateProcess(id)) return
     const town = w.towns.find((t) => t.people.alive.some((p) => p.id === id))
     if (town) {
       if (local?.driver !== undefined) possess()
@@ -287,6 +299,27 @@ export function mount(
       following = id
       if (at) center(at, 225)
     }
+  }
+  function locateProcess(id: number) {
+    const u = units(w).find((row) => row.members.some((person) => person.id === id))
+    if (!u) return false
+    followProcess(u.target)
+    feedback?.process?.(u.target)
+    return true
+  }
+  function followProcess(target: ProcessTarget | null) {
+    operation = null
+    if (!target) return
+    const match = processes.center(w, target, reduced.matches ? 0 : performance.now() / 1000)
+    if (!match) return
+    pointer = null
+    pinned = undefined
+    following = undefined
+    if (local) publish(null)
+    operation = match.u.target
+    const scale =
+      target.kind === 'army' ? Math.min(width * 0.42, height * 0.33, 190) : Math.min(width * 0.48, 190)
+    center(match.q, target.kind === 'construction' ? 145 : scale)
   }
   let land: HTMLCanvasElement | undefined, thumb: string | undefined
   function radar(px: number) {
@@ -328,6 +361,13 @@ export function mount(
       sentFactor = factor
       feedback?.zoom(Math.log(factor) / Math.log(limit()), factor, px)
     }
+    if (operation && !drag) {
+      const match = processes.center(w, operation, frameTime)
+      if (match && px >= 18) {
+        operation = match.u.target
+        center(match.q)
+      } else operation = null
+    }
     if (following !== undefined) {
       const q = travellers.follow(w, following, frameTime)
       if (q && px > 30) center(q)
@@ -347,7 +387,7 @@ export function mount(
     radar(px)
     const q = geo(width / 2, height / 2)
     const town =
-      px < (local ? 34 : 39) || following !== undefined
+      px < (local ? 34 : 39) || following !== undefined || operation
         ? undefined
         : w.towns.find((t) => Math.max(Math.abs(t.x - q.x), Math.abs(t.y - q.y)) <= cityRadius(t) + 1)
     if (town?.id !== local?.town) {
@@ -373,6 +413,12 @@ export function mount(
     w = world
     cities.sync(w)
     if (local && !w.towns[local.town]) publish(null)
+    const driver = local?.driver,
+      watched = local?.focus && 'person' in local.focus ? local.focus.person : undefined
+    if (local && (driver !== undefined || watched !== undefined)) {
+      const away = units(w).find((row) => row.members.some((p) => p.id === (driver ?? watched)))
+      if (away) publish({ ...local, focus: null, driver: undefined, hint: '居民已随队出发，可在地图追踪' })
+    }
     if (local?.driver !== undefined && !w.towns[local.town].people.alive.some((p) => p.id === local!.driver))
       publish({ ...local, driver: undefined, hint: '居民已离开，附身结束' })
     if (id !== selected && id !== null) {
@@ -403,9 +449,10 @@ export function mount(
     return traceAt(migration, pos.x, pos.y, 8 / (T * zoomLevel()))
   }
   function partyAt(x: number, y: number) {
-    if (layer !== 'migration' || T * zoomLevel() > 30) return
-    const candidate = pinAt(pins, { x, y })
+    if (T * zoomLevel() > 30) return
+    const candidate = pinAt(pins, { x, y }, layer === 'migration')
     if (candidate) return candidate.trip
+    if (layer !== 'migration') return
     if (markerAt(markers, x, y)) return
     const p = geo(x, y)
     return traceAt(journeys, p.x, p.y, 7 / (T * zoomLevel()))?.trip
@@ -484,10 +531,10 @@ export function mount(
     const tracing =
       pointer && !drag && !hover && !partyAt(pointer.x, pointer.y) ? lineAt(pointer.x, pointer.y) : undefined
     const detail = tracing ?? saved
-    if (layer === 'migration' && px <= 30) {
-      migrations(c, migration, point, t, detail, journeys.length ? 0.46 : 1)
+    if (px <= 30 && (layer === 'migration' || journeys.length)) {
+      if (layer === 'migration') migrations(c, migration, point, t, detail, journeys.length ? 0.46 : 1)
       const obstacles = markers.flatMap((m) => (m.label ? [m.body, m.label] : [m.body]))
-      pins = plot(c, clock(journeys, t), active, point, width, height, obstacles)
+      pins = plot(c, clock(journeys, t), active, point, width, height, obstacles, layer === 'migration')
     } else pins = []
     cities.draw(
       c,
@@ -515,6 +562,21 @@ export function mount(
     }
     drawTowns(c, markers, t, true)
     showPins(c, pins, t)
+    const reserved = w.progressive
+      ? markers.flatMap((m) => (m.label ? [m.label] : [])).concat(pins.map((v) => v.box))
+      : []
+    processes.draw(
+      c,
+      w,
+      point,
+      px,
+      width,
+      height,
+      t,
+      operation,
+      reserved,
+      !local?.focus && local?.driver === undefined,
+    )
     if (keys && canvas.matches(':focus-visible') && !local) {
       const p = cursor()
       const { x, y } = point(p.x, p.y)
@@ -535,7 +597,10 @@ export function mount(
     const party = pointer && !drag ? partyAt(pointer.x, pointer.y) : undefined
     const target = pointer && !drag && px >= 30 ? cities.hit(pointer.x, pointer.y) : undefined
     const travelling = pointer && !drag ? travellers.hit(pointer.x, pointer.y) : undefined
-    if (pointer && travelling && px > 30) {
+    const mission = pointer && !drag ? processes.hit(pointer.x, pointer.y) : undefined
+    if (pointer && mission) {
+      tooltip(c, pointer, mission.hue, mission.title, mission.info, '点击查看进程')
+    } else if (pointer && travelling && px > 30) {
       const trip = w.trips.find((r) => r.id === travelling.trip)
       const p = trip?.people.find((p) => p.id === travelling.person)
       if (p && trip) tooltip(c, pointer, '#ffd98e', p.name + ' #' + p.id, trip.mode + ' · 点击查看传记')
@@ -675,10 +740,15 @@ export function mount(
         else cities.key(k, true)
         return
       }
-      if (k === 'enter') onTile(p.x, p.y)
-      else if (k === '+' || k === '=') zoom(1)
+      if (k === 'enter') {
+        const at = point(p.x, p.y)
+        const hit = processes.hit(at.x, at.y)
+        if (hit && feedback?.process) feedback.process(hit.target)
+        else onTile(p.x, p.y)
+      } else if (k === '+' || k === '=') zoom(1)
       else if (k === '-') zoom(-1)
       else if (['w', 'a', 's', 'd'].includes(k)) {
+        operation = null
         const stride = e.shiftKey ? 10 : 1
         keys = {
           x: Math.min(w.map.width - 1, Math.max(0, p.x + (Number(k === 'd') - Number(k === 'a')) * stride)),
@@ -715,6 +785,7 @@ export function mount(
           following = undefined
           const { x, y, d } = gesture()
           pinch = { f: factor, d, q: geo(x, y) }
+          operation = null
           return
         }
       }
@@ -745,6 +816,7 @@ export function mount(
           dy = e.offsetY - drag.y
         if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true
         if (drag.moved) {
+          operation = null
           following = undefined
           cx = drag.cx - dx / zoomLevel()
           cy = drag.cy - dy / zoomLevel()
@@ -754,6 +826,7 @@ export function mount(
       } else {
         pointer = e.pointerType === 'touch' ? null : { x: e.offsetX, y: e.offsetY }
         canvas.style.cursor =
+          processes.hit(e.offsetX, e.offsetY) ||
           cities.hit(e.offsetX, e.offsetY) ||
           travellers.hit(e.offsetX, e.offsetY) ||
           markerAt(markers, e.offsetX, e.offsetY) ||
@@ -790,6 +863,12 @@ export function mount(
       pointer = null
       canvas.style.cursor = 'grab'
       if (click) {
+        const mission = processes.hit(e.offsetX, e.offsetY)
+        if (mission && feedback?.process) {
+          feedback.process(mission.target)
+          return
+        }
+        operation = null
         const px = T * zoomLevel(),
           tr = travellers.hit(e.offsetX, e.offsetY),
           hit = cities.hit(e.offsetX, e.offsetY)
@@ -847,6 +926,7 @@ export function mount(
     'dblclick',
     (e) => {
       if (local?.driver !== undefined) return
+      if (processes.hit(e.offsetX, e.offsetY)) return
       const tr = travellers.hit(e.offsetX, e.offsetY)
       const m = markerAt(markers, e.offsetX, e.offsetY)
       if (tr) locate(tr.person)
@@ -856,12 +936,14 @@ export function mount(
     options,
   )
   return {
+    followProcess,
     enter,
     look,
     possess,
     locate,
     nearby,
     panTo(x: number, y: number) {
+      operation = null
       following = undefined
       if (local) publish(null)
       const t = w.towns.find((t) => Math.hypot(t.x - x, t.y - y) < 9)

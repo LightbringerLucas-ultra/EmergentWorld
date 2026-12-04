@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { pathToFileURL } from 'node:url'
 import { create, step } from '../src/core'
 import { encode, defaults } from '../src/core/rules'
-const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1'
 test('五种时代的近景与人物互动', async ({ context, page: p }) => {
   test.setTimeout(90000)
   await context.setOffline(true)

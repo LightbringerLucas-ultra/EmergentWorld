@@ -5,7 +5,7 @@ test('离线双星移民、星宪、机器议会和逐年大事', async ({ conte
   await context.setOffline(true)
   const errors: string[] = []
   p.on('pageerror', (e) => errors.push(e.message))
-  await p.goto(pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href)
+  await p.goto(pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1')
   const press = (s: string) => p.getByRole('button', { name: s, exact: true }).click()
   const dialog = p.locator('dialog')
   await press('星际')

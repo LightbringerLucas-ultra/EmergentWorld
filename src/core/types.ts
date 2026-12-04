@@ -5,6 +5,7 @@ import type { Polity } from './polity'
 export const stride = 32
 export const maxTowns = 16
 export interface Move {
+  notes?: {tick:number;text:string}[]
   departed?: number
   seaSteps?: number
   departure?: number
@@ -44,6 +45,9 @@ export interface Town extends Base {
 export type Job = '采集' | '生产' | '研究' | '贸易' | '守护'
 export type Labor = Record<Job, number> // effective worker counts
 export type Power =
+  | '启用进程'
+  | '结盟'
+  | '解盟'
   | '阻路'
   | '修路'
   | '断源'
@@ -90,6 +94,7 @@ export type Action = {
   species?: '人类' | '森灵'
 }
 export type Setup = {
+  progressive?: boolean
   rivalry?: boolean
   drive?: '灵航' | '光帆'
   limit: 1000 | 10000
@@ -112,6 +117,8 @@ export interface Log {
   parents: number[]
 }
 export interface World {
+  progressive?: true
+  plans?:import('./plans').Plan[]
   version: 6
   orbit: import('./orbit').Orbit
   industry: import('./industry').Industry

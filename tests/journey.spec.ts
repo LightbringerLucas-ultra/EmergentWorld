@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { create, step, intervene, replay } from '../src/core'
 import { encode } from '../src/core/rules'
-const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1'
 const btn = (p: Page, name: string) => p.getByRole('button', { name, exact: true })
 async function shot(p: Page, name: string) {
   if (!process.env.FRAME_DIR) return

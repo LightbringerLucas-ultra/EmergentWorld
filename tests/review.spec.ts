@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 import { create } from '../src/core'
 
-const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href
+const file = pathToFileURL(process.env.GAME_FILE || 'dist/文明涌现.html').href + '?classic=1'
 test('第一轮 · 地图追查转职时的分数，跨季区分现况、指派和未成年', async ({ page: p, context }) => {
   await context.setOffline(true)
   await p.goto(file)

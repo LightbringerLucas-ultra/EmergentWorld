@@ -37,6 +37,8 @@ it('队伍标记、锚点和未建村的旗帜都可选择', () => {
   }
   for (const p of [pin.site, { x: 129, y: 125 }, { x: 204, y: 210 }]) expect(pinAt([pin], p)).toBe(pin)
   expect(pinAt([pin], { x: 129, y: 90 })).toBeUndefined()
+  expect(pinAt([pin], pin.end, false)).toBeUndefined()
+  expect(pinAt([pin], pin.site, false)).toBe(pin)
   expect(pinAt([{ ...pin, trip: { ...trip, to: 0 } }], pin.end)).toBeUndefined()
   expect(destination(w, trip)).toBe('新村址')
   expect(destination(w, { ...trip, to: 0, returning: true })).toBe('返回望舒')
