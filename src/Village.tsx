@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useMemo } from 'react'
 import { ArrowLeft, ChevronLeft, ChevronRight, X, User, Footprints, Leaf } from 'lucide-react'
 import { conditions } from './map/environment'
 import { eras, type Town, type World, type Action, type Job } from './core/types'
-import { jobs, type Person } from './core/people'
+import { previewCareer } from './client'
+import { choices, jobs, type Career, type Person } from './core/people'
 import { places } from './map/grounds'
 import { avatar } from './map/resident'
 import type { mount, StreetState } from './map'
@@ -148,10 +149,17 @@ export function Village({
                 </b>
               </div>
               <div>
-                {chosen.species} · {Math.floor(chosen.age / 4)} 岁 · {activity(chosen)}
+                {chosen.species} · {Math.floor(chosen.age / 4)} 岁 ·{' '}
+                {chosen.age < 64 ? '成长中' : (chosen.order > w.tick ? '受指派' : '自主') + chosen.job}
               </div>
-              {chosen.age >= 64 && <small>本季计划前往{state[intention(chosen, t).site][0]}</small>}
-              <small>{chosen.memories.at(-1)?.[1]}</small>
+              {chosen.age >= 64 && (
+                <small className="vplan">
+                  下一步 · {activity(chosen)}
+                  <br />
+                  {driverId === chosen.id ? '手动移动' : '步行示意'} → {state[intention(chosen, t).site][0]}
+                </small>
+              )}
+              <small>最近经历 · {entry(chosen.memories.at(-1))}</small>
               <div className="vrow">
                 <button onClick={() => inspect(chosen.id)}>
                   <User />
@@ -182,6 +190,7 @@ export function Village({
               )}
               {chosen.age >= 64 && (
                 <>
+                  <Decision key={chosen.id} w={w} t={t} p={chosen} />
                   <div className="vrow">
                     <select
                       aria-label="指派职业"
@@ -266,6 +275,170 @@ export function Village({
         )}
       </div>
     </div>
+  )
+}
+
+const stamp = (tick: number) => 1 + Math.floor(tick / 4) + '年' + '春夏秋冬'[tick % 4]
+function Change({ event, w }: { event: NonNullable<Career['last']>; w: World }) {
+  const [first, next] = event.rows
+  const names = { gap: '用工缺口', trait: '性格', species: '物种', desire: '动机', skill: '经验' }
+  const factors = (Object.keys(names) as (keyof typeof names)[]).sort(
+    (a, b) => first[b] - next[b] - (first[a] - next[a]),
+  )
+  const k = factors[0],
+    delta = first[k] - next[k]
+  return (
+    <>
+      <strong>
+        {stamp(event.tick)} · {w.towns[event.town]?.name} · 自主转职
+      </strong>
+      <small>
+        {event.from} → {first.job} {first.score}
+        <br />
+        次选 {next.job} {next.score} · 差 {first.score - next.score} 分
+      </small>
+      <small>
+        {first.score === next.score
+          ? '最高分并列，按职业顺序选择。'
+          : '最大优势 · ' + names[k] + ' +' + delta + ' 分'}
+      </small>
+      <details>
+        <summary>比较当时分项</summary>
+        <table>
+          <thead>
+            <tr>
+              <th>分项</th>
+              <th>{first.job}</th>
+              <th>{next.job}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {factors.map((key) => (
+              <tr key={key}>
+                <th>{names[key]}</th>
+                <td>{first[key]}</td>
+                <td>{next[key]}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {[first, next].map((r) => (
+          <small key={r.job}>
+            {r.job}目标约 {r.target.toFixed(1)} 人，除本人已有 {r.others} 人。
+            {r.desire !== 0 &&
+              '动机来自' +
+                Object.entries({
+                  生计: r.need,
+                  志向: r.calling,
+                  习俗: r.rite,
+                  战事: r.trauma,
+                  招工: r.hiring,
+                })
+                  .filter(([, v]) => v)
+                  .map(([name, v]) => name + ' ' + v)
+                  .join('、') +
+                '。'}
+          </small>
+        ))}
+      </details>
+    </>
+  )
+}
+function entry(memory?: [number, string]) {
+  if (!memory) return '暂无记录'
+  return stamp(memory[0]) + ' · ' + memory[1]
+}
+
+function Decision({ w, t, p }: { w: World; t: Town; p: Person }) {
+  const [expanded, set] = useState(false)
+  const job = useRef<AbortController | null>(null)
+  const [percent, progress] = useState(-1)
+  const [error, fail] = useState('')
+  const [record, result] = useState<{ career: Career; tick: number }>()
+  useEffect(() => {
+    result(undefined)
+    progress(-1)
+    return () => job.current?.abort()
+  }, [w.map])
+  async function trace() {
+    job.current?.abort()
+    const controller = (job.current = new AbortController())
+    const { signal } = controller
+    progress(0)
+    fail('')
+    try {
+      const career = await previewCareer(w, p.id, signal, progress)
+      if (!signal.aborted) result({ career, tick: w.tick })
+    } catch (e) {
+      if (!signal.aborted) fail(String(e))
+    } finally {
+      if (job.current === controller) progress(-1)
+    }
+  }
+  const last = [...p.memories]
+    .reverse()
+    .find(([, text]) => /^选择.+，当时评分 |^受指派从事|^指派结束/.test(text))
+  const ranked = expanded
+    ? choices(w, t, p).sort((a, b) => b.score - a.score || Number(b.job === p.job) - Number(a.job === p.job))
+    : []
+  return (
+    <details
+      className="vdecision"
+      onToggle={(e) => {
+        if (e.target !== e.currentTarget) return
+        const open = e.currentTarget.open
+        set(open)
+        if (!open) job.current?.abort()
+        else if (w.tick <= 16 && record?.tick !== w.tick) void trace()
+      }}
+    >
+      <summary>查看择业依据</summary>
+      {expanded && (
+        <>
+          {last && (!record || last[0] > record.tick || !last[1].startsWith('选择')) && (
+            <small>{entry(last)}</small>
+          )}
+          {percent >= 0 ? (
+            <button onClick={() => job.current?.abort()}>取消重演 · {percent}%</button>
+          ) : (
+            record?.tick !== w.tick && (
+              <button onClick={() => void trace()}>{record ? '更新转职记录' : '重演最近转职'}</button>
+            )
+          )}
+          {error && <small>{error}</small>}
+          {record && (
+            <div className="vrecord">
+              <small>
+                截至 {stamp(record.tick)}
+                {record.career.inherited && ' · 从旧档升级后查起'}
+              </small>
+              {record.career.last ? (
+                <Change event={record.career.last} w={w} />
+              ) : (
+                <small>未发生可追溯的自主转职。</small>
+              )}
+            </div>
+          )}
+          <small>{p.order > w.tick ? '指派期内不自主换职。' : '工作周期结束后择高分，同分优先留任。'}</small>
+          <strong>当前评分 · 前两名与现职</strong>
+          {ranked
+            .filter((s, i) => i < 2 || s.job === p.job)
+            .map((s) => (
+              <small key={s.job}>
+                <strong>
+                  {s.job} {s.score}
+                  {s.job === p.job && ' · 现职'}
+                </strong>
+                <br />
+                缺口 {s.gap} · 性格 {s.trait} · 物种 {s.species}
+                <br />
+                动机 {s.desire} · 经验 {s.skill}
+              </small>
+            ))}
+          <small>当前评分随全城分工变化。重演只查询自主转职，年数越多等候越久。</small>
+        </>
+      )}
+    </details>
   )
 }
 

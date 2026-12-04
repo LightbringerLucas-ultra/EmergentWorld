@@ -222,7 +222,9 @@ function utility(w: World, p: Person, j: number, s: Staffing) {
   )
 }
 export function choices(w: World, t: Town, p: Person) {
-  const s = staffing(t, t.people)
+  return rates(w, p, staffing(t, t.people))
+}
+function rates(w: World, p: Person, s: Staffing) {
   return jobs.map((job, j) => {
     const score = utility(w, p, j, s)
     const trait = Math.floor(p.traits[j] / 3),
@@ -231,6 +233,61 @@ export function choices(w: World, t: Town, p: Person) {
       skill = p.job === job ? Math.floor(p.skill / 4) : 0
     return { job, score, trait, species, desire, skill, gap: score - trait - species - desire - skill }
   })
+}
+export type CareerChoice = ReturnType<typeof rates>[number] & {
+  target: number
+  others: number
+  need: number
+  calling: number
+  rite: number
+  trauma: number
+  hiring: number
+}
+export type CareerChange = {
+  tick: number
+  town: number
+  age: number
+  from: Job
+  to: Job
+  runner: Job
+  rows: CareerChoice[]
+}
+export type Career = { person: number; since: number; inherited: boolean; last: CareerChange | null }
+let watching: Career | undefined
+// Synchronous and scoped to a disposable replay worker. Only actual job
+// changes by the selected person allocate an explanation. No world writes.
+export function captureCareer(person: number, run: (c: Career) => void): Career {
+  const c: Career = { person, since: 0, inherited: false, last: null }
+  const previous = watching
+  watching = c
+  try {
+    run(c)
+    return c
+  } finally {
+    watching = previous
+  }
+}
+function explain(w: World, p: Person, s: Staffing, best: number): CareerChange {
+  // Use the evolving count in the real loop, including prior choices in this
+  // same season, before the resident's skill and previous job are reset.
+  const rows = rates(w, p, s).map((r, j) => {
+    const row = {
+      ...r,
+      need: need(w, p, j),
+      calling: 0,
+      rite: 0,
+      trauma: 0,
+      hiring: 0,
+      target: s.target[j],
+      others: s.count[j] - Number(p.job === r.job),
+    }
+    intention(w, p, j, s.city, row)
+    return row
+  })
+  // choose() starts with the current job, then visits jobs in list order,
+  // replacing the current best only for a strictly higher score.
+  rows.sort((a, b) => b.score - a.score || Number(p.job === b.job) - Number(p.job === a.job))
+  return { tick: w.tick, town: s.city, age: p.age, from: p.job, to: jobs[best], runner: rows[1].job, rows }
 }
 function choose(w: World, p: Person, s: Staffing) {
   const old = jobs.indexOf(p.job)
@@ -245,6 +302,7 @@ function choose(w: World, p: Person, s: Staffing) {
     }
   }
   if (best === old) return
+  if (watching && watching.person === p.id) watching.last = explain(w, p, s, best)
   s.count[old]--
   s.count[best]++
   p.job = jobs[best]

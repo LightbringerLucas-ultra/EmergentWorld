@@ -1,5 +1,6 @@
 import Engine from './simulation.worker?worker&inline'
 import type { Biography } from './core/biography'
+import type { Career } from './core/people'
 import type { Preview, Command, Reply } from './protocol'
 import type { World } from './core'
 import { unpackSeason } from './delta'
@@ -26,7 +27,7 @@ function bind() {
     }
     waiting.delete(data.id)
     if (data.type === 'error') job.reject(new Error(data.message))
-    else if (data.type === 'ballots' || data.type === 'life')
+    else if (data.type === 'ballots' || data.type === 'life' || data.type === 'career')
       job.reject(new Error('模拟线程返回了非世界数据'))
     else {
       try {
@@ -122,7 +123,7 @@ export function replaceTimeline(
 // The same inline worker code is launched in an isolated, disposable instance.
 // The live world's queue, snapshot and simulation state are never replaced.
 function reconstruct(command: Preview, signal: AbortSignal, progress: (n: number) => void) {
-  return new Promise<Poll | Biography>((resolve, reject) => {
+  return new Promise<Poll | Biography | Career>((resolve, reject) => {
     if (signal.aborted) return reject(new Error('已取消'))
     const preview = new Engine()
     const stop = () => {
@@ -145,6 +146,7 @@ function reconstruct(command: Preview, signal: AbortSignal, progress: (n: number
       }
       stop()
       if (command.type === 'life' && data.type === 'life') resolve(data.bio)
+      else if (command.type === 'career' && data.type === 'career') resolve(data.career)
       else if (command.type === 'ballots' && data.type === 'ballots') resolve(data.poll)
       else reject(new Error(data.type === 'error' ? data.message : '无法读取历史'))
     }
@@ -161,6 +163,9 @@ export function previewBallots(w: World, poll: Poll, signal: AbortSignal, progre
 }
 export function previewLife(w: World, person: number, signal: AbortSignal, progress: (n: number) => void) {
   return reconstruct({ type: 'life', data: recipe(w), person }, signal, progress) as Promise<Biography>
+}
+export function previewCareer(w: World, person: number, signal: AbortSignal, progress: (n: number) => void) {
+  return reconstruct({ type: 'career', data: recipe(w), person }, signal, progress) as Promise<Career>
 }
 export function run(command: Command) {
   return new Promise<World>((resolve, reject) => {

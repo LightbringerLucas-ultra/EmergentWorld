@@ -1,4 +1,5 @@
 import { traceLife } from './core/biography'
+import { traceCareer } from './core/career'
 import { create, step, replay, intervene, resumeLocal, type World } from './core'
 import { packSeason, seasonStart } from './delta'
 import { recipe, maxTick, brushes } from './core/rules'
@@ -13,6 +14,9 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
   const previous = world
   try {
     switch (command.type) {
+      case 'career':
+        send({ id, type: 'career', career: traceCareer(command.data, command.person, progress) })
+        return
       case 'life':
         send({ id, type: 'life', bio: traceLife(command.data, command.person, progress) })
         return

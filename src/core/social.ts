@@ -77,15 +77,21 @@ export function initSociety(w: World): Society {
   for (const r of w.trips) reset(r.people, r.from)
   return { guilds, cases: [], cooling: Array(16).fill(0) }
 }
-export function intention(w: World, p: Person, j: number, city: number) {
+type Motive = { calling: number; rite: number; trauma: number; hiring: number }
+export function intention(w: World, p: Person, j: number, city: number, detail?: Motive) {
   const hiring = j === 1 ? (w.industry?.cities[city]?.hiring ?? 0) : 0
   const rite = p.creed >= 0 ? w.society?.guilds[p.creed]?.rite : -1
-  return (
-    (p.calling === j && p.progress < 6 ? 7 + Math.min(3, p.kept) : 0) +
-    (rite === j ? 2 : 0) +
-    (j === 4 && p.trauma > w.tick ? 8 : 0) +
-    (p.wealth < 30 ? hiring : Math.trunc(hiring / 2))
-  )
+  const goal = p.calling === j && p.progress < 6 ? 7 + Math.min(3, p.kept) : 0
+  const practice = rite === j ? 2 : 0
+  const memory = j === 4 && p.trauma > w.tick ? 8 : 0
+  const work = p.wealth < 30 ? hiring : Math.trunc(hiring / 2)
+  if (detail) {
+    detail.calling = goal
+    detail.rite = practice
+    detail.trauma = memory
+    detail.hiring = work
+  }
+  return goal + practice + memory + work
 }
 export function fulfill(w: World, p: Person, kin: Map<number, Person>) {
   if (p.progress >= 6 || ++p.progress < 6) return

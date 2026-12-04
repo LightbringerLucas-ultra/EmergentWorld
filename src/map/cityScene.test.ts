@@ -4,6 +4,8 @@ import { cityScene, cityRadius } from './cityScene'
 import { crowd } from './cityPeople'
 import { detailStrength } from './cityCostume'
 import { cityPlan, parcelPos, water } from './cityPlan'
+import { intention } from './activity'
+import * as stop from './nextStop'
 import { create, step } from '../core'
 import { defaults, encode } from '../core/rules'
 
@@ -20,6 +22,51 @@ it('近身衣饰只在角色高度超过48个逻辑像素时逐渐出现', () =>
   expect([12, 48, 57, 66, 180].map(detailStrength)).toEqual([0, 0, 0.5, 1, 1])
 })
 const c = new Proxy({} as C, { get: () => () => {} })
+
+it('下一站在屏内保持终点，超出边缘时压短示意线并保留朝向', () => {
+  const bearing = (x: number, y: number) => stop.bearing({ x: 200, y: 150 }, { x, y }, 18, 400, 300)
+  expect(bearing(300, 150)).toMatchObject({ a: { x: 220, y: 150 }, span: 80, offscreen: false })
+  expect(bearing(-500, 150)).toMatchObject({
+    a: { x: 180, y: 150 },
+    span: 164,
+    ux: -1,
+    uy: 0,
+    offscreen: true,
+  })
+  expect(bearing(200, 900)).toMatchObject({ span: 114, ux: 0, uy: 1, offscreen: true })
+  expect(bearing(200, 150)).toBeUndefined()
+})
+
+it('成年居民下一站随季和镜头刷新，离开选人、儿童与附身不画指引', () => {
+  const w = create(),
+    t = w.towns[0],
+    scene = cityScene()
+  const adult = t.people.alive.find((p) => p.age >= 80 && p.age < 160)!
+  const child = t.people.alive.find((p) => p.age < 60)!
+  const draw = (px: number, person?: number, driver?: number) => {
+    const project = (x: number, y: number) => ({ x: 1000 + (x - t.x) * px, y: 900 + (y - t.y) * px })
+    scene.draw(c, w, project, px, 2000, 1800, 0, t.id, person === undefined ? null : { person }, driver)
+    return project
+  }
+  const guide = vi.spyOn(stop, 'nextStop')
+  try {
+    for (const px of [60, 120]) {
+      const project = draw(px, adult.id)
+      const dest = scene.position(t, { site: intention(adult, t).site })!
+      const target = project(dest.x, dest.y)
+      expect(guide.mock.lastCall![2].x).toBeCloseTo(target.x)
+      expect(guide.mock.lastCall![2].y).toBeCloseTo(target.y)
+      step(w)
+    }
+    draw(100)
+    draw(100, -1)
+    draw(100, child.id)
+    draw(100, adult.id, adult.id)
+    expect(guide).toHaveBeenCalledTimes(2)
+  } finally {
+    guide.mockRestore()
+  }
+})
 
 it('万人由远及近全部有坐标，在最高缩放可按本人中心逐一选中', () => {
   const w = create('AURORA-01', { ...defaults, start: 10000, limit: 10000 })

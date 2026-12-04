@@ -123,6 +123,44 @@
   height: 27px;
   image-rendering: pixelated;
 }
+.vpanel .vplan {
+  color: #ffdf97;
+  border-left: 2px solid;
+  padding-left: 7px;
+}
+.vdecision {
+  background: #0d202aaa;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.vdecision summary,
+.vdecision strong {
+  color: #b7ebd8;
+}
+.vdecision summary {
+  cursor: pointer;
+}
+.vrecord {
+  padding: 3px 0 8px;
+  border-bottom: 1px solid #477376;
+}
+.vrecord strong,
+.vrecord summary {
+  color: #ffdf97;
+}
+.vrecord table {
+  width: 100%;
+  font-size: 12px;
+  text-align: right;
+}
+.vrecord th:first-child {
+  text-align: left;
+}
+.vdecision small {
+  display: block;
+  margin: 6px 0;
+}
 .vpanel b {
   font-size: 16px;
   color: #ffdf97;

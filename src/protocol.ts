@@ -3,7 +3,9 @@ import type { SeasonDelta } from './delta'
 import type { Poll } from './core/referendum'
 import type { recipe } from './core/rules'
 import type { Biography } from './core/biography'
+import type { Career } from './core/people'
 export type Preview =
+  | { type: 'career'; data: ReturnType<typeof recipe>; person: number }
   | { type: 'life'; data: ReturnType<typeof recipe>; person: number }
   | { type: 'ballots'; data: ReturnType<typeof recipe>; poll: Poll }
 export type Command =
@@ -37,6 +39,7 @@ export type Reply = { id: number } & (
   | { type: 'update'; state: Omit<World, 'map'> }
   | { type: 'season'; delta: SeasonDelta }
   | { type: 'life'; bio: Biography }
+  | { type: 'career'; career: Career }
   | { type: 'ballots'; poll: Poll }
   | { type: 'error'; message: string }
 )

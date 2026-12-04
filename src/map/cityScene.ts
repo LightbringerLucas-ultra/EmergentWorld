@@ -5,6 +5,7 @@ import type { XY } from './travel'
 import { cityPlan, cityRadius, cityZoom, squared, parcelPos, type Plan } from './cityPlan'
 import { crowd, type Crowd, type Body } from './cityPeople'
 import { actor, animateTown, townArt, dots } from './cityArt'
+import { nextStop } from './nextStop'
 
 export { cityRadius, cityZoom }
 type Match = { town: number; focus: NonNullable<Focus>; parcel?: number }
@@ -226,6 +227,26 @@ export function cityScene() {
         if (b) ring(c, b, unit(plan.d) * 10, px, true)
       }
       c.restore()
+      if (
+        t.id === selectedTown &&
+        driver === undefined &&
+        parcel === undefined &&
+        focus &&
+        'person' in focus
+      ) {
+        const resident = people.members.get(focus.person)
+        if (resident && resident.person.age >= 64) {
+          const project = (a: XY) => ({ x: origin.x + px * a.x, y: origin.y + px * a.y })
+          nextStop(
+            c,
+            project(resident),
+            project(plan.hubs[resident.site]),
+            Math.max(7, unit(plan.d) * 10 * px),
+            width,
+            height,
+          )
+        }
+      }
     }
   }
   function hit(x: number, y: number): Match | undefined {
