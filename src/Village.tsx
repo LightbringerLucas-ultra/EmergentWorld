@@ -5,7 +5,8 @@ import { eras, type Town, type World, type Action, type Job } from './core/types
 import { jobs, type Person } from './core/people'
 import { places } from './map/grounds'
 import { avatar } from './map/resident'
-import { street, type Focus } from './map/street'
+import type { mount, StreetState } from './map'
+import { type Focus } from './map/street'
 import { activity, intention } from './map/activity'
 import { blockArt, X as tileWidth, Y } from './map/avenue'
 import './map/village.css'
@@ -16,6 +17,8 @@ export function Village({
   apply,
   inspect,
   exit,
+  map,
+  local,
   eco,
   industry,
 }: {
@@ -23,16 +26,16 @@ export function Village({
   t: Town
   apply: (a: Action) => void
   inspect: (person: number) => void
+  local: StreetState
+  map: ReturnType<typeof mount>
   exit: () => void
   eco?: () => void
   industry?: () => void
 }) {
   const [mainStreet, streetMode] = useState(false)
-  const canvas = useRef<HTMLCanvasElement>(null)
-  const [driverId, drive] = useState<number>()
-  const [focus, look] = useState<Focus>(null)
+  const { driver: driverId, focus, hint, parcel } = local
   const [sheet, setSheet] = useState(0)
-  const [hint, setHint] = useState('')
+
   const [order, setJob] = useState<Job>()
   const { alive } = t.people
   const driver = alive.find((p) => p.id === driverId)
@@ -46,44 +49,14 @@ export function Village({
   const shown = alive.slice(page * capacity, page * capacity + capacity)
   if (driver && !shown.includes(driver)) shown.push(driver)
   if (chosen && !shown.includes(chosen)) shown.push(chosen)
-  const data = { t, seed: w.seed, season: w.tick % 4, shown, driver, focus }
-  const snapshot = useRef(data)
-  snapshot.current = data
-  const controller = useRef<ReturnType<typeof street> | null>(null)
   function select(f: Focus) {
-    look(f)
-    setJob(undefined)
-    setHint('')
+    map.look(f)
   }
   useEffect(() => {
-    drive(undefined)
-    setSheet(0)
-    select(null)
-  }, [t.id, w.seed])
-  useEffect(() => {
-    if (mainStreet) return
-    const c = street(
-      canvas.current!,
-      () => snapshot.current,
-      select,
-      () => setHint('再靠近一点'),
-    )
-    controller.current = c
-    return () => {
-      c.destroy()
-      controller.current = null
-    }
-  }, [t.id, w.seed, mainStreet])
-  useEffect(() => {
-    if (driverId !== undefined && !driver) {
-      drive(undefined)
-      setHint('这位居民已离开，附身结束')
-    }
-  }, [driver, driverId])
+    setJob(undefined)
+  }, [focus])
   function attach(p: Person) {
-    drive(p.id)
-    select(null)
-    canvas.current?.focus()
+    map.possess(p.id)
   }
   function assign(p: Person, job: Job) {
     apply({ town: t.id, power: '指派', person: p.id, job })
@@ -91,10 +64,9 @@ export function Village({
   }
   if (mainStreet) return <Avenue key={t.id} w={w} t={t} back={() => streetMode(false)} industry={industry} />
   return (
-    <div className="village">
-      <canvas ref={canvas} tabIndex={0} aria-label={t.name + '近景，WASD 移动，E 互动'} />
+    <div className="village aerial">
       <div className="vstrip vtop">
-        <button onClick={exit} title="退出聚落">
+        <button onClick={exit} title="缩回全图">
           <ArrowLeft />
           世界
         </button>
@@ -107,7 +79,6 @@ export function Village({
           onChange={(e) => {
             const [mode, id] = e.target.value.split('-')
             select(mode === 'b' ? { site: +id } : { person: +id })
-            canvas.current?.focus()
           }}
         >
           <option value="" disabled>
@@ -163,7 +134,7 @@ export function Village({
       <button className="vstreet" onClick={() => streetMode(true)} title="查看实际建设与货车位置">
         主街实景
       </button>
-      {(chosen || site >= 0) && (
+      {(chosen || site >= 0 || parcel !== undefined) && (
         <div className="vpanel">
           <button className="vclose" title="收起" onClick={() => select(null)}>
             <X />
@@ -172,7 +143,9 @@ export function Village({
             <>
               <div className="vname">
                 <img alt="" src={avatar(chosen)} />
-                <b>{chosen.name}</b>
+                <b>
+                  {chosen.name} <small>#{chosen.id}</small>
+                </b>
               </div>
               <div>
                 {chosen.species} · {Math.floor(chosen.age / 4)} 岁 · {activity(chosen)}
@@ -230,7 +203,16 @@ export function Village({
               )}
             </>
           )}
-          {site >= 0 && (
+          {parcel !== undefined && (
+            <>
+              <b>
+                {w.industry.cities[t.id].sites.find((p) => p.tile === parcel)?.type ?? '主街'} · #{parcel}
+              </b>
+              <span>地价 {w.industry.cities[t.id].value[parcel]} 铜</span>
+              <button onClick={industry}>街区账本</button>
+            </>
+          )}
+          {site >= 0 && parcel === undefined && (
             <>
               <b>{state[site][0]}</b>
               <div>{state[site][1]}</div>
@@ -269,10 +251,10 @@ export function Village({
               {driver.name}
             </button>
             <span>{hint || 'WASD 或点地移动'}</span>
-            <button onClick={() => controller.current?.nearby()}>E 互动</button>
+            <button onClick={() => map.nearby()}>E 互动</button>
             <button
               onClick={() => {
-                drive(undefined)
+                map.possess()
                 select(null)
               }}
             >
@@ -280,10 +262,7 @@ export function Village({
             </button>
           </>
         ) : (
-          <span>
-            {hint ||
-              (!t.pop ? '此处暂无居民' : '活动示意 · 点击居民、地点或动物' + (n > 1 ? ' · 分组展示' : ''))}
-          </span>
+          <span>{hint || (!t.pop ? '此处暂无居民' : t.pop + ' 位居民 · 点击查看 · 步行示意')}</span>
         )}
       </div>
     </div>

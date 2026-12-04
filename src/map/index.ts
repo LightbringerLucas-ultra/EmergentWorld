@@ -13,6 +13,12 @@ import { migrations, traces, traceAt, type Trace } from './migration'
 import { timing, itineraries, destination, tripColor, type Itinerary, type XY } from './travel'
 import { plot, pinAt, showPins } from './convoy'
 
+import { detailTerrain } from './detail'
+import { cityScene, cityZoom, cityRadius } from './cityScene'
+import { procession } from './procession'
+import type { Focus } from './street'
+import { places } from './grounds'
+export type StreetState = { town: number; focus: Focus; driver?: number; parcel?: number; hint?: string }
 export type { Layer } from './markers'
 
 export function mount(
@@ -21,7 +27,27 @@ export function mount(
   onSelect: (id: number) => void,
   onTile: (x: number, y: number) => void,
   onTrip?: (id: number) => void,
+  feedback?: {
+    street: (s: StreetState | null) => void
+    radar?: () => SVGSVGElement | null
+    zoom: (level: number, factor: number, px: number) => void
+    inspect: (id: number) => void
+  },
 ) {
+  const terrain = detailTerrain(),
+    cities = cityScene(),
+    travellers = procession()
+  cities.sync(w)
+  let local: StreetState | null = null,
+    following: number | undefined
+  let wheel: { f: number; x: number; y: number; stamp: number } | undefined
+  let sentPx = 0,
+    sentFactor = 0
+  function publish(s: StreetState | null) {
+    if (local?.driver !== undefined && s?.driver !== local.driver) release()
+    local = s
+    feedback?.street(s)
+  }
   let T = cellSize(w.map.width)
   const density = Math.min(2, devicePixelRatio || 1)
   let layer: Layer = 'terrain'
@@ -47,25 +73,43 @@ export function mount(
   let stopped = false,
     dirty = true
   let air = atmosphere(w)
-  const zoomLevel = () =>
-    Math.min(
-      width / (w.map.width * T * (width < 600 ? 0.84 : 0.94)),
-      height / (w.map.height * T * (T === 6 ? 0.55 : 0.86)),
-    ) * factor
+  // px is CSS pixels per world cell, independent of screen density.
+  function bounds(world: World) {
+    const { width: W, height: H, tiles } = world.map
+    // Omit open ocean from the frame but leave space around the outermost
+    // shores and settlement edges. Inland camera bounds stay world based.
+    let x = W * 0.55,
+      y = H * 0.55
+    for (let i = 0; i < tiles.length; i++) {
+      if (tiles[i] < 2) continue
+      x = Math.max(x, Math.abs(((i % W) + 0.5) * 2 - W) + 21)
+      y = Math.max(y, Math.abs((Math.floor(i / W) + 0.5) * 2 - H) + 21)
+    }
+    return { x, y }
+  }
+  let span = bounds(w)
+  const fit = () => Math.min(width / span.x, height / span.y) * 0.94
+  const limit = () => 700 / fit()
+  const zoomLevel = () => (fit() * factor) / T
   const point = (x: number, y: number) => ({
     x: width / 2 + ((x + 0.5) * T - cx) * zoomLevel(),
     y: height / 2 + ((y + 0.5) * T - cy) * zoomLevel(),
   })
   function constrain() {
-    const m = zoomLevel()
-    const bound = (p: number, n: number, length: number) => {
-      const inset = Math.min((n * T) / 2, length / (2 * m) - 6 * T)
+    const bound = (p: number, n: number) => {
+      // Allow some ocean in the margins to keep the pointer fixed as the camera
+      // zooms in from letterboxed overview, even on ultrawide displays.
+      const inset = Math.max(0, ((n * T) / 2) * (2 / factor - 1))
       return Math.max(inset, Math.min(p, n * T - inset))
     }
-    cx = bound(cx, w.map.width, width)
-    cy = bound(cy, w.map.height, height)
+    cx = bound(cx, w.map.width)
+    cy = bound(cy, w.map.height)
   }
   function reset() {
+    keys = null
+    wheel = undefined
+    following = undefined
+    if (local) publish(null)
     pointer = null
     pinned = undefined
     refresh()
@@ -74,6 +118,8 @@ export function mount(
     cy = (w.map.height * T) / 2
   }
   function frame(points: XY[]) {
+    wheel = undefined
+    following = undefined
     const xs = points.map((p) => p.x),
       ys = points.map((p) => p.y)
     const a = Math.min(...xs),
@@ -83,8 +129,12 @@ export function mount(
     factor = 1
     const step = zoomLevel() * T
     factor = Math.max(
-      0.76,
-      Math.min(4.6, (width - 90) / (step * (b - a + 15)), Math.max(95, height - 190) / (step * (d - c + 15))),
+      1,
+      Math.min(
+        18 / step,
+        (width - 90) / (step * (b - a + 15)),
+        Math.max(95, height - 190) / (step * (d - c + 15)),
+      ),
     )
     cx = (T * (a + b + 1)) / 2
     cy = (T * (c + d + 1)) / 2
@@ -93,7 +143,10 @@ export function mount(
   function track(id: number | null) {
     if (active === id) return
     active = id
-    if (id === null) return
+    if (id === null) {
+      following = undefined
+      return
+    }
     layer = 'migration'
     pointer = null
     pinned = undefined
@@ -118,7 +171,9 @@ export function mount(
       }
       pinned = undefined
     }
-    factor = Math.max(width < 600 ? 3.1 : 2.1, factor)
+    wheel = undefined
+    following = undefined
+    factor = Math.max(3, Math.min(7, factor))
     cx = (target.x + 0.5) * T
     cy = (target.y + 0.5) * T
     constrain()
@@ -145,16 +200,170 @@ export function mount(
     pointer = null
     refresh()
   }
-  function zoom(delta: number, x = width / 2, y = height / 2) {
+  function scale(next: number, x = width / 2, y = height / 2) {
     const before = zoomLevel()
-    factor = Math.max(0.76, Math.min(6, factor * 1.3 ** delta))
+    factor = Math.max(1, Math.min(limit(), next))
     cx += (x - width / 2) * (1 / before - 1 / zoomLevel())
     cy += (y - height / 2) * (1 / before - 1 / zoomLevel())
     constrain()
   }
+  function zoom(delta: number, x = width / 2, y = height / 2) {
+    keys = null
+    const f = Math.max(1, Math.min(limit(), (wheel?.f ?? factor) * 1.48 ** delta))
+    if (reduced.matches) {
+      wheel = undefined
+      scale(f, x, y)
+    } else wheel = { f, x, y, stamp: performance.now() }
+  }
+  function center(q: XY, px?: number) {
+    keys = null
+    if (px !== undefined) pointer = null
+    if (px !== undefined) {
+      factor = Math.max(1, Math.min(700, px) / fit())
+      wheel = undefined
+    }
+    cx = (q.x + 0.5) * T
+    cy = (q.y + 0.5) * T
+    constrain()
+  }
+  function enter(id: number, f: Focus = null, parcel?: number, go = true) {
+    const town = w.towns[id]
+    if (!town) return
+    following = undefined
+    const driver = local?.town === id ? local.driver : undefined
+    if (go && driver === undefined)
+      center(
+        (f && cities.position(town, f, parcel)) || town,
+        f ? Math.max(zoomLevel() * T, cityZoom(town) * 1.5) : cityZoom(town),
+      )
+    // Keep the person clear of the inspector on compact viewports.
+    if (f && width < 500 && driver === undefined) {
+      const place = cities.position(town, f, parcel)
+      if (place) {
+        center(place, Math.max(zoomLevel() * T, cityZoom(town) * 1.35))
+        cx += (width * 0.22) / zoomLevel()
+      }
+    }
+    selected = id
+    onSelect(id)
+    publish({ town: id, focus: f, parcel, driver })
+  }
+  function look(f: Focus) {
+    if (!local) return
+    if (f) enter(local.town, f)
+    else publish({ ...local, focus: null, parcel: undefined, hint: '' })
+    canvas.focus({ preventScroll: true })
+  }
+  function possess(id?: number) {
+    if (!local) return
+    if (id !== undefined) {
+      const town = w.towns[local.town]
+      center(cities.position(town, { person: id }) ?? town, Math.max(T * zoomLevel(), cityZoom(town) * 1.5))
+    }
+    publish({ ...local, focus: null, parcel: undefined, driver: id, hint: '' })
+    canvas.focus({ preventScroll: true })
+  }
+  function nearby() {
+    if (!local) return
+    const target = cities.interact(w.towns[local.town])
+    publish({ ...local, focus: target ?? null, parcel: undefined, hint: target ? '' : '再靠近一点' })
+  }
+  function release() {
+    for (const k of 'wasd') cities.key(k, false)
+  }
+  function locate(id: number) {
+    const town = w.towns.find((t) => t.people.alive.some((p) => p.id === id))
+    if (town) {
+      if (local?.driver !== undefined) possess()
+      enter(town.id, { person: id })
+      return
+    }
+    const r = w.trips.find((r) => r.people.some((p) => p.id === id))
+    if (r) {
+      if (local) publish(null)
+      onTrip?.(r.id)
+      track(r.id)
+      const at = travellers.position(w, id)
+      following = id
+      if (at) center(at, 225)
+    }
+  }
+  let land: HTMLCanvasElement | undefined, thumb: string | undefined
+  function radar(px: number) {
+    const root = feedback?.radar?.()
+    if (!root || !land) return
+    const area = root.lastElementChild!,
+      img = root.firstElementChild!
+    if (!thumb || !img.hasAttribute('href')) {
+      if (!thumb) {
+        const tiny = document.createElement('canvas')
+        tiny.width = 256
+        tiny.height = 256
+        tiny.getContext('2d')!.drawImage(land, 0, 0, 256, 256)
+        thumb = tiny.toDataURL()
+      }
+      img.setAttribute('href', thumb)
+    }
+    const dx = Math.max(12, width / px),
+      dy = Math.max(12, height / px)
+    area.setAttribute('x', String(cx / T - dx / 2))
+    area.setAttribute('y', String(cy / T - dy / 2))
+    area.setAttribute('width', String(dx))
+    area.setAttribute('height', String(dy))
+  }
+  let frameTime = 0
+  function camera() {
+    frameTime = reduced.matches ? 0 : performance.now() / 1000
+    if (wheel) {
+      const { x, y, f, stamp } = wheel,
+        now = performance.now()
+      const end = Math.abs(f / factor - 1) < 0.006 || reduced.matches
+      scale(end ? f : factor * (f / factor) ** (1 - Math.exp(-Math.max(1, now - stamp) / 60)), x, y)
+      wheel.stamp = now
+      if (end) wheel = undefined
+    }
+    const px = zoomLevel() * T
+    if (px !== sentPx || factor !== sentFactor) {
+      sentPx = px
+      sentFactor = factor
+      feedback?.zoom(Math.log(factor) / Math.log(limit()), factor, px)
+    }
+    if (following !== undefined) {
+      const q = travellers.follow(w, following, frameTime)
+      if (q && px > 30) center(q)
+      else {
+        const id = following
+        following = undefined
+        if (!q && px > 30) locate(id)
+      }
+    }
+    if (local?.driver !== undefined && px >= 35) {
+      const q = cities.position(w.towns[local.town], { person: local.driver })
+      if (q && !drag) {
+        center(q)
+        if (width < 500 && local.focus) cx += (width * 0.22) / zoomLevel()
+      }
+    }
+    radar(px)
+    const q = geo(width / 2, height / 2)
+    const town =
+      px < (local ? 34 : 39) || following !== undefined
+        ? undefined
+        : w.towns.find((t) => Math.max(Math.abs(t.x - q.x), Math.abs(t.y - q.y)) <= cityRadius(t) + 1)
+    if (town?.id !== local?.town) {
+      if (town && active === null) {
+        selected = town.id
+        onSelect(town.id)
+      }
+      publish(town ? { town: town.id, focus: null } : null)
+    }
+  }
   function update(world: World, id: number | null, tile: [number, number] | null = null) {
     if (world.map !== w.map || world.seed !== w.seed || world.towns.length !== w.towns.length) {
       const same = w.map.width === world.map.width && w.seed === world.seed
+      const keep = zoomLevel() * T
+      span = bounds(world)
+      if (factor > 1 && same) factor = Math.max(1, keep / fit())
       T = cellSize(world.map.width)
       dirty = true
       air = atmosphere(world)
@@ -162,6 +371,10 @@ export function mount(
       if (!same) reset()
     }
     w = world
+    cities.sync(w)
+    if (local && !w.towns[local.town]) publish(null)
+    if (local?.driver !== undefined && !w.towns[local.town].people.alive.some((p) => p.id === local!.driver))
+      publish({ ...local, driver: undefined, hint: '居民已离开，附身结束' })
     if (id !== selected && id !== null) {
       pinned = undefined
       const town = w.towns.find((t) => t.id === id)
@@ -185,12 +398,12 @@ export function mount(
     }
   }
   function lineAt(x: number, y: number) {
-    if (layer !== 'migration') return
+    if (layer !== 'migration' || T * zoomLevel() > 30) return
     const pos = geo(x, y)
     return traceAt(migration, pos.x, pos.y, 8 / (T * zoomLevel()))
   }
   function partyAt(x: number, y: number) {
-    if (layer !== 'migration') return
+    if (layer !== 'migration' || T * zoomLevel() > 30) return
     const candidate = pinAt(pins, { x, y })
     if (candidate) return candidate.trip
     if (markerAt(markers, x, y)) return
@@ -222,7 +435,7 @@ export function mount(
   function paint() {
     if (stopped) return
     const c = game.canvas.getContext('2d')!
-    const t = reduced.matches ? 0 : performance.now() / 1000,
+    const t = frameTime,
       z = zoomLevel()
     c.save()
     c.imageSmoothingEnabled = false
@@ -234,38 +447,63 @@ export function mount(
       (width / 2 - cx * z) * density,
       (height / 2 - cy * z) * density,
     )
-    air(c, t)
+    const px = z * T
+    if (px < 40) air(c, t)
+    c.save()
+    c.setTransform(density, 0, 0, density, 0, 0)
+    terrain.draw(c, w, point, px, width, height, t)
+    c.restore()
     const eco = layer === 'ecology'
     const areas = eco || layer === 'territory' ? regions(w, selected, eco) : undefined
-    if (layer !== 'terrain') {
+    c.globalAlpha = Math.max(0, Math.min(1, (50 - px) / 22))
+    if (layer !== 'terrain' && c.globalAlpha > 0) {
       c.fillStyle = areas ? '#13213967' : '#14243b47'
       c.fillRect(cx - width / (2 * z), cy - height / (2 * z), width / z, height / z)
     }
-    if (areas) c.drawImage(areas.map, 0, 0)
+    if (areas && c.globalAlpha > 0) c.drawImage(areas.map, 0, 0)
+    c.globalAlpha = 1
     c.setTransform(density, 0, 0, density, 0, 0)
-    if (layer === 'diplomacy') relations(c, alliances, point, t)
+    if (layer === 'diplomacy' && px < 32) relations(c, alliances, point, t)
     const saved = layer === 'migration' ? migration.find((s) => s.move.id === pinned) : undefined
     const engaged = journeys.find((t) => t.trip.id === active)?.trip
-    markers = layout(
-      w,
-      point,
-      z,
-      width,
-      height,
-      layer,
-      selected,
-      saved ? [saved.move.from, saved.move.to] : engaged ? [engaged.from, engaged.to] : [],
-    )
+    markers =
+      px > 32
+        ? []
+        : layout(
+            w,
+            point,
+            z,
+            width,
+            height,
+            layer,
+            selected,
+            saved ? [saved.move.from, saved.move.to] : engaged ? [engaged.from, engaged.to] : [],
+            (town) => cityRadius(town) * px,
+          )
     const hover = pointer && !drag ? markerAt(markers, pointer.x, pointer.y) : undefined
     const tracing =
       pointer && !drag && !hover && !partyAt(pointer.x, pointer.y) ? lineAt(pointer.x, pointer.y) : undefined
     const detail = tracing ?? saved
-    if (layer === 'migration') {
+    if (layer === 'migration' && px <= 30) {
       migrations(c, migration, point, t, detail, journeys.length ? 0.46 : 1)
       const obstacles = markers.flatMap((m) => (m.label ? [m.body, m.label] : [m.body]))
       pins = plot(c, clock(journeys, t), active, point, width, height, obstacles)
-    }
-    if (selectedTile) {
+    } else pins = []
+    cities.draw(
+      c,
+      w,
+      point,
+      px,
+      width,
+      height,
+      t,
+      local?.town ?? selected,
+      local?.focus ?? null,
+      local?.driver,
+      local?.parcel,
+    )
+    travellers.draw(c, w, point, px, width, height, t, active, following)
+    if (selectedTile && !local) {
       const { x, y } = point(...selectedTile)
       const d = Math.max(10, z * T)
       c.strokeStyle = '#17273d'
@@ -275,9 +513,9 @@ export function mount(
       c.lineWidth = 2
       c.strokeRect(x - d / 2, y - d / 2, d, d)
     }
-    drawTowns(c, markers, t)
+    drawTowns(c, markers, t, true)
     showPins(c, pins, t)
-    if (canvas.matches(':focus-visible')) {
+    if (keys && canvas.matches(':focus-visible') && !local) {
       const p = cursor()
       const { x, y } = point(p.x, p.y)
       const d = Math.max(10, T * z)
@@ -295,7 +533,25 @@ export function mount(
       c.fillText(msg, width / 2, height - 56)
     }
     const party = pointer && !drag ? partyAt(pointer.x, pointer.y) : undefined
-    if (party && pointer) {
+    const target = pointer && !drag && px >= 30 ? cities.hit(pointer.x, pointer.y) : undefined
+    const travelling = pointer && !drag ? travellers.hit(pointer.x, pointer.y) : undefined
+    if (pointer && travelling && px > 30) {
+      const trip = w.trips.find((r) => r.id === travelling.trip)
+      const p = trip?.people.find((p) => p.id === travelling.person)
+      if (p && trip) tooltip(c, pointer, '#ffd98e', p.name + ' #' + p.id, trip.mode + ' · 点击查看传记')
+    } else if (pointer && target) {
+      const town = w.towns[target.town],
+        f = target.focus
+      const p = 'person' in f ? town.people.alive.find((r) => r.id === f.person) : undefined
+      const label = p
+        ? p.name + ' #' + p.id
+        : target.parcel !== undefined
+          ? '主街 · 地块 #' + target.parcel
+          : 'site' in f
+            ? places(town)[f.site]?.[0]
+            : null
+      if (label) tooltip(c, pointer, '#ffe4a5', label)
+    } else if (party && pointer) {
       tooltip(
         c,
         pointer,
@@ -346,12 +602,15 @@ export function mount(
     }
     update() {
       if (stopped) return
+      camera()
       if (dirty) {
         if (this.ground) {
           this.ground.destroy()
           this.textures.remove('land')
         }
-        this.textures.addCanvas('land', landscape(w))
+        land = landscape(w)
+        thumb = undefined
+        this.textures.addCanvas('land', land)
         this.ground = this.add.image(0, 0, 'land').setOrigin(0)
         dirty = false
       }
@@ -377,8 +636,11 @@ export function mount(
     fps: { limit: 30 },
   })
   const resize = new ResizeObserver(() => {
+    const px = T * zoomLevel(),
+      keep = factor > 1
     width = host.clientWidth || 1
     height = host.clientHeight || 1
+    if (keep) factor = Math.max(1, px / fit())
     game.scale.resize(Math.round(width * density), Math.round(height * density))
     canvas.style.width = '100%'
     canvas.style.height = '100%'
@@ -397,6 +659,7 @@ export function mount(
     'blur',
     () => {
       keys = null
+      release()
     },
     options,
   )
@@ -406,6 +669,12 @@ export function mount(
       if (e.altKey || e.metaKey || e.ctrlKey) return
       const k = e.key.toLowerCase(),
         p = cursor()
+      if (local?.driver !== undefined && 'wasde'.includes(k)) {
+        e.preventDefault()
+        if (k === 'e') nearby()
+        else cities.key(k, true)
+        return
+      }
       if (k === 'enter') onTile(p.x, p.y)
       else if (k === '+' || k === '=') zoom(1)
       else if (k === '-') zoom(-1)
@@ -424,11 +693,33 @@ export function mount(
     },
     options,
   )
+  canvas.addEventListener('keyup', (e) => cities.key(e.key.toLowerCase(), false), options)
+  window.addEventListener('blur', release, options)
+  const fingers = new Map<number, XY>()
+  let pinch: { f: number; d: number; q: XY } | undefined
+  function gesture() {
+    const [a, b] = Array.from(fingers.values())
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(8, Math.hypot(a.x - b.x, a.y - b.y)) }
+  }
   let drag: { id: number; x: number; y: number; cx: number; cy: number; moved: boolean } | null = null
   canvas.addEventListener(
     'pointerdown',
     (e) => {
+      if (e.pointerType === 'touch') {
+        fingers.set(e.pointerId, { x: e.offsetX, y: e.offsetY })
+        canvas.setPointerCapture(e.pointerId)
+        if (fingers.size >= 2) {
+          pointer = null
+          wheel = undefined
+          drag = null
+          following = undefined
+          const { x, y, d } = gesture()
+          pinch = { f: factor, d, q: geo(x, y) }
+          return
+        }
+      }
       if (drag || e.button !== 0) return
+      wheel = undefined
       keys = null
       canvas.setPointerCapture(e.pointerId)
       drag = { id: e.pointerId, x: e.offsetX, y: e.offsetY, cx, cy, moved: false }
@@ -438,11 +729,23 @@ export function mount(
   canvas.addEventListener(
     'pointermove',
     (e) => {
+      if (fingers.has(e.pointerId)) {
+        fingers.set(e.pointerId, { x: e.offsetX, y: e.offsetY })
+        if (pinch && fingers.size >= 2) {
+          const { x, y, d } = gesture()
+          factor = Math.min(limit(), Math.max(1, (pinch.f * d) / pinch.d))
+          cx = (pinch.q.x + 0.5) * T - (x - width / 2) / zoomLevel()
+          cy = (pinch.q.y + 0.5) * T - (y - height / 2) / zoomLevel()
+          constrain()
+          return
+        }
+      }
       if (drag?.id === e.pointerId) {
         const dx = e.offsetX - drag.x,
           dy = e.offsetY - drag.y
         if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true
         if (drag.moved) {
+          following = undefined
           cx = drag.cx - dx / zoomLevel()
           cy = drag.cy - dy / zoomLevel()
           constrain()
@@ -451,6 +754,8 @@ export function mount(
       } else {
         pointer = e.pointerType === 'touch' ? null : { x: e.offsetX, y: e.offsetY }
         canvas.style.cursor =
+          cities.hit(e.offsetX, e.offsetY) ||
+          travellers.hit(e.offsetX, e.offsetY) ||
           markerAt(markers, e.offsetX, e.offsetY) ||
           lineAt(e.offsetX, e.offsetY) ||
           partyAt(e.offsetX, e.offsetY)
@@ -462,8 +767,10 @@ export function mount(
   )
   canvas.addEventListener(
     'lostpointercapture',
-    () => {
-      drag = null
+    (e) => {
+      fingers.delete(e.pointerId)
+      pinch = undefined
+      if (e.pointerId === drag?.id) drag = null
     },
     options,
   )
@@ -483,6 +790,26 @@ export function mount(
       pointer = null
       canvas.style.cursor = 'grab'
       if (click) {
+        const px = T * zoomLevel(),
+          tr = travellers.hit(e.offsetX, e.offsetY),
+          hit = cities.hit(e.offsetX, e.offsetY)
+        if (tr && px > 30) {
+          feedback?.inspect(tr.person)
+          return
+        }
+        if (local?.driver !== undefined && !hit) {
+          const q = geo(e.offsetX, e.offsetY)
+          cities.walk(w.towns[local.town], q.x, q.y)
+          return
+        }
+        if (hit && px >= 30) {
+          enter(hit.town, hit.focus, hit.parcel, px < 40 || local?.town !== hit.town)
+          return
+        }
+        if (tr && onTrip) {
+          onTrip(tr.trip)
+          return
+        }
         const trip = partyAt(e.offsetX, e.offsetY)
         if (trip && onTrip) {
           onTrip(trip.id)
@@ -516,7 +843,38 @@ export function mount(
     },
     { ...options, passive: false },
   )
+  canvas.addEventListener(
+    'dblclick',
+    (e) => {
+      if (local?.driver !== undefined) return
+      const tr = travellers.hit(e.offsetX, e.offsetY)
+      const m = markerAt(markers, e.offsetX, e.offsetY)
+      if (tr) locate(tr.person)
+      else if (m) enter(m.t.id)
+      else zoom(2, e.offsetX, e.offsetY)
+    },
+    options,
+  )
   return {
+    enter,
+    look,
+    possess,
+    locate,
+    nearby,
+    panTo(x: number, y: number) {
+      following = undefined
+      if (local) publish(null)
+      const t = w.towns.find((t) => Math.hypot(t.x - x, t.y - y) < 9)
+      if (t) enter(t.id)
+      else center({ x, y }, Math.max(16, zoomLevel() * T))
+    },
+    slider(u: number) {
+      keys = null
+      wheel = undefined
+      const f = limit() ** u
+      if (f > factor && fit() * factor < 38 && selected !== null && !local) center(w.towns[selected])
+      scale(f)
+    },
     update,
     diplomacy(visible: boolean) {
       layers(visible ? 'diplomacy' : 'terrain')
@@ -524,10 +882,16 @@ export function mount(
     layers,
     focus,
     track,
-    zoom,
+    zoom(delta: number) {
+      if (delta > 0 && fit() * factor < 38 && selected !== null && !local) center(w.towns[selected])
+      zoom(delta)
+    },
     reset,
     destroy() {
       stopped = true
+      terrain.clear()
+      cities.clear()
+      travellers.clear()
       resize.disconnect()
       events.abort()
       game.events.off('postrender', paint)

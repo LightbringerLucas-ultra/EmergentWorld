@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { StarResidents } from './StarResidents'
 import type { Action, Power, Town, World } from './core'
 import { programs, survey } from './core/orbit'
 import { costs, maxTick } from './core/rules'
@@ -9,11 +10,12 @@ type Props = {
   w: World
   t: Town
   busy: boolean
+  targetId?: number
   apply: (a: Action) => void
   inspect: (id: number) => void
   fast: (event: 'starship' | 'dawn' | 'starvote' | 'startrade') => void
 }
-export function OrbitPanel({ w, t, busy, apply, inspect, fast }: Props) {
+export function OrbitPanel({ w, t, busy, apply, inspect, fast, targetId }: Props) {
   const [page, select] = useState('航线'),
     [cell, pick] = useState(-1)
   const o = w.orbit,
@@ -33,6 +35,17 @@ export function OrbitPanel({ w, t, busy, apply, inspect, fast }: Props) {
     </button>
   )
   const skip = busy || w.tick === maxTick
+  const destination =
+    targetId === undefined
+      ? undefined
+      : base?.people.alive.some((p) => p.id === targetId)
+        ? '晨星'
+        : f?.people.some((p) => p.id === targetId)
+          ? '航线'
+          : undefined
+  useEffect(() => {
+    if (destination) select(destination)
+  }, [targetId, destination])
   return (
     <div className="observe stars">
       <div className="booktabs">
@@ -42,6 +55,9 @@ export function OrbitPanel({ w, t, busy, apply, inspect, fast }: Props) {
           </button>
         ))}
       </div>
+      {targetId !== undefined && !destination && (
+        <button onClick={() => inspect(targetId)}>#{targetId} 已不在星际名册，查看传记</button>
+      )}
       {page === '航线' && (
         <>
           <div className="skyStrip">
@@ -111,6 +127,7 @@ export function OrbitPanel({ w, t, busy, apply, inspect, fast }: Props) {
                   .join(' · ')}
                 　随船粮 {f.food}　{f.people.length ? '公库' : '托管'}金币 {f.cash}　公账铜币 {f.bank}
               </p>
+              <StarResidents people={f.people} flight inspect={inspect} targetId={targetId} />
               {f.people.length > 0 && (
                 <details>
                   <summary>航班名册 · {f.people.length} 人</summary>
@@ -248,6 +265,12 @@ export function OrbitPanel({ w, t, busy, apply, inspect, fast }: Props) {
           </div>
           {base && (
             <>
+              <StarResidents
+                people={base.people.alive}
+                flight={false}
+                inspect={inspect}
+                targetId={targetId}
+              />
               <p>{o.log}</p>
               <p>
                 地方施政 {base.polity.council.policy || '未定'}　金币 {base.eco.cash}　公账铜币{' '}

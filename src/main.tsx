@@ -34,7 +34,10 @@ import {
 } from 'lucide-react'
 import { run, replaceTimeline } from './client'
 import * as db from './storage'
-import { mount } from './map'
+import { mount, type StreetState } from './map'
+import { Locator } from './Locator'
+import { Search, Maximize, Minimize } from 'lucide-react'
+import './lens.css'
 import { eras, maxTowns, type World, type Action } from './core/types'
 import { defaults, maxTick } from './core/rules'
 import { sections, type Section, SetupPanel, Archive, Lab, Miracles } from './Observatory'
@@ -90,19 +93,25 @@ import { offworld } from './core/orbit'
 import { Factory, Network, Orbit } from 'lucide-react'
 const domains = { industry: '城市与企业', wild: '原野与流域', society: '社会与外交', orbit: '星际与机器议会' }
 type Domain = keyof typeof domains
-type Modal = Domain | 'new' | 'files' | 'help' | Exclude<Section, 'village'> | null
+type Modal = 'find' | Domain | 'new' | 'files' | 'help' | Exclude<Section, 'village'> | null
 function App() {
   const [guide, guiding] = useState(false)
   const [lessons, learn] = useState(new Set<Lesson>())
   const learned = (lesson: Lesson) => learn((done) => (done.has(lesson) ? done : new Set(done).add(lesson)))
   const [setup, setSetup] = useState(defaults)
-  const [layer, setLayer] = useState<Layer>('territory')
+  const [layer, setLayer] = useState<Layer>('terrain')
   const [eventType, setEventType] = useState<Until>('frontier')
   const [wallet, setWallet] = useState(false)
   const [politicalPage, openPage] = useState<'atlas' | 'moves' | 'polls'>('atlas')
   const [tracked, setTracked] = useState<number | null>(null)
   const [pollId, setPollId] = useState<number>()
-  const [village, setVillage] = useState(false)
+  const [spaceTarget, setSpaceTarget] = useState<number>()
+  const [near, street] = useState<StreetState | null>(null)
+  const [mini, showMini] = useState(false)
+  const radar = useRef<SVGSVGElement>(null)
+  const zoomSlide = useRef<HTMLInputElement>(null)
+  const zoomText = useRef<HTMLOutputElement>(null)
+  const see = useRef<(id: number) => void>(() => {})
   const remembered = useRef<Record<number, { id: number; wallet: boolean }>>({})
   const [person, setPerson] = useState<number>()
   const [rebuilding, setRebuilding] = useState<AbortController>()
@@ -113,6 +122,8 @@ function App() {
     return () => window.removeEventListener('progress', update)
   }, [])
   const [world, setWorld] = useState<World>()
+  const [big, expand] = useState(false)
+  const village = !!near && !!world?.towns[near.town]
   const [selected, select] = useState<number | null>(null)
   const [tile, setTile] = useState<[number, number] | null>(null)
   const [playing, play] = useState(false),
@@ -154,7 +165,7 @@ function App() {
     setTracked(null)
     select(id)
     setPerson(undefined)
-    if (id === null) setVillage(false)
+
     setTile(null)
   }
   function track(id: number) {
@@ -181,6 +192,7 @@ function App() {
         setRebuilding(undefined)
       }
     } else w = await run(command)
+    view.current?.reset()
     remembered.current = {}
     branch.current = link
     if (command.type === 'restore') learned('restore')
@@ -195,6 +207,7 @@ function App() {
   const advance = (count: number) => act(async () => setWorld(await run({ type: 'advance', count })))
   const refresh = async () => setFiles((await db.list()).reverse())
   function open(m: Modal) {
+    setSpaceTarget(undefined)
     message('')
     play(false)
     show(m)
@@ -225,6 +238,24 @@ function App() {
         setTile([x, y])
       },
       track,
+      {
+        street,
+        radar: () => radar.current,
+        inspect: (id) => see.current(id),
+        zoom: (level, scale, px) => {
+          if (zoomSlide.current) zoomSlide.current.value = String(Math.round(1000 * level))
+          if (zoomText.current) {
+            zoomText.current.textContent =
+              (scale === 1 ? '1' : scale < 10 ? scale.toFixed(1) : Math.round(scale)) + '×'
+            zoomText.current.title = '每格 ' + px.toFixed(1) + ' 像素'
+            zoomText.current.dataset.px = String(px)
+            zoomSlide.current?.setAttribute(
+              'aria-valuetext',
+              zoomText.current.textContent + '，' + zoomText.current.title,
+            )
+          }
+        },
+      },
     )
     view.current = map
     return () => {
@@ -274,7 +305,15 @@ function App() {
         play(false)
         void advance(1)
       }
-      if (e.code === 'Escape') pick(null)
+      if (e.code === 'Escape') {
+        if (big) {
+          expand(false)
+          return
+        }
+        if (near?.focus) view.current?.look(null)
+        else if (near?.driver !== undefined) view.current?.possess()
+        else pick(null)
+      }
     }
     const hide = () => {
       if (document.hidden) play(false)
@@ -285,7 +324,7 @@ function App() {
       window.removeEventListener('keydown', key)
       document.removeEventListener('visibilitychange', hide)
     }
-  }, [modal, world])
+  }, [modal, world, near, big])
   useEffect(() => {
     if (selected !== null) learned('land')
     if (village) learned('village')
@@ -325,7 +364,7 @@ function App() {
   }
   const focus = (id: number, mode: Layer, move?: number) => {
     show(null)
-    setVillage(false)
+    view.current?.reset()
     pick(id)
     setLayer(mode)
     view.current?.layers(mode)
@@ -336,7 +375,7 @@ function App() {
     void act(async () => {
       const w = await run({ type: 'advance', count: Math.min(4000, maxTick - tick), until })
       setWorld(w)
-      setVillage(false)
+      view.current?.reset()
       if (until === 'trip' || until === 'sea') {
         const r =
           until === 'trip'
@@ -404,6 +443,7 @@ function App() {
     setPerson(id)
     open('people')
   }
+  see.current = inspect
   const apply = (action: Action) => {
     play(false)
     void act(async () => {
@@ -420,7 +460,7 @@ function App() {
   }
   const enter = () => {
     pick(current.id)
-    setVillage(true)
+    view.current?.enter(current.id)
   }
   const rewind = (n: number) =>
     void act(async () => {
@@ -508,7 +548,7 @@ function App() {
     )
   }
   return (
-    <main>
+    <main className={big ? 'expanded' : undefined}>
       <header>
         <Sprite kind="globe" size={46} />
         <div className="brand">
@@ -575,7 +615,7 @@ function App() {
                     disabled={busy}
                     onClick={() => {
                       if (k === 'village') {
-                        if (back) setVillage(false)
+                        if (back) view.current?.reset()
                         else enter()
                       } else {
                         if (k === 'people') {
@@ -596,16 +636,24 @@ function App() {
             </nav>
             <div className="map panel">
               <div ref={host} className="canvas" />
-              {village ? (
+              {village && near && view.current ? (
                 <Village
-                  industry={() => open('industry')}
-                  eco={() => open('ecology')}
-                  key={current.id}
+                  map={view.current}
+                  local={near}
+                  industry={() => {
+                    pick(near.town)
+                    open('industry')
+                  }}
+                  eco={() => {
+                    pick(near.town)
+                    open('ecology')
+                  }}
+                  key={near.town}
                   w={world}
-                  t={current}
+                  t={towns[near.town]}
                   inspect={inspect}
                   apply={apply}
-                  exit={() => setVillage(false)}
+                  exit={() => view.current?.reset()}
                 />
               ) : (
                 <>
@@ -623,38 +671,103 @@ function App() {
                       <path fill="#b68c52" d="M20 0V27L30 35Z" />
                     </svg>
                   </div>
-                  <div className="tools">
-                    {[
-                      [Plus, '放大'],
-                      [Minus, '缩小'],
-                      [Focus, '复位视角'],
-                    ].map(([icon, label], i) => {
-                      const Icon = icon as typeof Plus
-                      return (
-                        <button
-                          title={String(label)}
-                          key={i}
-                          onClick={() => (i === 2 ? view.current?.reset() : view.current?.zoom(i ? -1 : 1))}
-                        >
-                          <Icon />
-                        </button>
-                      )
-                    })}
-                  </div>
-                  {tile && (
-                    <button className="tile" title="在这里施展神迹" onClick={() => open('miracles')}>
-                      <MapPin />
-                      {terrain[world.map.tiles[tile[1] * world.map.width + tile[0]]]} ({tile.join(', ')}) ·{' '}
-                      {owner ? unionName(world, owner) : '无主'}
-                      <Sparkles />
-                    </button>
-                  )}
                   <div className="hint">
                     <Mouse />
-                    滚轮缩放 · 拖动平移
+                    滚轮缩放 · 双击聚落 · 拖动平移
                   </div>
                 </>
               )}
+              {tile && (
+                <button className="tile" title="在这里施展神迹" onClick={() => open('miracles')}>
+                  <MapPin />
+                  {terrain[world.map.tiles[tile[1] * world.map.width + tile[0]]]} ({tile.join(', ')}) ·{' '}
+                  {owner ? unionName(world, owner) : '无主'}
+                  <Sparkles />
+                </button>
+              )}
+              {mini && (
+                <svg
+                  className="radar"
+                  role="img"
+                  aria-label="导航图，点击地图移动视野"
+                  ref={radar}
+                  viewBox={`0 0 ${world.map.width} ${world.map.height}`}
+                  onPointerDown={(e) => {
+                    const b = e.currentTarget.getBoundingClientRect()
+                    const x = ((e.clientX - b.left) * world.map.width) / b.width - 0.5
+                    const y = ((e.clientY - b.top) * world.map.height) / b.height - 0.5
+                    view.current?.panTo(x, y)
+                  }}
+                >
+                  <image width="100%" height="100%" />
+                  {towns.map((t) => (
+                    <circle
+                      key={t.id}
+                      cx={t.x + 0.5}
+                      cy={t.y + 0.5}
+                      r="5"
+                      fill={colors[t.polity.nation]}
+                      stroke="#111e33"
+                      strokeWidth="2"
+                    >
+                      <title>{t.name}</title>
+                    </circle>
+                  ))}
+                  <rect
+                    fill="rgba(255,239,192,.10)"
+                    stroke="#fff2c0"
+                    strokeWidth="2"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
+              )}
+              <div className={'tools lens' + (village ? ' closeup' : '')}>
+                <button title="查找并定位居民" aria-label="寻人" onClick={() => open('find')}>
+                  <Search size={15} />
+                  寻人
+                </button>
+                <input
+                  type="range"
+                  ref={zoomSlide}
+                  min="0"
+                  max="1000"
+                  defaultValue="0"
+                  aria-label="地图缩放"
+                  onChange={(e) => view.current?.slider(Number(e.target.value) / 1000)}
+                />
+                <button title="导航图" aria-pressed={mini} onClick={() => showMini(!mini)}>
+                  <MapIcon size={15} />
+                </button>
+                <button
+                  className="expandMap"
+                  title={big ? '还原界面' : '展开地图'}
+                  onClick={() => {
+                    guiding(false)
+                    expand(!big)
+                  }}
+                >
+                  {big ? <Minimize size={15} /> : <Maximize size={15} />}
+                </button>
+                <output ref={zoomText} aria-hidden="true">
+                  1×
+                </output>
+                {[
+                  [Plus, '放大'],
+                  [Minus, '缩小'],
+                  [Focus, '复位视角'],
+                ].map(([icon, label], i) => {
+                  const Icon = icon as typeof Plus
+                  return (
+                    <button
+                      title={String(label)}
+                      key={i}
+                      onClick={() => (i === 2 ? view.current?.reset() : view.current?.zoom(i ? -1 : 1))}
+                    >
+                      <Icon />
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           </div>
           <footer className="panel">
@@ -905,7 +1018,10 @@ function App() {
               ) : (
                 <div className="detail">
                   <b style={{ color: colors[town.polity.nation] }}>{town.name}</b> · {eras[town.era]}{' '}
-                  <button className="plain townlink" onClick={() => (village ? setVillage(false) : enter())}>
+                  <button
+                    className="plain townlink"
+                    onClick={() => (village ? view.current?.reset() : enter())}
+                  >
                     {village ? '大陆全图' : '进入小镇'}
                     <ChevronRight />
                   </button>
@@ -972,6 +1088,7 @@ function App() {
             {
               {
                 ...domains,
+                find: '定位居民',
                 economy: sections.economy.title,
                 ecology: sections.ecology.title,
                 households: sections.households.title,
@@ -1070,6 +1187,7 @@ function App() {
           )}
           {modal === 'orbit' && (
             <OrbitPanel
+              targetId={spaceTarget}
               w={world}
               t={current}
               inspect={inspect}
@@ -1086,11 +1204,29 @@ function App() {
               }
             />
           )}
+          {modal === 'find' && (
+            <Locator
+              world={world}
+              locate={(id) => {
+                show(null)
+                view.current?.locate(id)
+              }}
+              inspect={inspect}
+              space={(id) => {
+                open('orbit')
+                setSpaceTarget(id)
+              }}
+            />
+          )}
           {modal === 'economy' && <EconomyPanel key={current.id} w={world} t={current} />}
           {modal === 'ecology' && <EcologyPanel w={world} t={current} apply={apply} busy={busy} />}
           {modal === 'households' && <HouseholdPanel w={world} t={current} inspect={inspect} />}
           {modal === 'people' && (
             <PeoplePanel
+              locate={(id) => {
+                show(null)
+                view.current?.locate(id)
+              }}
               remember={(id, wallet) => {
                 remembered.current[current.id] = { id, wallet }
               }}
@@ -1326,13 +1462,14 @@ function App() {
               <p>空格开始或暂停，→ 推进一季，Esc 取消选择。十年按钮一次结算 40 季。切换到后台会暂停。</p>
               <p>刷新后回到默认大陆。离开前请手动保存，重要进度请导出 JSON。</p>
               <p>
-                进入小镇后可观察居民并附身。用 WASD 或点地移动，按 E
+                全图的人点对应大陆全部在世居民，密集时会重叠。把鼠标放在聚落上滚轮放大，双击聚落或点「寻人」可直达近处。触屏可双指缩放。移动和建筑细节会随比例显现，聚落内的步行路线是生活示意。点击居民可查看档案或附身。用
+                WASD 或点地移动，按 E
                 与附近地点互动。选另一位居民可相助、结友或切磋。科技面板展示资源、研发条件与机体。国家面板显示议政和外交。历史可检索里程碑与关联编号。
               </p>
               <p>
                 点击地块后点坐标可改造土地。实验面板支持千年快进、历史分支和存档对照。新世界可设置气候、初始人口、魔法和神力规则。
               </p>
-              <small>双星世界 · v2.0　支持导入 1.1、1.2 和 1.3 的 JSON，更早的存档请用原版游戏打开。</small>
+              <small>连续地图 · v2.1　支持导入 1.1、1.2 和 1.3 的 JSON，更早的存档请用原版游戏打开。</small>
             </>
           )}
           {rebuilding ? null : progress !== undefined ? (

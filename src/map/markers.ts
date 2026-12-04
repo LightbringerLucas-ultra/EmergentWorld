@@ -31,6 +31,7 @@ export function layout(
   layer: Layer,
   selected: number | null,
   highlight?: number[],
+  extent?: (t: Town) => number,
 ): Marker[] {
   const positions = w.towns.map((t) => point(t.x, t.y))
   const scale = layer === 'terrain' ? 1 : layer === 'migration' ? 0.61 : 0.78
@@ -48,7 +49,11 @@ export function layout(
       Math.min(max / 121, base * scale * (capital ? 1 : 0.86), layer === 'terrain' ? 2.2 : 1.1),
     )
     const half = size * 39
-    const body = { x: x - half, y: y - 65 * size, w: 2 * half, h: 81 * size }
+    const r = extent?.(t)
+    const body =
+      r !== undefined
+        ? { x: x - r, y: y - r, w: r * 2, h: r * 2 }
+        : { x: x - half, y: y - 65 * size, w: 2 * half, h: 81 * size }
     if (body.y > height || y + size * 16 < 0 || body.x > width || x + half < 0) continue
     const rank = t.id === selected ? 4 : highlight?.includes(t.id) ? 3 : capital ? 2 : t.pop ? 1 : 0
     const env = layer === 'ecology' && t.pop ? conditions(t) : undefined
@@ -102,9 +107,9 @@ function crown(c: C, color: string, x: number, y: number) {
 }
 export function atlasTowns() {
   const sprites = new Map<number, HTMLCanvasElement>()
-  return (c: C, markers: Marker[], seconds: number) => {
+  return (c: C, markers: Marker[], seconds: number, labelsOnly = false) => {
     const ordered = markers.slice().reverse()
-    for (const { t, x, y, size, hue, nation, rank, capital } of ordered) {
+    for (const { t, x, y, size, hue, nation, rank, capital } of labelsOnly ? [] : ordered) {
       const stage = t.pop < 1 ? 0 : t.pop < 40 ? 1 : t.pop < 100 ? 2 : t.pop < 150 ? 3 : 4
       const key = 1000 * t.era + 10 * nation + stage
       if (!sprites.has(key)) sprites.set(key, village(nation, stage, t.era))

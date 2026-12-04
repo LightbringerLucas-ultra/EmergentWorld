@@ -323,6 +323,7 @@ export function PeoplePanel({
   person,
   wallet,
   remember,
+  locate,
   openLog,
   visit,
 }: {
@@ -331,6 +332,7 @@ export function PeoplePanel({
   apply: Apply
   person?: number
   openLog?: (id: number) => void
+  locate?: (id: number) => void
   remember?: (id: number, wallet: boolean) => void
   wallet?: boolean
   visit?: (town: number, id: number) => void
@@ -511,6 +513,7 @@ export function PeoplePanel({
               {'job' in k ? (
                 <>
                   <div className="pp-bar pp-sub">
+                    {locate && <button onClick={() => locate(k.id)}>地图定位</button>}
                     {['日常', '择业与指派', '账目', '家谱'].map((v) => (
                       <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>
                         {v}

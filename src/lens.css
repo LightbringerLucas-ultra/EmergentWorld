@@ -1,0 +1,191 @@
+.map .radar {
+  position: absolute;
+  width: clamp(120px, 17cqw, 162px);
+  height: auto;
+  left: 9px;
+  bottom: 56px;
+  z-index: 11;
+  cursor: crosshair;
+  touch-action: none;
+  opacity: 0.95;
+  border-radius: 8px;
+  border: 1px solid #8baca7;
+  box-shadow: 0 4px 14px #1024339c;
+}
+.lens button[aria-pressed='true'] {
+  color: #ffe19a;
+  background: #245652;
+}
+@container (max-width:385px) {
+  .tools.lens input[type='range'] {
+    max-width: 46px;
+  }
+  .map .radar {
+    bottom: 101px;
+  }
+}
+@container (max-width:500px) {
+  .map .vpanel {
+    width: 46%;
+    padding: 7px;
+  }
+  .map .aerial:has(.vpanel) ~ .radar {
+    visibility: hidden;
+  }
+  .map .vname b {
+    font-size: 13px;
+  }
+  .map .vpanel .vrow {
+    flex-wrap: wrap;
+  }
+}
+main.expanded > header,
+main.expanded > .workspace > aside,
+main.expanded > .workspace .stage > .rail {
+  display: none;
+}
+main.expanded > .workspace {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 5px;
+}
+main.expanded .left {
+  gap: 5px;
+}
+main.expanded .stage {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 720px) {
+  main:not(.expanded) .expandMap {
+    display: none;
+  }
+}
+.map.panel {
+  container-type: inline-size;
+}
+.map .village.aerial {
+  pointer-events: none;
+  background: transparent;
+}
+.aerial :is(button, select, .vpanel, .vstrip) {
+  pointer-events: auto;
+}
+.map .tools.lens {
+  z-index: 14;
+  bottom: 9px;
+  left: 9px;
+  align-items: center;
+  gap: 3px;
+  box-shadow: 0 3px 12px #0c1f325c;
+  border: 1px solid #61747c;
+}
+.map .tools.lens button {
+  height: 29px;
+  width: 31px;
+}
+.map .tools.lens button:first-child {
+  width: 62px;
+  font-size: 13px;
+  color: #99ecd8;
+  gap: 4px;
+}
+.tools.lens input[type='range'] {
+  width: clamp(68px, 13cqw, 136px);
+  height: 18px;
+  accent-color: #82dabc;
+  padding: 0;
+  cursor: pointer;
+}
+.tools.lens output {
+  font-size: 12px;
+  color: #ffe19a;
+  min-width: 34px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.map .tile {
+  left: auto;
+  right: 10px;
+  bottom: 55px;
+}
+.map .aerial .vbottom {
+  right: 9px;
+  bottom: 9px;
+  left: auto;
+  transform: none;
+}
+.map .aerial .vpanel {
+  max-height: calc(100% - 152px);
+}
+.map .village.avenue {
+  z-index: 17;
+}
+.village.aerial ~ .tile {
+  right: auto;
+  left: 8px;
+  bottom: 96px;
+  z-index: 12;
+}
+.roster {
+  max-height: 54vh;
+  overflow: auto;
+}
+.locator label,
+.roster > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.locator label input {
+  flex: 1;
+}
+.roster > div {
+  padding: 7px 0;
+  border-bottom: 1px solid #405561;
+}
+.roster span {
+  flex: 1;
+  min-width: 68px;
+}
+.roster small {
+  display: block;
+  color: #afbeca;
+}
+.roster img {
+  width: 32px;
+  height: 32px;
+  image-rendering: pixelated;
+}
+.roster button {
+  padding: 4px 7px;
+  font-size: 13px;
+}
+.locator > small {
+  display: block;
+  color: #9ab6bd;
+  margin: 8px 0;
+}
+@container (max-width:840px) {
+  .map .aerial .vbottom {
+    bottom: 53px;
+  }
+  .map .hint {
+    display: none;
+  }
+}
+@container (max-width:420px) {
+  .map .tools.lens {
+    left: 6px;
+    gap: 1px;
+  }
+  .map .tools.lens button {
+    width: 27px;
+  }
+  .vpanel .vname small {
+    display: block;
+  }
+}
+@container (max-width:280px) {
+  .tools.lens input[type='range'] {
+    width: 45px;
+  }
+}
