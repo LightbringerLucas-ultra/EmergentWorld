@@ -1,6 +1,12 @@
-# 文明涌现 2.6 · 跟随一个居民
+# 文明涌现 · Emergent World
 
-双击 **文明涌现-2.6.html** 即可玩。推荐电脑浏览器。打开时镜头在云汀，全城的居民都在同一张地图上。默认暂停，点底部「播放」就能看见他们从不同院落陆续出门。无需联网、登录或 API 密钥。
+## [▶ 立即在线试玩](https://lightbringerlucas-ultra.github.io/EmergentWorld/)
+
+**浏览器单人文明沙盒 · v2.6 · MIT 开源**
+
+打开网页后点「播放」。滚轮放大，再点任意居民，跟着他们采集、运货、建设或迁徙。存档保存在当前浏览器，无需登录。
+
+[打开单文件离线版](https://lightbringerlucas-ultra.github.io/EmergentWorld/%E6%96%87%E6%98%8E%E6%B6%8C%E7%8E%B0.html) · [试玩场景](WALKS_SAVES.md) · [本机运行与部署](DEPLOY.md)
 
 ## 先试一趟伐木
 
@@ -106,7 +112,7 @@ npm run e2e
 npm run preview -- --host 127.0.0.1
 ```
 
-- [部署与离线重建](DEPLOY.md) · [规则与线程](ARCHITECTURE.md) · [策划来源](GDD.md) · [授权](LICENSES.md)
+- [部署与离线重建](DEPLOY.md) · [规则与线程](ARCHITECTURE.md) · [策划来源](GDD.md) · [MIT 许可证](LICENSE) · [第三方声明](NOTICES.txt)
 - [经济](ECONOMY.md) · [企业](INDUSTRY.md) · [迁徙](MIGRATION.md) · [人物](PEOPLE.md) · [国家](NATIONS.md) · [小镇](VILLAGE.md) · [生态](WILD.md) · [星际](ORBIT.md)
 - [逐项验收与差距](GAP_AUDIT.md) · [2.0 实测报告](RESULTS.md) · [种子平衡](BALANCE.md) · [性能](BROWSER_PERF.md) · [界面走查](USABILITY.md)
 
