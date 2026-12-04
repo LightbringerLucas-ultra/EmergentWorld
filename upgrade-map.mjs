@@ -48,7 +48,7 @@ try {
     assert.equal(f.actions.at(-1).power, '援粮')
     console.log(f.tick, f.digest, f.summary.length)
   }
-  console.log(b.version(), '2.0 -> 2.1 upgrade byte-identical')
+  console.log(b.version(), 'upgrade byte-identical', process.argv[2], process.argv[3])
 } finally {
   await b.close()
 }

@@ -23,9 +23,13 @@ export function Village({
   eco,
   industry,
   wait,
+  family,
+  setFamily,
   locked,
 }: {
-  wait: (id: number) => void
+  wait: (id: number, family: boolean) => void
+  family: boolean
+  setFamily: (family: boolean) => void
   locked: boolean
   w: World
   t: Town
@@ -178,10 +182,24 @@ export function Village({
               </div>
               {!driver && (
                 <>
-                  <button className="vwait" disabled={locked} onClick={() => wait(chosen.id)}>
-                    等此人变化
-                  </button>
-                  <small>推进全世界，最多 40 季。转职、指派到期、成年、迁居或死亡时暂停。</small>
+                  <div className="vrow vobserve">
+                    <select
+                      aria-label="居民观察目标"
+                      disabled={locked}
+                      value={family ? 'family' : 'career'}
+                      onChange={(e) => setFamily(e.target.value === 'family')}
+                    >
+                      <option value="career">职业行踪</option>
+                      <option value="family">人生家事</option>
+                    </select>
+                    <button className="vwait" disabled={locked} onClick={() => wait(chosen.id, family)}>
+                      等此人变化
+                    </button>
+                  </div>
+                  <small>
+                    世界最多推进 40 季。成年、迁居或离世时暂停。
+                    {family ? '也等首次立愿、育儿及父母、子女或共同育儿者离世。' : '也等转职或指派到期。'}
+                  </small>
                 </>
               )}
               {driver && driver.age >= 64 && driver !== chosen && (

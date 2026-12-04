@@ -17,6 +17,7 @@ export type Command =
       type: 'advance'
       count: number
       person?: number
+      family?: boolean
       until?:
         | 'person'
         | 'starship'

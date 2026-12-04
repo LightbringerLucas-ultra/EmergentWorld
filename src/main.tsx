@@ -45,7 +45,7 @@ import { EcologyPanel } from './EcologyPanel'
 import { HouseholdPanel } from './HouseholdPanel'
 import { EconomyPanel } from './EconomyPanel'
 import { PeoplePanel } from './PeoplePanel'
-import { watch, change as personalChange } from './core/watch'
+import { watch, related, change as personalChange } from './core/watch'
 import { Village } from './Village'
 import { Ambience } from './Ambience'
 import './observatory.css'
@@ -149,7 +149,15 @@ function App() {
     tick: number
     seasons: number
     text: string
+    family: boolean
+    kin: number[]
   }>()
+  const [trail, addStop] = useState<{ id: number; name: string; tick: number; text: string }[]>([])
+  const [family, setFamily] = useState(false)
+  function endWatch() {
+    report(undefined)
+    addStop([])
+  }
   const side = useRef<HTMLElement>(null)
   const timer = useRef<number>(0)
   function tell(s: string) {
@@ -204,7 +212,8 @@ function App() {
       }
     } else w = await run(command)
     view.current?.reset()
-    report(undefined)
+    endWatch()
+    setFamily(false)
     remembered.current = {}
     branch.current = link
     if (command.type === 'restore') learned('restore')
@@ -395,13 +404,15 @@ function App() {
       view.current?.locate(id)
     } else inspect(id)
   }
-  const waitPerson = (id: number) =>
+  const waitPerson = (id: number, family: boolean) =>
     act(async () => {
       let now = world
-      const before = watch(now, id)
+      const before = watch(now, id, family)
       if (!before.alive || tick >= maxTick) return
-      const send = (text: string) =>
-        report({ id, name: before.name, tick: now.tick, seasons: now.tick - tick, text })
+      const send = (text: string, kin: number[] = []) =>
+        report({ id, name: before.name, tick: now.tick, seasons: now.tick - tick, text, kin, family })
+      expand(false)
+      setFamily(family)
       stopWatching.current = false
       play(false)
       waitFor(true)
@@ -414,14 +425,21 @@ function App() {
           now = await run({
             type: 'advance',
             until: 'person',
+            family,
             person: id,
             count: Math.min(8, end - now.tick),
           })
-          event = personalChange(before, watch(now, id))
+          event = personalChange(before, watch(now, id, family))
           if (event) break
           send('正在等候 · 每 8 季可停')
         }
-        send(event || (stopWatching.current ? '已停止等候' : '未出现所等变化'))
+        const after = watch(now, id, family)
+        if (event)
+          addStop((items) => [{ id, name: before.name, tick: now.tick, text: event }, ...items].slice(0, 12))
+        send(
+          event || (stopWatching.current ? '已停止等候' : '未出现所等变化'),
+          event ? related(before, after) : [],
+        )
         setWorld(now)
         if (watch(now, id).alive) focusResident(now, id)
       } catch (e) {
@@ -701,6 +719,8 @@ function App() {
               {village && near && view.current ? (
                 <Village
                   wait={waitPerson}
+                  family={family}
+                  setFamily={setFamily}
                   locked={busy || tick >= maxTick}
                   map={view.current}
                   local={near}
@@ -804,6 +824,7 @@ function App() {
                 </button>
                 <button
                   className="expandMap"
+                  disabled={waiting}
                   title={big ? '还原界面' : '展开地图'}
                   onClick={() => {
                     guiding(false)
@@ -901,16 +922,20 @@ function App() {
                 {receipt.name} <small>#{receipt.id}</small>
                 <div className="spacer" />
                 {!waiting && (
-                  <button className="plain" title="结束观察" onClick={() => report(undefined)}>
+                  <button className="plain" title="结束观察" onClick={endWatch}>
                     <X />
                   </button>
                 )}
               </h2>
               <div aria-live="polite">
                 <small>
-                  {date(receipt.tick)} · 经过 {receipt.seasons} 季
+                  {receipt.family ? '人生家事' : '职业行踪'} · {date(receipt.tick)} · 经过 {receipt.seasons}{' '}
+                  季
                 </small>
                 <p>{receipt.text}</p>
+                {!waiting && tick !== receipt.tick && (
+                  <small>这是上次停下时的记录。继续将从{date(tick)}起算。</small>
+                )}
               </div>
               {waiting ? (
                 <button
@@ -926,11 +951,60 @@ function App() {
                     {watch(world, receipt.id).alive ? '找到本人' : '查看故人'}
                   </button>
                   {watch(world, receipt.id).alive && (
-                    <button disabled={busy || tick >= maxTick} onClick={() => waitPerson(receipt.id)}>
+                    <button
+                      disabled={busy || tick >= maxTick}
+                      title={'继续观察' + receipt.name + '的' + (receipt.family ? '人生家事' : '职业行踪')}
+                      onClick={() => waitPerson(receipt.id, receipt.family)}
+                    >
                       继续等候
                     </button>
                   )}
                 </div>
+              )}
+              {!waiting && receipt.kin.length > 0 && (
+                <div className="watch-kin">
+                  {receipt.kin
+                    .map((id) => watch(world, id))
+                    .filter((k) => k.alive)
+                    .map((k) => (
+                      <button
+                        key={k.id}
+                        title="转到此人，不推进时间"
+                        onClick={() => {
+                          report({
+                            id: k.id,
+                            name: k.name,
+                            tick,
+                            seasons: 0,
+                            text: '接着观察 · ' + k.place + ' · ' + Math.floor(k.age / 4) + ' 岁',
+                            family: true,
+                            kin: [receipt.id],
+                          })
+                          setFamily(true)
+                          focusResident(world, k.id)
+                        }}
+                      >
+                        转看{k.name} #{k.id}
+                      </button>
+                    ))}
+                </div>
+              )}
+              {trail.length > 0 && (
+                <details>
+                  <summary>观察足迹 · {trail.length} 条</summary>
+                  <small>仅留最近 12 次等到的变化。结束观察、换档或回溯后清空。</small>
+                  <ol>
+                    {trail.map((row, i) => (
+                      <li key={i}>
+                        <small>
+                          {date(row.tick)} · {row.name} #{row.id}
+                        </small>
+                        <br />
+                        {row.text}
+                      </li>
+                    ))}
+                  </ol>
+                </details>
               )}
             </section>
           )}

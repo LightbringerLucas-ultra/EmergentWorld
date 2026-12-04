@@ -251,3 +251,38 @@
     display: none;
   }
 }
+
+.village .vobserve select,
+.village .vobserve button {
+  padding-inline: 3px;
+  min-width: 0;
+}
+.watch-note.panel {
+  padding-bottom: 12px;
+}
+.watch-note h2 {
+  margin-bottom: 8px;
+}
+.watch-note details {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+.watch-note ol {
+  padding: 0 0 0 12px;
+  list-style: none;
+  border-left: 2px solid #558779;
+}
+.watch-note li {
+  margin-bottom: 8px;
+}
+.watch-kin {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.watch-kin button {
+  font-size: 12px;
+  color: #9aead6;
+  padding: 4px 8px;
+}
