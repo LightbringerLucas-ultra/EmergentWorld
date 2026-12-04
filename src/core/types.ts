@@ -5,6 +5,12 @@ import type { Polity } from './polity'
 export const stride = 32
 export const maxTowns = 16
 export interface Move {
+  departed?: number
+  seaSteps?: number
+  departure?: number
+  returned?: boolean
+  ate?: number
+  supply?: number
   from: number
   to: number
   tick: number
@@ -24,6 +30,7 @@ export interface Town extends Base {
   settlers: number
   arrivals: number
   departures: number
+  roadDeaths: number
   lastMove: number
   effort?: number
   era: number // 0..4
@@ -37,6 +44,7 @@ export interface Town extends Base {
 export type Job = '采集' | '生产' | '研究' | '贸易' | '守护'
 export type Labor = Record<Job, number> // effective worker counts
 export type Power =
+  | '援粮'
   | '放鹿'
   | '祈雨'
   | '引狼'
@@ -88,8 +96,10 @@ export interface Log {
   parents: number[]
 }
 export interface World {
-  version: 4
-  source?: import('../frozen/v11/rules').RecordFile
+  version: 5
+  trips: import('./migration').Trip[]
+  polls: import('./referendum').Poll[]
+  source?: import('../frozen/v11/rules').RecordFile | import('../v12/rules').RecordFile
   moves: Move[]
   seed: string
   tick: number
@@ -102,7 +112,14 @@ export interface World {
   setup: Setup
   actions: (Action & { tick: number })[]
   devotion: number
-  series: { tick: number; pop: number[]; food: number[]; machines: number[] }[]
+  series: {
+    tick: number
+    inTransit?: number
+    provisions?: number
+    pop: number[]
+    food: number[]
+    machines: number[]
+  }[]
   catalysts: number[]
   sources: Record<number, Log>
 }

@@ -1,0 +1,105 @@
+.ref {
+  font-size: 14px;
+  line-height: 1.55;
+}
+.ref small,
+.ref p {
+  font-size: 12px;
+  color: #b9cad6;
+  margin: 6px 0;
+}
+.ref h3,
+.ref h4 {
+  margin: 12px 0 6px;
+}
+.ref-tools,
+.ref-tally,
+.ref-factors {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.ref input,
+.ref select,
+.ref button {
+  height: 31px;
+  max-width: 100%;
+  font-size: 13px;
+  padding: 0 9px;
+}
+.ref-picker,
+.ref input {
+  flex: 1;
+  min-width: 195px;
+}
+.ref-card {
+  margin: 12px 0;
+  padding: 13px;
+  background: #10212c;
+  border-radius: 8px;
+}
+.ref-card > small {
+  display: block;
+}
+.ref-yes {
+  color: #78edcb;
+}
+.ref-no {
+  color: #efb679;
+}
+.ref-bar {
+  background: #efb679;
+  height: 8px;
+  border-radius: 8px;
+  overflow: hidden;
+  flex: 1;
+}
+.ref-bar div {
+  height: 100%;
+  background: #6ee5c1;
+}
+.ref-factors div {
+  background: #223747;
+  border-radius: 5px;
+  padding: 5px 9px;
+  font-size: 13px;
+}
+.ref-house {
+  background: #10212c;
+  margin: 6px 0;
+  padding: 10px;
+  border-radius: 6px;
+}
+.ref-house summary {
+  font-size: 13px;
+  font-weight: bold;
+}
+.ref-house summary span,
+.ref-vote > div > b:last-child {
+  float: right;
+}
+.ref-list {
+  max-height: 335px;
+  overflow: auto;
+}
+.ref-vote {
+  font-size: 13px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #314452;
+}
+.ref-vote button {
+  display: inline-flex;
+  height: 25px;
+  margin: 2px 8px;
+}
+.ref-vote p {
+  margin: 3px 0;
+}
+@media (max-width: 550px) {
+  .ref-house summary span {
+    float: none;
+    display: block;
+  }
+}

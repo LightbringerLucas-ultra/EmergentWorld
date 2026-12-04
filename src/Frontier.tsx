@@ -1,6 +1,8 @@
 import { Atlas } from './Atlas'
 import { expeditionGoal, expeditionGain } from './core/migration'
-import { History } from 'lucide-react'
+import { History, Vote } from 'lucide-react'
+import { ReferendumPanel } from './ReferendumPanel'
+import { TripTitle } from './TripPanel'
 import { useState, useMemo } from 'react'
 import { Flag, MapPin, ArrowRight, Crown, Landmark, Footprints, Users, Route } from 'lucide-react'
 import { nationInfo, unionName } from './core/names'
@@ -48,7 +50,7 @@ export function MapLayers({ mode, change }: { mode: Layer; change: (l: Layer) =>
       )}
       {mode === 'migration' && (
         <small>
-          <Route /> 金色建村 · 青色迁居 · 点路线查看
+          <Route /> 金色建村 · 青色迁居 · 虚线待行
         </small>
       )}
     </div>
@@ -61,6 +63,8 @@ export function Frontier({
   pick,
   focus,
   visit,
+  track,
+  pollId,
   initial = 'atlas',
 }: {
   w: World
@@ -68,7 +72,9 @@ export function Frontier({
   pick: (id: number) => void
   focus: Focus
   visit: (town: number, id: number) => void
-  initial?: 'atlas' | 'moves'
+  track?: (id: number) => void
+  pollId?: number
+  initial?: 'atlas' | 'moves' | 'polls'
 }) {
   const [page, set] = useState<string>(initial)
   const [all, scope] = useState(true)
@@ -81,6 +87,7 @@ export function Frontier({
   const n = nationInfo(w, t)
   const sum = (ts: Town[], fn: (v: Town) => number) => ts.reduce((a, v) => a + fn(v), 0)
   const moves = w.moves.filter((m) => all || m.from === t.id || m.to === t.id).reverse()
+  const trips = w.trips.filter((m) => all || m.from === t.id || m.to === t.id)
   const people = useMemo(() => {
     const index = new Map<number, number>()
     for (const v of w.towns) for (const p of v.people.alive) index.set(p.id, v.id)
@@ -94,6 +101,7 @@ export function Frontier({
           ['time', History, '国家沿革'],
           ['moves', Footprints, '迁徙记录'],
           ['council', Flag, '地方议政'],
+          ['polls', Vote, '公投'],
         ].map(([k, I, label]) => {
           const Icon = I as typeof Flag
           return (
@@ -105,6 +113,7 @@ export function Frontier({
         })}
       </div>
       {page === 'time' && <Atlas w={w} />}
+      {page === 'polls' && <ReferendumPanel w={w} t={t} inspect={visit} pollId={pollId} />}
       {page === 'council' && <Politics w={w} t={t} inspect={(id) => visit(t.id, id)} />}
       {page === 'atlas' && (
         <>
@@ -200,15 +209,41 @@ export function Frontier({
             全世界累计 {sum(w.towns, (v) => v.arrivals).toLocaleString()} 人次自主迁居。此处展示最近 60
             批迁徙，建城与国家变更可在「历史」中追溯。
           </p>
-          {!moves.length && <p>暂无迁徙。可返回大陆，点「下一聚落」观察第一批开拓者。</p>}
+          {!!trips.length && <h3>途中 · {trips.length} 支队伍</h3>}
+          {trips.map((trip) => (
+            <article key={trip.id}>
+              <small>
+                {date(trip.departed)} 出发　#{trip.id}　{trip.tag}
+              </small>
+              <TripTitle w={w} trip={trip} />
+              <p>
+                带队 {trip.leaderName} · 同行 {trip.people.length} 人 · 已行 {trip.cursor}
+                {trip.blocked ? ' 格 · 返程受阻' : ' / ' + (trip.route.length - 1) + ' 格'} · 余粮 {trip.food}
+              </p>
+              <p>{trip.note}</p>
+              {track && (
+                <button className="plain" onClick={() => track(trip.id)}>
+                  <Footprints />
+                  追踪队伍
+                </button>
+              )}
+            </article>
+          ))}
+          {!moves.length && !trips.length && <p>暂无迁徙。可在大陆使用快进，等待下一支队伍出发。</p>}
+          {!!moves.length && <h3>已结束的行程</h3>}
           {moves.map((m) => (
             <article key={m.id}>
               <small>
-                {date(m.tick)}　#{m.id}　{m.found ? '建立新聚落' : '迁居'}
+                {date(m.tick)}　#{m.id}　{m.returned ? '返回原城' : m.found ? '建立新聚落' : '迁居'}
               </small>
               <h3>
                 {w.towns[m.from].name} <ArrowRight /> {w.towns[m.to].name} <span>{m.count} 人</span>
               </h3>
+              {m.departed !== undefined && (
+                <small>
+                  用时 {m.tick - m.departed} 季 · 渡海 {m.seaSteps} 格 · 耗粮 {m.ate} · 补给 {m.supply}
+                </small>
+              )}
               <p>{m.reason}</p>
               <details className="cohort">
                 <summary>同行名册 · {m.count} 人</summary>

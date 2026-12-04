@@ -19,9 +19,11 @@ for (const limit of [1000, 10000] as const) {
     const tick = performance.now()
     step(w)
     costs.push(performance.now() - tick)
+    const travelers = w.trips.reduce((n, r) => n + r.people.length, 0)
+    for (const r of w.trips) assert.equal(r.stored + r.supply - r.ate, r.food)
     max = Math.max(
       max,
-      w.towns.reduce((n, t) => n + t.pop, 0),
+      w.towns.reduce((n, t) => n + t.pop, travelers),
     )
     for (const t of w.towns) {
       if (t.era && !stages[t.era]) stages[t.era] = w.tick
@@ -30,17 +32,25 @@ for (const limit of [1000, 10000] as const) {
     assert(max <= limit)
     assert.equal(sumMoney(w), start * issuance)
     assert.equal(
-      w.towns.reduce((s, t) => s + t.eco.cash, 0),
+      w.towns.reduce(
+        (s, t) => s + t.eco.cash,
+        w.trips.reduce((s, r) => s + r.cash, 0),
+      ),
       960,
     )
     assert.equal(
-      w.towns.reduce((s, t) => s + t.arrivals - t.departures, 0),
+      w.towns.reduce((s, t) => s + t.arrivals - t.departures + t.roadDeaths, travelers),
       0,
     )
     for (const t of w.towns) {
       assert.equal(
         t.pop,
-        (t.origin < 0 ? t.settlers : 0) + t.arrivals - t.departures + t.people.births - t.people.losses,
+        (t.origin < 0 ? t.settlers : 0) +
+          t.arrivals -
+          t.departures +
+          t.people.births -
+          t.people.losses +
+          t.roadDeaths,
       )
       if (t.pop) {
         const seat = w.towns[t.polity.nation]
@@ -71,6 +81,10 @@ for (const limit of [1000, 10000] as const) {
       firstTickByEra: stages,
       towns: w.towns.length,
       nations: new Set(w.towns.filter((t) => t.pop).map((t) => t.polity.nation)).size,
+      travelers: w.trips.reduce((s, r) => s + r.people.length, 0),
+      losses: w.towns.reduce((s, t) => s + t.roadDeaths, 0),
+      polls: w.polls.length,
+      rejected: w.polls.filter((p) => !p.passed).length,
       copper: sumMoney(w),
       firstSettlement: w.history.find((e) => e.kind === '拓殖')?.tick,
       firstSplit: w.history.find((e) => e.kind === '分裂')?.tick,

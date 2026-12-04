@@ -22,6 +22,8 @@ export interface Polity {
   hungry: number
   nation: number
   aligned: number
+  pollAfter: number
+  pollLosses: number
   loyalty: number
   loyaltyNote: string
   aid: number
@@ -65,6 +67,8 @@ export function initPolity(w: World, t: Town): Polity {
     hungry: 0,
     nation: t.id,
     aligned: w.tick,
+    pollAfter: 0,
+    pollLosses: 0,
     loyalty: 100,
     loyaltyNote: '独立城邦，自主外交。',
     aid: 0,

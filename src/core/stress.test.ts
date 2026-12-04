@@ -25,6 +25,14 @@ function invariant(w: World) {
       ids.add(p.id)
     }
   }
+  for (const r of w.trips) {
+    cash += r.cash
+    for (const p of r.people) {
+      if (ids.has(p.id)) throw Error('重复的旅人')
+      ids.add(p.id)
+    }
+  }
+  expect(ids.size).toBeLessThanOrEqual(w.setup.limit)
   expect(cash).toBe(960)
   const archive = [...w.history, ...Object.values(w.sources)]
   const links = new Set(archive.map((e) => e.id))
@@ -38,6 +46,7 @@ describe('跨聚落、边界输入和线程回放', () => {
     intervene(w, { town: 0, power: '干旱' })
     const residents = new Set(w.towns[0].people.alive.map((p) => p.id))
     go(w, 4)
+    while (!w.moves.length && w.tick < 50) step(w)
     const dest = w.towns.slice(1).find((v) => v.people.alive.some((p) => residents.has(p.id)))!
     const migrant = dest.people.alive.find((p) => residents.has(p.id))!
     const order: Action = { town: dest.id, power: '指派', person: migrant.id, job: '研究' }
@@ -49,7 +58,7 @@ describe('跨聚落、边界输入和线程回放', () => {
     const atArrival = encode(w)
     go(w, 40)
     const f = save(w)
-    expect(encode(replay(f, 4))).toEqual(atArrival)
+    expect(encode(replay(f, atArrival.tick))).toEqual(atArrival)
     expect(replay(f)).toEqual(w)
     f.actions.at(-1).town = 0
     expect(() => replay(f)).toThrow()

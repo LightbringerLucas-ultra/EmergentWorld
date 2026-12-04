@@ -32,7 +32,8 @@ export function nationInfo(w: World, t: Town) {
         ? p.truce > w.tick
           ? '暂不归附别国，还剩 ' + Math.ceil((p.truce - w.tick) / 4) + ' 年。'
           : '可以接纳新城或与长期盟友合并。'
-        : '入国满 18 年，效忠不高于 36 可独立。效忠不高于 58 的邻城可一同分离。' +
-          (years ? '离年限还差 ' + years + ' 年。' : '已满年限。')
+        : '入国满 18 年，效忠不高于 36 可发起公投。效忠不高于 58 的邻城也须自行表决，赞成过半才脱离。' +
+          (years ? '离年限还差 ' + years + ' 年。' : '已满年限。') +
+          (p.pollAfter > w.tick ? '距下次可投票还差 ' + Math.ceil((p.pollAfter - w.tick) / 4) + ' 年。' : '')
   return { capital, members, status, reason: p.loyaltyNote, independence }
 }

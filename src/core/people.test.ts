@@ -17,6 +17,7 @@ import type { World, Town, Job } from './types'
 function setup(limit = 1000) {
   const w = { rng: 36, tick: 0, setup: { limit } } as World
   const t = { pop: 25, name: '试验村', id: 0, era: 0, food: 4000, eco: { stock: { 草药: 0 } } } as Town
+  w.trips = []
   w.towns = [t]
   t.people = initPeople(w, t)
   return { w, t }

@@ -1,0 +1,124 @@
+.tripPanel h2 select {
+  min-width: 0;
+  max-width: 40%;
+  height: 27px;
+  font-size: 12px;
+  padding: 0 3px;
+}
+.tripInside {
+  padding: 9px 0 13px;
+  font-size: 13px;
+}
+.tripInside p {
+  margin: 6px 0;
+  line-height: 1.56;
+  color: #dee8f0;
+}
+.tripInside details {
+  margin-top: 7px;
+}
+.tripInside summary {
+  font-size: 12px;
+  color: var(--mint);
+  cursor: pointer;
+}
+.tripTitle,
+.tripTitle span,
+.tripRoute,
+.tripTabs,
+.traveller summary,
+.tripStores {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.tripTitle {
+  font-size: 15px;
+}
+.tripTitle span,
+.traveller small {
+  margin-left: auto;
+}
+.tripRoute {
+  margin: 6px 0;
+  gap: 12px;
+}
+.tripRoute progress {
+  min-width: 0;
+  height: 7px;
+  flex: 1;
+}
+.tripTabs button {
+  font-size: 12px;
+  height: 27px;
+  padding: 0 7px;
+  gap: 4px;
+}
+.tripTabs button svg {
+  width: 14px;
+}
+.tripTabs button[aria-pressed='true'] {
+  color: var(--mint);
+  border-color: #338b76;
+  background: #203e40;
+}
+.tripTabs .tripAid {
+  color: #ffdd86;
+  border-color: #806944;
+}
+.tripScroll {
+  max-height: clamp(92px, 19vh, 236px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #48637a transparent;
+}
+.tripStores {
+  margin-top: 8px;
+  padding: 6px 10px;
+  justify-content: space-between;
+  background: #0f1b29;
+  border-radius: 6px;
+}
+.tripStores b,
+.tripStores small {
+  display: block;
+}
+.tripStores b {
+  font-size: 16px;
+}
+.tripStores > div:first-child b {
+  color: #ffdc8e;
+}
+.tripStores > div:nth-child(2) b {
+  color: var(--mint);
+}
+.tripRisk {
+  color: #ff9a8f;
+}
+.tripPanel small {
+  font-size: 12px;
+}
+.tripPanel .traveller {
+  padding: 3px 8px 5px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.traveller img {
+  width: 26px;
+  image-rendering: pixelated;
+}
+.traveller summary::after {
+  content: '⌄';
+}
+.traveller[open] summary::after {
+  transform: rotate(180deg);
+}
+@media (max-height: 730px) and (min-width: 820px) {
+  .tripScroll {
+    max-height: 92px;
+  }
+}
+@media (max-width: 680px) {
+  .tripScroll {
+    max-height: 265px;
+  }
+}

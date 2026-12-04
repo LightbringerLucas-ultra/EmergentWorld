@@ -2,6 +2,7 @@ import { hash } from './random'
 import type { Setup, Power, Action, World } from './types'
 export const defaults: Setup = { limit: 1000, start: 100, climate: '温和', magic: true, faith: false }
 export const costs: Record<Power, number> = {
+  援粮: 10,
   赐粮: 10,
   祈雨: 16,
   放鹿: 12,
@@ -64,6 +65,7 @@ export function parseOrder(text: string): Action {
     移民: '迁入',
   }
   const power = Object.hasOwn(words, verb) ? words[verb] : (verb as Power)
+  if (power === '援粮') throw Error('请点地图上的队伍，再点援粮')
   if (!Object.hasOwn(costs, power) || costs[power] === 0) throw Error('未知指令，请使用聚落名和下列神迹名')
   return { town, power }
 }

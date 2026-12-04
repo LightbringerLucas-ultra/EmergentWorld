@@ -54,9 +54,13 @@ import { expeditionGoal } from './core/migration'
 import { Frontier, MapLayers, countries, type Layer } from './Frontier'
 import { unionName } from './core/names'
 import { territory } from './core/territory'
-import { Crown, Route } from 'lucide-react'
+import { Guide, type Lesson } from './Guide'
+import { BookOpen } from 'lucide-react'
+import { TripPanel } from './TripPanel'
+import { Crown, Route, Ship, Footprints, Vote } from 'lucide-react'
 import { useMemo } from 'react'
 type Until = 'frontier' | 'move' | 'nation' | 'split'
+type Shortcut = 'trip' | 'sea' | 'vote'
 const seeking: Record<Until, string> = {
   frontier: '下一聚落',
   move: '下次迁徙',
@@ -72,11 +76,16 @@ const randomSeed = () =>
   crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0').toUpperCase()
 type Modal = 'new' | 'files' | 'help' | Exclude<Section, 'village'> | null
 function App() {
+  const [guide, guiding] = useState(false)
+  const [lessons, learn] = useState(new Set<Lesson>())
+  const learned = (lesson: Lesson) => learn((done) => (done.has(lesson) ? done : new Set(done).add(lesson)))
   const [setup, setSetup] = useState(defaults)
   const [layer, setLayer] = useState<Layer>('territory')
   const [eventType, setEventType] = useState<Until>('frontier')
   const [wallet, setWallet] = useState(false)
-  const [politicalPage, openPage] = useState<'atlas' | 'moves'>('atlas')
+  const [politicalPage, openPage] = useState<'atlas' | 'moves' | 'polls'>('atlas')
+  const [tracked, setTracked] = useState<number | null>(null)
+  const [pollId, setPollId] = useState<number>()
   const [village, setVillage] = useState(false)
   const [person, setPerson] = useState<number>()
   const [progress, setProgress] = useState<number>()
@@ -122,17 +131,26 @@ function App() {
     }
   }
   const pick = (id: number | null) => {
+    setTracked(null)
     select(id)
     setPerson(undefined)
     if (id === null) setVillage(false)
     setTile(null)
   }
+  function track(id: number) {
+    pick(null)
+    setLayer('migration')
+    setTracked(id)
+    show(null)
+  }
   async function replace(command: Command) {
     const w = await run(command)
     play(false)
     pick(null)
+    if (command.type === 'create') learn(new Set())
     setWorld(w)
     show(null)
+    if (w.trips.length) track((w.trips.find((r) => r.mode === '渡海') ?? w.trips[0]).id)
   }
   const advance = (count: number) => act(async () => setWorld(await run({ type: 'advance', count })))
   const refresh = async () => setFiles((await db.list()).reverse())
@@ -154,10 +172,17 @@ function App() {
   }, [])
   useEffect(() => {
     if (!world || !host.current) return
-    const map = mount(host.current, world, pick, (x, y) => {
-      select(null)
-      setTile([x, y])
-    })
+    const map = mount(
+      host.current,
+      world,
+      pick,
+      (x, y) => {
+        select(null)
+        setTracked(null)
+        setTile([x, y])
+      },
+      track,
+    )
     view.current = map
     return () => {
       map.destroy()
@@ -168,8 +193,9 @@ function App() {
     if (world) {
       view.current?.update(world, selected, tile)
       view.current?.layers(layer)
+      view.current?.track(tracked)
     }
-  }, [world, selected, tile, layer])
+  }, [world, selected, tile, layer, tracked])
   useEffect(() => {
     if (modal) dialog.current?.showModal()
   }, [modal])
@@ -215,6 +241,19 @@ function App() {
       document.removeEventListener('visibilitychange', hide)
     }
   }, [modal, world])
+  useEffect(() => {
+    if (selected !== null) learned('land')
+    if (village) learned('village')
+    if (modal === 'people') learned('people')
+    if (modal === 'time') learned('lab')
+    if (world && world.tick > 0) learned('time')
+    if (world && tracked !== null) {
+      const t = world.trips.find((r) => r.id === tracked)
+      if (t) learned('trip')
+      if (t?.mode === '渡海') learned('sea')
+    }
+    if (modal === 'polity' && politicalPage === 'polls' && world?.polls.length) learned('vote')
+  }, [selected, modal, politicalPage, village, tracked, world])
   const owner = useMemo(
     () => (world && tile ? world.towns[territory(world)[tile[1] * world.map.width + tile[0]]] : undefined),
     [tile, world],
@@ -222,9 +261,15 @@ function App() {
   if (!world) return <div className="loading">{msg || '正在生成大陆…'}</div>
   const { tick, towns } = world
   const town = selected === null ? null : towns[selected]
-  const total = (field: 'pop' | 'food') => towns.reduce((sum, t) => sum + t[field], 0)
+  const traveling = world.trips.reduce((s, r) => s + r.people.length, 0)
+  const total = (field: 'pop' | 'food') =>
+    towns.reduce(
+      (sum, t) => sum + t[field],
+      field === 'pop' ? traveling : world.trips.reduce((s, r) => s + r.food, 0),
+    )
   const current = town ?? owner ?? towns[0]
-  const showCountry = (page: 'atlas' | 'moves') => {
+  const showCountry = (page: 'atlas' | 'moves' | 'polls', id?: number) => {
+    setPollId(id)
     openPage(page)
     open('polity')
   }
@@ -236,12 +281,34 @@ function App() {
     view.current?.layers(mode)
     view.current?.focus(id, move)
   }
-  const seek = (until: Until) => {
+  const seek = (until: Until | Shortcut) => {
     play(false)
     void act(async () => {
       const w = await run({ type: 'advance', count: Math.min(4000, maxTick - tick), until })
       setWorld(w)
       setVillage(false)
+      if (until === 'trip' || until === 'sea') {
+        const r =
+          until === 'trip'
+            ? w.trips.find((r) => r.id >= world.nextId)
+            : w.trips.find((r) => r.mode === '渡海')
+        if (r) {
+          track(r.id)
+          message('')
+          return
+        }
+        tell('在本次搜索范围内没有符合条件的队伍。')
+        return
+      }
+      if (until === 'vote') {
+        const p = w.polls.find((q) => q.tick === w.tick)
+        if (p) {
+          pick(p.town)
+          setLayer('territory')
+          showCountry('polls', p.id)
+        } else tell('本次推演未出现独立公投。')
+        return
+      }
       const kinds = {
         frontier: ['拓殖'],
         move: ['迁徙', '拓殖'],
@@ -288,7 +355,11 @@ function App() {
     void act(async () => {
       const w = await run({ type: 'act', action })
       setWorld(w)
-      select(action.town)
+      learned('act')
+      if (action.power !== '援粮') {
+        setTracked(null)
+        select(action.town)
+      }
       tell(w.events.find((e) => e.id === w.catalysts[action.town])!.cause)
     })
   }
@@ -316,9 +387,37 @@ function App() {
   const saveNow = () =>
     act(async () => {
       await db.save(world)
+      learned('save')
       tell('已保存 · ' + date(tick))
       if (modal === 'files' || modal === 'time') await refresh()
     })
+  function lesson(k: Lesson) {
+    if (!world) return
+    play(false)
+    if (k === 'land') focus(current.id, 'territory')
+    if (k === 'time') void advance(1)
+    if (k === 'village') enter()
+    if (k === 'people') {
+      setPerson(undefined)
+      setWallet(false)
+      open('people')
+    }
+    if (k === 'save') void saveNow()
+    if (k === 'act') open('miracles')
+    if (k === 'trip' || k === 'sea') {
+      const next = world.trips.find((r) => k === 'trip' || r.mode === '渡海')
+      if (next) track(next.id)
+      else seek(k)
+    }
+    if (k === 'vote') {
+      const last = world.polls.at(-1)
+      if (last) {
+        pick(last.town)
+        showCountry('polls', last.id)
+      } else seek('vote')
+    }
+    if (k === 'lab') open('time')
+  }
   function timeline(full: boolean) {
     const target = full ? filter : (selected ?? -1)
     const events = logs.filter((l) => target < 0 || l.town === target || l.text.includes(towns[target].name))
@@ -336,6 +435,16 @@ function App() {
               <span>{e.text}</span>
             </summary>
             <p>{e.cause}</p>
+            {e.kind === '公投' && (
+              <button
+                onClick={() => {
+                  pick(e.town)
+                  showCountry('polls', e.id)
+                }}
+              >
+                查阅选票
+              </button>
+            )}
           </details>
         ))}
       </div>
@@ -364,6 +473,18 @@ function App() {
           <Copy />
         </button>
         <div className="spacer" />
+        <button
+          className="tutorial-trigger"
+          aria-label="新手引导"
+          aria-pressed={guide}
+          onClick={() => {
+            guiding(!guide)
+            play(false)
+          }}
+        >
+          <BookOpen />
+          <span>引导</span>
+        </button>
         <button onClick={saveNow} disabled={busy}>
           <Save />
           保存
@@ -383,6 +504,7 @@ function App() {
       </header>
       <section className="workspace">
         <div className="left">
+          {guide && <Guide done={lessons} act={lesson} busy={busy} exit={() => guiding(false)} />}
           <div className="stage">
             <nav className="rail panel">
               {(Object.keys(sections) as Section[]).map((k) => {
@@ -427,7 +549,13 @@ function App() {
                 />
               ) : (
                 <>
-                  <MapLayers mode={layer} change={setLayer} />
+                  <MapLayers
+                    mode={layer}
+                    change={(l) => {
+                      if (l !== 'migration') setTracked(null)
+                      setLayer(l)
+                    }}
+                  />
                   <div className="compass">
                     N
                     <svg viewBox="0 0 40 44">
@@ -573,6 +701,27 @@ function App() {
                 {Math.min(100, Math.floor((pioneer.expedition * 100) / expeditionGoal(world, pioneer)))}%
               </button>
             )}
+            <div className="quickTrips" role="group" aria-label="旅行与公投">
+              {traveling > 0 ? (
+                <button disabled={busy} title="追踪在途队伍" onClick={() => track(world.trips[0].id)}>
+                  <Footprints />
+                  {traveling} 人在途
+                </button>
+              ) : (
+                <button disabled={busy || tick >= maxTick} onClick={() => seek('trip')}>
+                  <Footprints />
+                  下次出发
+                </button>
+              )}
+              <button disabled={busy || tick >= maxTick} onClick={() => seek('sea')}>
+                <Ship />
+                下次渡海
+              </button>
+              <button disabled={busy || tick >= maxTick} onClick={() => seek('vote')}>
+                <Vote />
+                下次公投
+              </button>
+            </div>
             <div className="seek">
               <button className="plain" onClick={() => showCountry('moves')}>
                 <Route />
@@ -601,86 +750,101 @@ function App() {
               </select>
             </div>
           </section>
-          <section className="panel">
-            <h2>
-              <Flag />
-              {town ? '聚落详情' : '聚落一览'}
-              <div className="spacer" />
-              {town ? (
-                <button className="plain" onClick={() => pick(null)}>
-                  <X />
-                  返回
-                </button>
+          {tracked !== null ? (
+            <TripPanel
+              id={tracked}
+              w={world}
+              busy={busy}
+              track={track}
+              focus={focus}
+              exit={() => pick(null)}
+              aid={(id) => {
+                const r = world.trips.find((v) => v.id === id)
+                if (r) apply({ town: r.from, power: '援粮', target: id })
+              }}
+            />
+          ) : (
+            <section className="panel">
+              <h2>
+                <Flag />
+                {town ? '聚落详情' : '聚落一览'}
+                <div className="spacer" />
+                {town ? (
+                  <button className="plain" onClick={() => pick(null)}>
+                    <X />
+                    返回
+                  </button>
+                ) : (
+                  <small>
+                    <Users />
+                    人口　
+                    <Wheat />
+                    粮食
+                  </small>
+                )}
+              </h2>
+              {!town ? (
+                <div className="townscroll">
+                  {towns.map((t) => (
+                    <button
+                      title={t.pop ? unionName(world, t) : '空城'}
+                      className="row"
+                      key={t.id}
+                      onClick={() => pick(t.id)}
+                    >
+                      {t.pop && t.polity.nation === t.id ? (
+                        <Crown color={colors[t.id]} fill={colors[t.id]} />
+                      ) : (
+                        <Flag
+                          color={t.pop ? colors[t.polity.nation] : '#8fa2a7'}
+                          fill={t.pop ? colors[t.polity.nation] : '#8fa2a7'}
+                        />
+                      )}
+                      <b>
+                        {t.name}
+                        <em style={{ color: ['#e7d1ad', '#9be8ab', '#ccb0fe', '#f4ba82', '#80deef'][t.era] }}>
+                          {t.pop ? eras[t.era] : '空城'}
+                        </em>
+                      </b>
+                      <span>{t.pop}</span>
+                      <span>{t.food}</span>
+                      <ChevronRight />
+                    </button>
+                  ))}
+                </div>
               ) : (
-                <small>
-                  <Users />
-                  人口　
-                  <Wheat />
-                  粮食
-                </small>
-              )}
-            </h2>
-            {!town ? (
-              <div className="townscroll">
-                {towns.map((t) => (
-                  <button
-                    title={t.pop ? unionName(world, t) : '空城'}
-                    className="row"
-                    key={t.id}
-                    onClick={() => pick(t.id)}
-                  >
-                    {t.pop && t.polity.nation === t.id ? (
-                      <Crown color={colors[t.id]} fill={colors[t.id]} />
-                    ) : (
-                      <Flag
-                        color={t.pop ? colors[t.polity.nation] : '#8fa2a7'}
-                        fill={t.pop ? colors[t.polity.nation] : '#8fa2a7'}
-                      />
-                    )}
-                    <b>
-                      {t.name}
-                      <em style={{ color: ['#e7d1ad', '#9be8ab', '#ccb0fe', '#f4ba82', '#80deef'][t.era] }}>
-                        {t.pop ? eras[t.era] : '空城'}
-                      </em>
-                    </b>
-                    <span>{t.pop}</span>
-                    <span>{t.food}</span>
+                <div className="detail">
+                  <b style={{ color: colors[town.polity.nation] }}>{town.name}</b> · {eras[town.era]}{' '}
+                  <button className="plain townlink" onClick={() => (village ? setVillage(false) : enter())}>
+                    {village ? '大陆全图' : '进入小镇'}
                     <ChevronRight />
                   </button>
-                ))}
-              </div>
-            ) : (
-              <div className="detail">
-                <b style={{ color: colors[town.polity.nation] }}>{town.name}</b> · {eras[town.era]}{' '}
-                <button className="plain townlink" onClick={() => (village ? setVillage(false) : enter())}>
-                  {village ? '大陆全图' : '进入小镇'}
-                  <ChevronRight />
-                </button>
-                <button className="plain allegiance" onClick={() => showCountry('atlas')}>
-                  {town.pop
-                    ? unionName(world, town) +
-                      ' · ' +
-                      (town.id === town.polity.nation ? '首都' : '忠诚 ' + town.polity.loyalty)
-                    : '空城'}
-                  <ChevronRight />
-                </button>
-                <p>
-                  人口 {town.pop}（{town.delta >= 0 ? '+' : ''}
-                  {town.delta}）　存粮 {town.food}
-                </p>
-                <p>
-                  {town.site} · 肥力 {town.fertility}% · 机械 {town.machines}
-                </p>
-                <p>
-                  {town.founded === tick && town.origin >= 0
-                    ? '从' + towns[town.origin].name + '迁来 ' + town.settlers + ' 人'
-                    : tick
-                      ? town.weather + ' · 产粮 ' + town.harvest + ' · 需求 ' + town.need
-                      : '初始聚落，尚未结算'}
-                </p>
-              </div>
-            )}
-          </section>
+                  <button className="plain allegiance" onClick={() => showCountry('atlas')}>
+                    {town.pop
+                      ? unionName(world, town) +
+                        ' · ' +
+                        (town.id === town.polity.nation ? '首都' : '忠诚 ' + town.polity.loyalty)
+                      : '空城'}
+                    <ChevronRight />
+                  </button>
+                  <p>
+                    人口 {town.pop}（{town.delta >= 0 ? '+' : ''}
+                    {town.delta}）　存粮 {town.food}
+                  </p>
+                  <p>
+                    {town.site} · 肥力 {town.fertility}% · 机械 {town.machines}
+                  </p>
+                  <p>
+                    {town.founded === tick && town.origin >= 0
+                      ? '从' + towns[town.origin].name + '迁来 ' + town.settlers + ' 人'
+                      : tick
+                        ? town.weather + ' · 产粮 ' + town.harvest + ' · 需求 ' + town.need
+                        : '初始聚落，尚未结算'}
+                  </p>
+                </div>
+              )}
+            </section>
+          )}
           <section className="panel events">
             <h2>
               <ScrollText />
@@ -787,6 +951,8 @@ function App() {
           {modal === 'polity' && (
             <Frontier
               initial={politicalPage}
+              pollId={pollId}
+              track={track}
               w={world}
               t={current}
               focus={focus}
@@ -831,8 +997,8 @@ function App() {
           {modal === 'files' && (
             <>
               <p>
-                存档保存在当前浏览器。读取或导入会替换当前进度，建议先保存，并定期导出备份。可导入 1.1 的
-                JSON，保留既往历史，从导入季初始化生态和铜币，之后的历史可能改变。
+                存档保存在当前浏览器。读取或导入会替换当前进度，建议先保存，并定期导出备份。可导入 1.1 和 1.2
+                的 JSON，保留既往历史。导入后按新规则演化，后续迁徙和分裂时间可能不同。
               </p>
               <div className="line">
                 <button disabled={busy} className="accent" onClick={saveNow}>
@@ -906,6 +1072,7 @@ function App() {
           {modal === 'help' && (
             <>
               <p>
+                点顶栏「引导」可按十个步骤试玩。「下次出发」与「下次渡海」会快进并跟踪队伍。「下次公投」会推演到下一场并打开投票记录。
                 点「下一聚落」可观察建村，旁边下拉可改为「下次分裂」等。城址最多 16
                 个，空城可复居。领地按人口、时代与地形划分。右侧旗帜颜色代表所属国家。点「下一突破」停在任一聚落迈入新时代的那一季，单次最多推进
                 1,000 年。点击地图上的旗帜或右侧聚落查看收支，点击纪事展开原因。
@@ -919,10 +1086,7 @@ function App() {
               <p>
                 点击地块后点坐标可改造土地。实验面板支持千年快进、历史分支和存档对照。新世界可设置气候、初始人口、魔法和神力规则。
               </p>
-              <small>
-                迁徙与共治 · v1.2　居民会选择施政方向，影响开拓与独立。支持导入 1.1 的
-                JSON，更早的存档请用原版游戏打开。
-              </small>
+              <small>远行与公投 · v1.3　支持导入 1.1 和 1.2 的 JSON，更早的存档请用原版游戏打开。</small>
             </>
           )}
           {progress !== undefined ? (

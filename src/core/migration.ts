@@ -1,27 +1,71 @@
 import { siteAt } from './continent'
 import { initEco } from './economy'
 import { attach } from './nations'
-import { initPeople, resettle, type Person } from './people'
+import { initPeople, resettle, buryTraveler, localSpace, type Person } from './people'
 import { found, initPolity } from './polity'
 import { brushes, names } from './rules'
 import { movementCost, territory } from './territory'
 import { maxTowns, type Emit, type Town, type World } from './types'
 
 type Site = ReturnType<typeof siteAt>
+export type Trip = {
+  id: number
+  from: number
+  to: number
+  people: Person[]
+  cash: number
+  bank: number
+  food: number
+  route: number[]
+  cursor: number
+  mode: '陆行' | '渡海' | '补给' | '扎营'
+  departed: number
+  sea: boolean
+  returning: boolean
+  seaSteps: number
+  tag: '开拓' | '复居' | '避旱' | '移居'
+  reason: string
+  note: string
+  lead: number
+  leaderName: string
+  stored: number
+  ate: number
+  supply: number
+  gathered: number
+  used: number
+  received: number
+  short: number
+  hunger: number
+  blocked: boolean
+  losses: number
+  anchor: number
+  lastShop: number
+  checked: number
+  skills: Record<string, number>
+}
 const tile = (w: World, t: Pick<Site, 'x' | 'y'>) => t.x + w.map.width * t.y
 const maximum = 300
 type Roads = {
   dist: Uint16Array
   prior: Int32Array
+  blue: Uint16Array
   sites?: { site: Site; value: number }[]
   settled?: number
 }
 // Derived only from terrain and source coordinates. Restoring/cloning a world
 // or editing its geography cannot reuse stale shortest paths.
 const caches = new WeakMap<World['map'], { actions: number; roads: Map<number, Roads> }>()
-function roads(w: World, t: Town): Roads {
+function fleet(t: Town) {
+  return t.era >= 1 ? Math.min(Math.floor(t.eco.stock.木材 / 4), Math.floor(t.eco.stock.纤维 / 2)) * 6 : 0
+}
+function routeCost(type: number, origin: number, sea: boolean) {
+  if (type < 2 && sea) return 1 + (origin >= 2 ? 3 : 0)
+  return movementCost(type)
+}
+function roads(w: World, t: Town, sea = fleet(t) > 0, start?: number): Roads {
   const map = w.map,
-    src = tile(w, t)
+    src = start ?? tile(w, t)
+  const key = src * 2 + Number(sea)
   let memo = caches.get(map)
   if (!memo) {
     memo = { actions: 0, roads: new Map() }
@@ -30,14 +74,16 @@ function roads(w: World, t: Town): Roads {
   for (; memo.actions < w.actions.length; memo.actions++) {
     if (brushes.includes(w.actions[memo.actions].power)) memo.roads.clear()
   }
-  const cached = memo.roads.get(src)
+  const cached = memo.roads.get(key)
   if (cached) return cached
   const n = map.tiles.length,
     width = map.width
   const dist = new Uint16Array(n).fill(65535),
     prior = new Int32Array(n).fill(-1)
+  const blue = new Uint16Array(n)
   const levels: number[][] = Array.from({ length: maximum + 1 }, () => [])
-  if (movementCost(map.tiles[src])) {
+  // A stranded party can leave its current tile even if a brush submerged it.
+  if (start !== undefined || movementCost(map.tiles[src])) {
     levels[0].push(src)
     dist[src] = 0
   }
@@ -47,25 +93,28 @@ function roads(w: World, t: Town): Roads {
       for (let direction = 0; direction < 4; direction++) {
         if ((direction === 0 && !(k % width)) || (direction === 1 && k % width === width - 1)) continue
         const j = k + (direction === 0 ? -1 : direction === 1 ? 1 : direction === 2 ? -width : width)
-        const cost = movementCost(map.tiles[j])
+        const cost = routeCost(map.tiles[j], map.tiles[k], sea)
         if (!cost || value + cost > maximum || dist[j] <= value + cost) continue
         dist[j] = value + cost
         prior[j] = k
+        blue[j] = blue[k] + (map.tiles[j] < 2 ? 1 : 0)
         levels[value + cost].push(j)
       }
     }
-  const grid = { dist, prior }
-  memo.roads.set(src, grid)
+  const grid = { dist, prior, blue }
+  if (start === undefined) memo.roads.set(key, grid)
   return grid
 }
 export function journey(w: World, t: Town, to: Pick<Site, 'x' | 'y'>) {
   const grid = roads(w, t)
-  const dst = tile(w, to),
-    cost = grid.dist[dst]
+  return trace(grid, tile(w, to))
+}
+function trace(grid: Roads, dst: number) {
+  const cost = grid.dist[dst]
   if (!(cost <= maximum)) return
   const route: number[] = []
   for (let i = dst; i >= 0; i = grid.prior[i]) route.push(i)
-  return { cost, route: route.reverse() }
+  return { cost, route: route.reverse(), water: grid.blue[dst] }
 }
 function candidates(w: World, src: Town) {
   const grid = roads(w, src),
@@ -87,13 +136,14 @@ function candidates(w: World, src: Town) {
     for (let x = 5 + (y % 2); x < width - 5; x += 3) {
       const i = y * width + x,
         terrain = w.map.tiles[i]
-      if ((terrain !== 3 && terrain !== 4) || grid.dist[i] > 115) continue
+      if ((terrain !== 3 && terrain !== 4) || grid.dist[i] > 140) continue
       if (w.towns.some((v) => (v.x - x) ** 2 + (v.y - y) ** 2 < 19 ** 2)) continue
       const candidate = siteAt(w.map, w.towns.length, x, y)
       const score =
         (candidate.fertility - 90) * 3 +
         Math.floor(candidate.capacity / 8) +
-        (candidate.site === '河谷' ? 14 : 0) -
+        (candidate.site === '河谷' ? 14 : 0) +
+        (grid.blue[i] >= 5 ? 54 : 0) -
         Math.floor(grid.dist[i] / 3)
       found.push({ site: candidate, value: score })
     }
@@ -108,6 +158,17 @@ function newSite(w: World, src: Town, owners: Int16Array) {
     if (entry.value + 12 <= best) break
     const owner = owners[tile(w, entry.site)]
     if (owner >= 0 && w.towns[owner].polity.nation !== src.polity.nation) continue
+    if (
+      w.trips.some((r) => {
+        if (r.to !== -1) return false
+        const end = r.route[r.route.length - 1]
+        return (
+          (entry.site.x - (end % w.map.width)) ** 2 + (entry.site.y - Math.floor(end / w.map.width)) ** 2 <
+          19 ** 2
+        )
+      })
+    )
+      continue
     const score = entry.value + (owner === -1 ? 12 : 0)
     if (score > best) {
       best = score
@@ -225,7 +286,7 @@ function party(groups: Choice[], room: number): Choice | undefined {
   return { ...groups[0], people }
 }
 
-function createTown(w: World, src: Town, site: Site): Town {
+function createTown(w: World, src: Town, site: Site, skills: Trip['skills']): Town {
   const id = w.towns.length
   const t = {
     id,
@@ -236,6 +297,7 @@ function createTown(w: World, src: Town, site: Site): Town {
     settlers: 0,
     arrivals: 0,
     departures: 0,
+    roadDeaths: 0,
     lastMove: w.tick,
     expedition: 0,
     pop: 0,
@@ -256,7 +318,7 @@ function createTown(w: World, src: Town, site: Site): Town {
   t.eco.cash = 0
   for (const k of Object.keys(t.eco.stock) as (keyof typeof t.eco.stock)[]) t.eco.stock[k] = 0
   for (const k of ['耕作', '文字']) {
-    const source = src.eco.tech[k]
+    const source = skills[k]
     if (source !== undefined) {
       t.eco.tech[k] = source
       t.era = 1
@@ -268,17 +330,27 @@ function createTown(w: World, src: Town, site: Site): Town {
   return t
 }
 
-function relocate(w: World, src: Town, to: Town, chosen: Choice, building: boolean, emit: Emit) {
-  const vacant = to.pop === 0,
-    n = chosen.people.length
-  const { route, cost } = journey(w, src, to)!
-  const tag = building ? '开拓' : vacant ? '复居' : short(src) && src.drought ? '避旱' : '移居'
-  const coins = Math.floor((src.people.bank * n) / src.pop)
-  src.people.bank -= coins
-  to.people.bank += coins
+function remember(p: Person, w: World, text: string) {
+  p.memories.push([w.tick, text])
+  if (p.memories.length > 5) p.memories.shift()
+}
+function ships(src: Town, n: number) {
+  const hulls = Math.ceil(n / 6)
+  src.eco.stock.木材 -= 4 * hulls
+  src.eco.stock.纤维 -= 2 * hulls
+  return hulls
+}
+function depart(w: World, src: Town, site: Site, chosen: Choice, building: boolean, emit: Emit) {
+  const to = building ? undefined : (site as Town)
+  const n = chosen.people.length
+  const trip = journey(w, src, site)
+  if (!trip || (trip.water && fleet(src) < n)) return
+  const boats = trip.water ? ships(src, n) : 0
+  const tag = building ? '开拓' : !to!.pop ? '复居' : short(src) && src.drought ? '避旱' : '移居'
+  const bank = Math.floor((src.people.bank * n) / src.pop)
   const cash = Math.floor((src.eco.cash * n) / src.pop)
-  const food = Math.min(Math.floor((src.food * n) / src.pop), n * 3)
-  const skills = building ? Object.keys(to.eco.tech) : []
+  const food = Math.min(Math.floor((src.food * n) / src.pop), n * 5)
+  const target = to?.name ?? `新址（${site.x}, ${site.y}）`
   const reason =
     src.name +
     '有 ' +
@@ -288,107 +360,393 @@ function relocate(w: World, src: Town, to: Town, chosen: Choice, building: boole
     '，密度 ' +
     density(src) +
     '%。' +
-    (vacant
-      ? to.site + '可供建家，肥力 ' + to.fertility + '%。'
-      : to.name + '有 ' + to.pop + ' 人、粮 ' + to.food + '，密度 ' + density(to) + '%。') +
-    (vacant
-      ? ''
-      : '宜居评分 ' +
-        opportunity(src) +
-        ' → ' +
-        opportunity(to) +
-        '，污染 ' +
-        src.eco.nature.pollution +
-        ' → ' +
-        to.eco.nature.pollution +
-        '，目的地施政 ' +
-        (to.polity.council.policy || '未定') +
-        '。') +
-    '走 ' +
-    (route.length - 1) +
-    ' 格，路程成本 ' +
-    cost +
-    '。' +
-    chosen.lead.name +
-    ' #' +
-    chosen.lead.id +
-    ' 勇敢 ' +
-    chosen.lead.traits[4] +
-    '，其家庭意愿 ' +
-    chosen.score +
-    ' 分。同行 ' +
-    n +
-    ' 人，民生公账随迁 ' +
-    coins +
-    ' 铜币，携粮 ' +
-    food +
-    '、钱 ' +
-    cash +
-    '。' +
-    (building ? '母城拓殖筹备 ' + src.expedition + ' 点。' : '') +
-    (skills.length ? '传承' + skills.join('、') + '。' : '')
+    (to?.pop
+      ? `宜居评分 ${opportunity(src)} → ${opportunity(to)}，目的地施政 ${to.polity.council.policy || '未定'}。`
+      : site.site +
+        '可建家，肥力 ' +
+        site.fertility +
+        '%。' +
+        (building ? '母城筹备 ' + src.expedition + ' 点。' : '')) +
+    `路线 ${trip.route.length - 1} 格，成本 ${trip.cost}。` +
+    (boats ? `海路 ${trip.water} 格，造船 ${boats} 艘，消耗木材 ${boats * 4}、纤维 ${boats * 2}。` : '') +
+    `${chosen.lead.name} #${chosen.lead.id} 勇敢 ${chosen.lead.traits[4]}，家庭意愿 ${chosen.score} 分。` +
+    `同行 ${n} 人，民生公账 ${bank} 铜币，公库 ${cash} 金币，口粮 ${food}。`
+  const skills: Trip['skills'] = {}
+  if (building)
+    for (const k of ['耕作', '文字']) {
+      const id = src.eco.tech[k]
+      if (id !== undefined) skills[k] = id
+    }
   const leaving = new Set(chosen.people)
   src.people.alive = src.people.alive.filter((p) => !leaving.has(p))
-  to.people.alive.push(...chosen.people)
   for (const p of chosen.people) {
-    p.memories.push([w.tick, '从' + src.name + '出发，' + tag + to.name])
-    if (p.memories.length > 5) p.memories.shift()
+    p.helper = 0
+    remember(p, w, '从' + src.name + '出发，前往' + target)
   }
   src.pop -= n
   src.delta -= n
   src.departures += n
   src.lastMove = w.tick
+  src.people.bank -= bank
+  src.eco.cash -= cash
+  src.food -= food
+  if (building) src.expedition = 0
+  resettle(src)
+  const id = emit(src, '出发', src.name + '的 ' + n + ' 人启程' + tag + target, reason, true, [
+    src.polity.anchor,
+    src.polity.council.anchor,
+    to?.polity.council.anchor ?? -1,
+    src.eco.nature.anchor,
+    src.polity.crisis,
+    src.polity.founder,
+    w.catalysts[src.id],
+    to ? w.catalysts[to.id] : -1,
+    ...Object.values(skills),
+  ])
+  w.trips.push({
+    id,
+    from: src.id,
+    to: to?.id ?? -1,
+    people: chosen.people,
+    cash,
+    bank,
+    food,
+    route: trip.route,
+    cursor: 0,
+    mode: '扎营',
+    departed: w.tick,
+    sea: !!boats,
+    returning: false,
+    seaSteps: 0,
+    tag,
+    reason,
+    note: '出发准备就绪，下季开始行进。',
+    lead: chosen.lead.id,
+    leaderName: chosen.lead.name,
+    stored: food,
+    ate: 0,
+    supply: 0,
+    gathered: 0,
+    used: 0,
+    received: 0,
+    short: 0,
+    hunger: 0,
+    blocked: false,
+    losses: 0,
+    anchor: id,
+    lastShop: -1,
+    checked: w.actions.length,
+    skills,
+  })
+}
+const current = (r: Trip) => r.route[r.cursor]
+const end = (r: Trip) => r.route[r.route.length - 1]
+
+export function supplyTrip(w: World, id: number): string {
+  const r = w.trips.find((q) => q.id === id)
+  if (!r) throw Error('当前没有这支在途队伍')
+  const amount = r.people.length * 2
+  r.food += amount
+  r.supply += amount
+  r.received += amount
+  r.anchor = w.nextId // intervene records the intervention next.
+  r.note = '队伍 #' + id + ' 获得额外口粮 ' + amount + ' 份，可供全队 2 季。'
+  return r.note
+}
+
+function arrival(w: World, r: Trip, emit: Emit) {
+  const src = w.towns[r.from],
+    building = r.to < 0,
+    n = r.people.length
+  const dst = end(r),
+    width = w.map.width
+  const to = building
+    ? createTown(w, src, siteAt(w.map, w.towns.length, dst % width, Math.floor(dst / width)), r.skills)
+    : w.towns[r.to]
+  const vacant = !to.pop
+  to.people.alive.push(...r.people)
+  for (const p of r.people) remember(p, w, (r.returning ? '返程回到' : '抵达') + to.name)
   to.pop += n
   to.delta += n
   to.arrivals += n
   to.lastMove = w.tick
-  if (building) {
-    to.settlers = n
-    src.expedition = 0
-  }
-  if (tag === '避旱') to.polity.refugees += n
-  src.food -= food
-  to.food += food
-  src.eco.cash -= cash
-  to.eco.cash += cash
-  resettle(src)
+  to.people.bank += r.bank
+  to.eco.cash += r.cash
+  to.food += r.food
+  if (building) to.settlers = n
+  if (r.tag === '避旱' && !r.returning) to.polity.refugees += n
   resettle(to)
   if (vacant) found(w, to)
-  const important = vacant || w.moves.length === 0 || w.tick % 80 === 0
-  const id = emit(
-    to,
-    building ? '拓殖' : '迁徙',
-    src.name + '的 ' + n + ' 人' + tag + to.name,
-    reason,
-    important,
-    [
-      src.polity.anchor,
-      src.polity.council.anchor,
-      to.polity.council.anchor,
-      src.eco.nature.anchor,
-      src.polity.crisis,
-      src.polity.founder,
-      w.catalysts[src.id],
-      w.catalysts[to.id],
-      ...skills.map((k) => to.eco.tech[k]!),
-    ],
-  )
+  const tag = r.returning ? '返抵' : r.tag
+  const why =
+    `用时 ${w.tick - r.departed} 季，渡海 ${r.seaSteps} 格。带粮 ${r.stored}，补给 ${r.supply}，消耗 ${r.ate}，余粮 ${r.food}。` +
+    `途中离世 ${r.losses} 人，抵达 ${n} 人。交存 ${r.cash} 金币和民生公账 ${r.bank} 铜币。` +
+    (building && Object.keys(r.skills).length ? '传承' + Object.keys(r.skills).join('、') + '。' : '')
+  const id = emit(to, building ? '拓殖' : '迁徙', src.name + '的 ' + n + ' 人' + tag + to.name, why, true, [
+    r.id,
+    r.anchor,
+    src.polity.union,
+    to.polity.anchor,
+    ...Object.values(r.skills),
+  ])
   if (building) to.polity.founder = to.polity.anchor = id
-  if (vacant) attach(w, src, to, emit)
+  if (vacant) {
+    if (src !== to && src.pop) attach(w, src, to, emit)
+    else {
+      to.polity.nation = to.id
+      to.polity.vacant = false
+      to.polity.union = emit(
+        to,
+        building ? '建国' : '复居',
+        to.name + '恢复自治',
+        '原居地无人，抵达的移民自行议政。',
+        true,
+        [id],
+      )
+    }
+  }
   w.moves.push({
-    from: src.id,
+    from: r.from,
     to: to.id,
     tick: w.tick,
     count: n,
     id,
     found: building,
-    route,
-    lead: chosen.lead.id,
-    leaderName: chosen.lead.name,
-    cohort: chosen.people.map(({ id, name, age, clan }) => ({ id, name, age, clan })),
-    reason,
+    departed: r.departed,
+    departure: r.id,
+    seaSteps: r.seaSteps,
+    returned: r.returning,
+    ate: r.ate,
+    supply: r.supply,
+    route: r.route,
+    lead: r.lead,
+    leaderName: r.leaderName,
+    reason: r.reason + ' ' + why,
+    cohort: r.people.map(({ id, name, age, clan }) => ({ id, name, age: age - (w.tick - r.departed), clan })),
   })
   if (w.moves.length > 60) w.moves.shift()
+}
+
+function validSite(w: World, r: Trip) {
+  const k = end(r),
+    type = w.map.tiles[k]
+  if (r.to >= 0) return !!movementCost(type) && (r.returning || w.towns[r.from].polity.relations[r.to] >= -50)
+  if (w.towns.length >= maxTowns || (type !== 3 && type !== 4)) return false
+  const x = k % w.map.width,
+    y = Math.floor(k / w.map.width)
+  if (w.towns.some((t) => (t.x - x) ** 2 + (t.y - y) ** 2 < 19 ** 2)) return false
+  const owner = territory(w)[k]
+  return owner < 0 || w.towns[owner].polity.nation === w.towns[r.from].polity.nation
+}
+
+function reroute(w: World, r: Trip, target: number) {
+  const src = w.towns[r.from]
+  const grid = roads(w, src, r.sea, current(r))
+  let path = trace(grid, target)
+  if (!path && !r.sea && fleet(src) >= r.people.length) {
+    path = trace(roads(w, src, true, current(r)), target)
+    if (path) {
+      const n = ships(src, r.people.length)
+      r.sea = true
+      r.note += ' 母城派出 ' + n + ' 艘救援船，耗木材 ' + n * 4 + '、纤维 ' + n * 2 + '。'
+    }
+  }
+  if (!path) return false
+  r.route = r.route.slice(0, r.cursor).concat(path.route)
+  return true
+}
+function turnBack(w: World, r: Trip, why: string, emit: Emit) {
+  const src = w.towns[r.from]
+  r.to = r.from
+  r.returning = true
+  r.mode = '扎营'
+  r.note += why + '队伍转向原城。'
+  r.blocked = !reroute(w, r, tile(w, src))
+  if (r.blocked) {
+    r.route = r.route.slice(0, r.cursor + 1)
+    r.note += ' 返程不通，原地等待修路或救援船。'
+  }
+  r.anchor = emit(src, '返程', r.leaderName + '一行决定返程', r.note, true, [
+    r.id,
+    r.anchor,
+    w.catalysts[r.from],
+  ])
+}
+
+function provision(w: World, r: Trip, emit: Emit) {
+  const people = r.people.length
+  r.received = 0
+  // A settlement can share or sell its surplus only once per visit.
+  const k = current(r),
+    x = k % w.map.width,
+    y = Math.floor(k / w.map.width),
+    type = w.map.tiles[k]
+  const src = w.towns[r.from]
+  const source =
+    r.food < people * 2 && r.lastShop !== k
+      ? w.towns.find(
+          (t) =>
+            t.pop &&
+            t.food > t.pop &&
+            Math.abs(t.x - x) + Math.abs(t.y - y) <= 12 &&
+            (t.polity.nation === src.polity.nation || (t.polity.relations[src.id] >= -50 && r.cash > 0)),
+        )
+      : undefined
+  let rest = false
+  if (source) {
+    const ally = source.polity.nation === src.polity.nation
+    const amount = Math.min(people * 3 - r.food, source.food - source.pop, ally ? Infinity : r.cash)
+    const price = ally ? 0 : amount
+    source.food -= amount
+    source.eco.cash += price
+    r.cash -= price
+    r.food += amount
+    r.received += amount
+    r.lastShop = k
+    r.note += source.name + (ally ? '援粮 ' : '售粮 ') + amount + '，支付 ' + price + ' 金币。'
+    emit(src, '补给', r.leaderName + '一行获得 ' + amount + ' 份口粮', r.note, false, [
+      r.id,
+      source.polity.union,
+    ])
+    rest = true
+  }
+  if (r.food < people) {
+    // External food from the route, not drawn from a city's managed catchment.
+    const rich = type === 3 || type === 4 || type === 8
+    const rate =
+      (rich ? 100 : type < 2 && r.sea ? 72 : type === 2 || type === 5 ? 55 : 0) * (w.tick % 4 === 3 ? 0.5 : 1)
+    const amount = Math.min(people - r.food, Math.ceil((people * rate) / 100))
+    r.food += amount
+    r.received += amount
+    r.gathered += amount
+    if (amount) r.note += (type < 2 ? '捕鱼' : '采集') + ' ' + amount + '。'
+  }
+  r.supply += r.received
+  r.used = Math.min(people, r.food)
+  r.short = people - r.used
+  r.hunger = r.short ? r.hunger + 1 : 0
+  r.food -= r.used
+  r.ate += r.used
+  r.note += '耗粮 ' + r.used + '，缺口 ' + r.short + '，余粮 ' + r.food + '。'
+  return rest
+}
+
+function survivors(w: World, r: Trip, emit: Emit) {
+  const origin = w.towns[r.from]
+  const keep: Person[] = []
+  r.people.forEach((p, i) => {
+    p.age++
+    if ((i + w.tick) % r.people.length < r.short) {
+      p.health -= p.hunger >= 55 ? 22 : 10
+      p.hunger = Math.min(100, p.hunger + 35)
+      p.fearsUntil = w.tick + 16
+    } else {
+      p.hunger = Math.max(0, p.hunger - 18)
+      p.health = Math.min(100, p.health + 4)
+    }
+    if (p.age >= p.life || p.health <= 0) {
+      const cause = p.health <= 0 ? '旅途缺粮' : '旅途年老'
+      buryTraveler(w, origin, p, cause)
+      r.losses++
+      r.anchor = emit(
+        origin,
+        '路亡',
+        p.name + '途中离世',
+        cause + '，居民 #' + p.id + ' 计入原城故人名册，遗产按原城规则结清。',
+        true,
+        [r.id, r.anchor],
+      )
+    } else keep.push(p)
+  })
+  r.people = keep
+  if (!keep.length) {
+    origin.people.bank += r.bank
+    origin.eco.cash += r.cash
+    origin.food += r.food
+    emit(origin, '返程', origin.name + '收回旅团公款', '同行者全部离世，未用公款与粮食退回原城。', true, [
+      r.id,
+      r.anchor,
+    ])
+    return false
+  }
+  if (!keep.some((p) => p.id === r.lead)) {
+    const next = keep.find((p) => p.age >= 64) ?? keep[0]
+    r.lead = next.id
+    r.leaderName = next.name
+  }
+  return true
+}
+
+function move(w: World, r: Trip, emit: Emit) {
+  const tiles = w.map.tiles
+  const sea = tiles[r.route[r.cursor + 1]] < 2
+  r.mode = sea ? '渡海' : '陆行'
+  let budget = (sea ? 24 : 16) - (r.short ? 4 : 0)
+  // A party never crosses land and sea in one season. Even short passages
+  // visibly end at sea before landing on the following season.
+  while (r.cursor < r.route.length - 1) {
+    const type = tiles[r.route[r.cursor + 1]]
+    if (type < 2 !== sea) break
+    const cost = routeCost(type, tiles[current(r)], r.sea)
+    if (!cost || cost > budget) break
+    budget -= cost
+    r.cursor++
+    if (sea) {
+      if (!r.seaSteps)
+        r.anchor = emit(
+          w.towns[r.from],
+          '渡海',
+          r.leaderName + '一行启航',
+          '全队 ' + r.people.length + ' 人，船队每季最多行进 24 点路程，登船额外消耗 3 点，下季方可登陆。',
+          true,
+          [r.id, r.anchor],
+        )
+      r.seaSteps++
+    }
+  }
+}
+
+// Called after city production, politics and local ageing so travellers
+// consume and age exactly once per season, including their arrival season.
+export function travel(w: World, emit: Emit) {
+  if (!w.trips.length) return
+  const next: Trip[] = []
+  for (const r of w.trips) {
+    r.note = ''
+    const edited = r.checked !== w.actions.length
+    r.checked = w.actions.length
+    const rest = provision(w, r, emit)
+    if (!survivors(w, r, emit)) continue
+    const away = !r.returning
+    if (away && r.hunger >= 3) turnBack(w, r, '连续 3 季缺粮。', emit)
+    else if (away && r.to < 0 && ![3, 4].includes(w.map.tiles[end(r)]))
+      turnBack(w, r, '预定城址已不宜居。', emit)
+    if (r.blocked && (edited || !(w.tick % 4))) r.blocked = !reroute(w, r, tile(w, w.towns[r.from]))
+    if (
+      !r.blocked &&
+      r.cursor < r.route.length - 1 &&
+      !routeCost(w.map.tiles[r.route[r.cursor + 1]], w.map.tiles[current(r)], r.sea)
+    ) {
+      if (reroute(w, r, end(r))) r.note += '原路线受阻，已重规划。'
+      else if (!r.returning) turnBack(w, r, '通路被地形阻断。', emit)
+      else r.blocked = true
+    }
+    if (r.blocked) {
+      r.mode = '扎营'
+      r.note += '原地等待救援，修改地形后或来春重试通路。'
+    } else if (rest) r.mode = '补给'
+    else if (r.cursor < r.route.length - 1) move(w, r, emit)
+    if (!r.blocked && r.cursor === r.route.length - 1) {
+      if (validSite(w, r)) {
+        arrival(w, r, emit)
+        continue
+      }
+      if (!r.returning) turnBack(w, r, '目的地或国家归属发生变化，无法定居。', emit)
+      else r.blocked = true
+    }
+    next.push(r)
+  }
+  w.trips = next
 }
 
 // A prospective colony draws on the mother town's own preparation. Additional
@@ -424,17 +782,20 @@ export function migrate(w: World, emit: Emit): void {
   if (w.tick % 4 || !w.tick) return
   const villages = w.towns,
     n = villages.length
-  const expand = n < maxTowns
+  const expand = n + w.trips.filter((r) => r.to < 0).length < maxTowns
   if (expand)
     for (const t of villages) {
       t.expedition = Math.max(0, Math.min(expeditionGoal(w, t), t.expedition + expeditionGain(t)))
     }
-  const sources = villages.filter((t) => t.pop >= 12 && w.tick - t.lastMove >= 12)
+  if (w.trips.length >= 8) return
+  const sources = villages.filter(
+    (t) => t.pop >= 12 && w.tick - t.lastMove >= 12 && !w.trips.some((r) => r.from === t.id),
+  )
   const large = sources
     .filter((t) => t.pop >= 34 && t.food >= t.pop && w.tick - t.founded >= 48)
     .sort((a, b) => density(b) - density(a) || a.id - b.id)
   // Search vacant towns first. Reuse their location, technology and old assets.
-  const empty = villages.filter((t) => !t.pop)
+  const empty = villages.filter((t) => !t.pop && !w.trips.some((r) => r.to === t.id || r.from === t.id))
   let owners: Int16Array | undefined
   if ((expand || empty.length) && w.tick % 8 === 0) {
     const groups = new Map<Town, Person[][]>()
@@ -462,11 +823,11 @@ export function migrate(w: World, emit: Emit): void {
             continue
           const gain =
             13 + Math.floor(density(src) / 8) + Math.floor((site.fertility - 95) / 2) - Math.floor(cost / 12)
-          const willing = volunteers(w, src, undefined, groupFor(src), room, gain, true)
-          const chosen = party(willing, room)
+          const places = grid.blue[k] ? Math.min(room, fleet(src)) : room
+          const willing = volunteers(w, src, undefined, groupFor(src), places, gain, true)
+          const chosen = party(willing, places)
           if (!chosen) continue
-          const to = vacant ? (site as Town) : createTown(w, src, site)
-          relocate(w, src, to, chosen, !vacant, emit)
+          depart(w, src, site, chosen, !vacant, emit)
           return
         }
       }
@@ -479,8 +840,7 @@ export function migrate(w: World, emit: Emit): void {
     if (!(short(src) && src.drought) && w.tick % 16) continue
     const options: { to: Town; gain: number }[] = []
     for (const v of villages) {
-      if (!v.pop || v === src || short(v) || v.pop >= w.setup.limit / 4 || src.polity.relations[v.id] < -50)
-        continue
+      if (!v.pop || v === src || short(v) || !localSpace(w, v) || src.polity.relations[v.id] < -50) continue
       const delta = opportunity(v) - opportunity(src)
       if (delta < 9) continue
       const cost = roads(w, src).dist[tile(w, v)]
@@ -492,10 +852,15 @@ export function migrate(w: World, emit: Emit): void {
     // Compare the three most promising land routes for this town. Family
     // connections and jobs can outweigh a small advantage in public amenities.
     for (const { to, gain } of options.sort((a, b) => b.gain - a.gain).slice(0, 3)) {
-      const room = Math.min(18, w.setup.limit / 4 - to.pop, src.pop - 8)
+      const room = Math.min(
+        18,
+        localSpace(w, to),
+        src.pop - 8,
+        roads(w, src).blue[tile(w, to)] ? fleet(src) : 18,
+      )
       const choice = volunteers(w, src, to, families, room, gain, false)[0]
       if (choice && (!best || best.choice.score < choice.score)) best = { src, to, choice }
     }
   }
-  if (best) relocate(w, best.src, best.to, best.choice, false, emit)
+  if (best) depart(w, best.src, best.to, best.choice, false, emit)
 }

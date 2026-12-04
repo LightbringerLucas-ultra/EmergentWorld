@@ -34,6 +34,24 @@ test('跨规则边界回溯，转换当季两种规则下的干预都只算一�
   expect(() => replay({ ...encode(w), actions: [] })).toThrow()
 })
 
+test('1.1 经 1.2 转换、干预、再接续 1.3，旧档三段均可回溯', async () => {
+  const { replay: load12, intervene: act12, step: next12 } = await import('../v12')
+  const { encode: save12 } = await import('../v12/rules')
+  const a = old.create()
+  old.intervene(a, { town: 1, power: '赐粮' })
+  old.step(a)
+  const v12 = load12(previous(a))
+  act12(v12, { town: 1, power: '祈雨' })
+  next12(v12)
+  const v13 = replay(save12(v12))
+  intervene(v13, { town: 1, power: '干旱' })
+  step(v13)
+  for (let tick = 0; tick <= 3; tick++) {
+    const w = replay(recipe(v13), tick)
+    expect(w.actions.length).toBe(Math.min(3, tick + 1))
+    expect(replay(encode(w))).toEqual(w)
+  }
+})
 test('成年居民一人一票，污染、水分和生计切实改变政策与开拓速度', () => {
   const w = create(),
     t = w.towns[0],

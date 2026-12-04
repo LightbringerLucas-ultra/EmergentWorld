@@ -1,3 +1,36 @@
+.lifeBook ol {
+  list-style: none;
+  padding-left: 15px;
+}
+.lifeBook li {
+  border-left: 1px solid #426272;
+  padding: 8px 0 12px 18px;
+  position: relative;
+}
+.lifeBook li::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  position: absolute;
+  left: -5px;
+  top: 13px;
+  background: #99dfbb;
+}
+.lifeBook li strong {
+  display: block;
+  color: #f1cb8f;
+  margin-top: 4px;
+}
+.lifeBook .lifeKin {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+.lifeBook .lifeKin button {
+  font-size: 13px;
+}
 .pp {
   font-size: 14px;
   line-height: 1.45;

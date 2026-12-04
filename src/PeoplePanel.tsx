@@ -1,3 +1,4 @@
+import { LifeBook } from './LifeBook'
 import { stride } from './core/types'
 import { useEffect, useState } from 'react'
 import type { Action, Job, Town, World } from './core/types'
@@ -16,7 +17,7 @@ import { avatar } from './map/resident'
 import './people.css'
 
 type RecordPerson = Person | Ancestor
-type Tab = '居民' | '故人' | '机械生命' | '家族'
+type Tab = '传记' | '居民' | '故人' | '机械生命' | '家族'
 type Apply = (a: Action) => void
 const date = (tick: number) => '第 ' + (1 + Math.floor(tick / 4)) + ' 年' + '春夏秋冬'[tick % 4]
 const status = (k: RecordPerson) => ('cause' in k ? '已故' : k.age < 64 ? '幼年' : k.job)
@@ -28,6 +29,7 @@ function Portrait({ k }: { k: RecordPerson }) {
 
 function Family({ w, t, k, jump }: { w: World; t: Town; k: RecordPerson; jump: (p: RecordPerson) => void }) {
   const all = w.towns.flatMap((v) => [...v.people.alive, ...v.people.dead])
+  for (const r of w.trips) all.push(...r.people)
   const c = lineage(w, t, k)
   const social = 'job' in k ? [k.coParent, k.friend] : []
   const home = (p: RecordPerson) =>
@@ -39,7 +41,7 @@ function Family({ w, t, k, jump }: { w: World; t: Town; k: RecordPerson; jump: (
       <span>
         {p.name}
         <small>
-          {home(p).name} · {status(p)} · {year(p)}
+          {home(p)?.name ?? '在途'} · {status(p)} · {year(p)}
         </small>
       </span>
     </button>
@@ -85,8 +87,8 @@ function Clans({ w, t, jump }: { w: World; t: Town; jump: (p: Person) => void })
   const [q, setQ] = useState('')
   const [offset, setOffset] = useState(0)
   const live = new Map<number, { count: number; first: Person }>()
-  for (const v of w.towns)
-    for (const r of v.people.alive) {
+  for (const pool of [...w.towns.map((t) => t.people.alive), ...w.trips.map((r) => r.people)])
+    for (const r of pool) {
       const row = live.get(r.clan)
       if (row) row.count++
       else live.set(r.clan, { count: 1, first: r })
@@ -310,6 +312,11 @@ export function PeoplePanel({
   }
   function jump(k: RecordPerson) {
     const owner = w.towns.find((v) => ('job' in k ? v.people.alive.includes(k) : v.people.dead.includes(k)))
+    if (!owner) {
+      setTab('传记')
+      setId(k.id)
+      return
+    }
     if (owner && owner.id !== t.id) {
       visit?.(owner.id, k.id)
       return
@@ -323,6 +330,10 @@ export function PeoplePanel({
     changeTab('居民')
     const p = alive.find((k) => k.id === person) ?? dead.find((k) => k.id === person)
     if (p) jump(p)
+    else if (person) {
+      setTab('传记')
+      setId(person)
+    }
     if (wallet && p) setView('账目')
   }, [t.id, person, wallet])
   const list: RecordPerson[] = tab === '居民' ? alive : tab === '故人' ? dead.slice().reverse() : []
@@ -344,8 +355,19 @@ export function PeoplePanel({
             {key} {[alive.length, dead.length, units.length, clanCount][i]}
           </button>
         ))}
+        <button
+          aria-pressed={tab === '传记'}
+          onClick={() => {
+            if (k) setId(k.id)
+            setTab('传记')
+          }}
+        >
+          传记
+        </button>
       </div>
-      {tab === '家族' ? (
+      {tab === '传记' ? (
+        <LifeBook w={w} id={id} key={id} />
+      ) : tab === '家族' ? (
         <Clans
           w={w}
           t={t}

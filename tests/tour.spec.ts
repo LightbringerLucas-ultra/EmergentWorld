@@ -64,7 +64,7 @@ test('史诗物种设置与本机快照续跑', async ({ page: p }) => {
   await btn('保存').click()
   await expect(p.getByRole('status')).toContainText('已保存')
   const snap = await p.evaluate(async () => {
-    const request = indexedDB.open('emergent-world-v4')
+    const request = indexedDB.open('emergent-world-v5')
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)

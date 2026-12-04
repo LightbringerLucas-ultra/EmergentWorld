@@ -23,8 +23,8 @@ export function traces(w: World, selected: number | null, pinned?: number): Trac
   return paths
 }
 
-export function traceAt(paths: Trace[], x: number, y: number, threshold: number) {
-  let result: Trace | undefined,
+export function traceAt<T extends { points: XY[] }>(paths: T[], x: number, y: number, threshold: number) {
+  let result: T | undefined,
     best = threshold * threshold
   for (const trace of paths) {
     const path = trace.points
@@ -50,6 +50,7 @@ export function migrations(
   point: (x: number, y: number) => XY,
   seconds: number,
   highlight?: Trace,
+  opacity = 1,
 ) {
   c.save()
   const upper = paths
@@ -65,7 +66,7 @@ export function migrations(
     const where = (i: number) => point(points[i].x, points[i].y)
     const start = where(0),
       end = where(n)
-    c.globalAlpha = highlight && !bright ? 0.52 : 1
+    c.globalAlpha = bright ? 1 : opacity * (highlight ? 0.52 : 1)
     c.beginPath()
     c.moveTo(start.x, start.y)
     let a = start

@@ -42,6 +42,10 @@ export function sumMoney(w: World) {
     sum += t.people.bank
     for (const p of t.people.alive) sum += p.wealth
   }
+  for (const r of w.trips) {
+    sum += r.bank
+    for (const p of r.people) sum += p.wealth
+  }
   return sum
 }
 

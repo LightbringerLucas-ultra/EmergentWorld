@@ -1,7 +1,9 @@
+import { traceLife } from './core/biography'
 import { create, step, replay, intervene, resumeLocal, type World } from './core'
 import { packSeason, seasonStart } from './delta'
 import { recipe, maxTick, brushes } from './core/rules'
 import type { Request, Reply } from './protocol'
+import { captureBallots } from './core/referendum'
 let world: World | undefined
 self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>) => {
   const send = (reply: Reply, transfer: ArrayBuffer[] = []) => self.postMessage(reply, { transfer })
@@ -9,6 +11,14 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
   const previous = world
   try {
     switch (command.type) {
+      case 'life':
+        send({ id, type: 'life', bio: traceLife(command.data, command.person, progress) })
+        return
+      case 'ballots': {
+        const poll = captureBallots(command.poll, () => replay(command.data, command.poll.tick, progress))
+        send({ id, type: 'ballots', poll })
+        return
+      }
       case 'create':
         world = create(command.seed, command.setup)
         break
@@ -45,7 +55,7 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
         // A compact deterministic rollback point avoids cloning every resident before each season.
         const checkpoint = recipe(world)
         try {
-          if (seasonDelta && n === 1 && world.setup.limit >= 1000) {
+          if (seasonDelta && !command.until && n === 1 && world.setup.limit >= 1000) {
             const start = seasonStart(world)
             step(world)
             const delta = packSeason(world, start)
@@ -58,7 +68,11 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
           const eras = world.towns.map((t) => t.era),
             history = world.history.length
           for (let i = 0; i < n; i++) {
+            const first = world.nextId
             step(world)
+            if (command.until === 'trip' && world.trips.some((r) => r.id >= first)) break
+            if (command.until === 'sea' && world.trips.some((r) => r.mode === '渡海')) break
+            if (command.until === 'vote' && world.polls.at(-1)?.tick === world.tick) break
             if (command.until === 'era' && world.towns.some((t, j) => t.era > (eras[j] ?? (eras[j] = t.era))))
               break
             if (command.until === 'frontier' && world.towns.length > eras.length) break

@@ -50,7 +50,7 @@ describe('单季消息', () => {
     intervene(w, { town: 1, power: '赐粮' })
     intervene(w, { town: 0, power: '干旱' })
     let view = structuredClone(w)
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 50 && !w.moves.length; i++) {
       view = season(w, view)
       identical(view, w)
     }

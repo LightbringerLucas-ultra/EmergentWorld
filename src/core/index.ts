@@ -5,7 +5,9 @@ import { replay as oldReplay } from '../frozen/v11'
 import { encode as oldEncode } from '../frozen/v11/rules'
 import { maxTowns } from './types'
 import { succession } from './nations'
-import { migrate } from './migration'
+import { replay as replay12 } from '../v12'
+import { encode as encode12 } from '../v12/rules'
+import { migrate, travel, supplyTrip } from './migration'
 import { encounter } from './encounter'
 import { hash } from './random'
 import { continent, siteAt } from './continent'
@@ -64,7 +66,14 @@ function check(ok: unknown, message = '无效的世界设置或存档数据'): a
 }
 function sample(w: World) {
   const get = (key: 'pop' | 'food' | 'machines') => w.towns.map((t) => t[key])
-  w.series.push({ tick: w.tick, pop: get('pop'), food: get('food'), machines: get('machines') })
+  w.series.push({
+    tick: w.tick,
+    inTransit: w.trips.reduce((n, r) => n + r.people.length, 0),
+    provisions: w.trips.reduce((n, r) => n + r.food, 0),
+    pop: get('pop'),
+    food: get('food'),
+    machines: get('machines'),
+  })
 }
 export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
   check(typeof seed === 'string' && seed.trim() && seed.length <= 64, '种子需为 1 至 64 个字符')
@@ -81,7 +90,9 @@ export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
   check(['混居', '分居', '人类', '森灵'].includes(species) && [1, 20, 80].includes(pace))
   const w: World = {
     seed,
-    version: 4,
+    version: 5,
+    trips: [],
+    polls: [],
     moves: [],
     tick: 0,
     rng: hash(seed),
@@ -108,6 +119,7 @@ export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
       founded: 0,
       settlers: start / 4,
       departures: 0,
+      roadDeaths: 0,
       arrivals: 0,
       lastMove: -1000,
       ...siteAt(w.map, id),
@@ -206,6 +218,7 @@ export function step(w: World) {
     t.blessing = Math.max(0, t.blessing - 1)
   }
   politics(w, emit)
+  travel(w, emit)
   if (w.tick % 4 === 0) migrate(w, emit)
   if (w.tick % 20 === 0) sample(w)
   flush(w, begin)
@@ -226,6 +239,14 @@ export function intervene(w: World, action: Action) {
   const altered: [number, number][] = []
   let note = ''
   switch (power) {
+    case '援粮':
+      check(
+        w.trips.some((r) => r.from === town && r.id === action.target),
+        '未找到这支在途队伍',
+      )
+      a.target = action.target!
+      note = supplyTrip(w, a.target)
+      break
     case '祈雨':
     case '净化':
     case '放鹿':
@@ -325,7 +346,7 @@ export function intervene(w: World, action: Action) {
     t.name + ' · ' + power,
     note + (cost ? ' 消耗神力 ' + cost + '。' : ''),
     true,
-    [w.catalysts[town]],
+    [w.catalysts[town], power === '援粮' ? a.target! : -1],
   )
   if (altered.length) w.history.at(-1)!.altered = altered
   if (power === '疫病' || power === '迁入') succession(w, recorder(w))
@@ -334,35 +355,55 @@ export function intervene(w: World, action: Action) {
 
 /** Only called with a separate snapshot obtained from our own IndexedDB, never JSON uploads. */
 export function resumeLocal(data: unknown, w: World): World | undefined {
-  if (w.version !== 4 || JSON.stringify(encode(w)) !== JSON.stringify(data)) return undefined
+  if (w.version !== 5 || JSON.stringify(encode(w)) !== JSON.stringify(data)) return undefined
   return w
 }
 function upgrade(data: unknown, target?: number, progress?: (n: number) => void) {
-  const old = oldReplay(data, target, progress)
-  const source = structuredClone(oldEncode(old))
-  const w = old as unknown as World
-  w.version = 4
-  w.source = source
+  let w: World
+  if ((data as { version: number }).version === 3) {
+    const old = oldReplay(data, target, progress)
+    const source = structuredClone(oldEncode(old))
+    w = old as unknown as World
+    w.source = source
+    for (const t of w.towns) {
+      t.polity.council = initialCouncil()
+      t.eco.nature = initNature(w, t)
+      upgradePeople(w, t)
+    }
+  } else {
+    const old = replay12(data, target, progress)
+    const source = structuredClone(encode12(old))
+    w = old as unknown as World
+    w.source = source
+  }
+  w.version = 5
+  w.trips = []
+  w.polls = []
   for (const t of w.towns) {
-    t.polity.council = initialCouncil()
-    t.eco.nature = initNature(w, t)
-    upgradePeople(w, t)
+    t.roadDeaths = 0
+    t.polity.pollAfter = 0
+    t.polity.pollLosses = 0
   }
   const begin = w.nextId
   recorder(w)(
     w.towns[0],
     '接续',
-    '世界进入 1.2 规则',
-    '旧历保留至本季，从这里初始化生态、居民铜币和地方议政。',
+    '世界进入 1.3 规则',
+    '旧历保留至本季。此后迁徙逐季行进，独立须经公投。',
     true,
   )
   flush(w, begin)
   return w
 }
-export function replay(data: unknown, target?: number, progress?: (n: number) => void): World {
+export function replay(
+  data: unknown,
+  target?: number,
+  progress?: (n: number) => void,
+  observe?: (world: World) => boolean | void,
+): World {
   const f = data as RecordFile
-  if ((data as { version: number })?.version === 3) return upgrade(data, target, progress)
-  check(f?.version === 4, '存档规则版本不兼容，请用生成它的 1.0 或阶段 1 游戏打开。')
+  if ([3, 4].includes((data as { version: number })?.version)) return upgrade(data, target, progress)
+  check(f?.version === 5, '存档规则版本不兼容，请用生成它的 1.0 或阶段 1 游戏打开。')
   check(typeof f.seed === 'string' && f.setup && Number.isInteger(f.tick) && f.tick >= 0 && f.tick <= maxTick)
   if (target === undefined) {
     check(
@@ -399,7 +440,7 @@ export function replay(data: unknown, target?: number, progress?: (n: number) =>
   }
   if (f.source !== undefined) {
     check(
-      f.source?.version === 3 &&
+      [3, 4].includes(f.source?.version) &&
         f.tick >= f.source.tick &&
         f.seed === f.source.seed &&
         JSON.stringify(f.setup) === JSON.stringify(f.source.setup) &&
@@ -414,7 +455,13 @@ export function replay(data: unknown, target?: number, progress?: (n: number) =>
     : create(f.seed, f.setup)
   let i = w.actions.length
   for (;;) {
-    while (f.actions[i]?.tick === w.tick) intervene(w, f.actions[i++])
+    // Read-only inspectors can finish early at an explicit rewind target.
+    // A full import always runs to completion and validates the digest.
+    if (observe?.(w) === false && target !== undefined) return w
+    while (f.actions[i]?.tick === w.tick) {
+      intervene(w, f.actions[i++])
+      if (observe?.(w) === false && target !== undefined) return w
+    }
     if (w.tick === end) break
     step(w)
     if (w.tick % 80 === 0) progress?.(Math.floor((w.tick / end) * 100))

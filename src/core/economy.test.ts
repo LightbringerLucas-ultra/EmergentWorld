@@ -32,7 +32,12 @@ describe('regional economy', () => {
     trade(w, silent)
     expect(buyer.eco.loan?.bank).toBe(7)
     expect(buyer.food).toBe(10)
-    expect(w.towns.reduce((n, t) => n + t.eco.cash, 0)).toBe(960)
+    expect(
+      w.towns.reduce(
+        (n, t) => n + t.eco.cash,
+        w.trips.reduce((s, r) => s + r.cash, 0),
+      ),
+    ).toBe(960)
   })
   it.each([true, false])('progresses without interventions, magic=%s', (magic) => {
     const w = create('AURORA-01', { ...defaults, magic })
@@ -47,7 +52,12 @@ describe('regional economy', () => {
     expect(phases).toEqual(new Set([0, 1, 2, 3, 4]))
     expect(w.towns.some((t) => t.machines > 1)).toBe(true)
     expect(w.towns.some((t) => t.eco.tech['灵能机'] !== undefined)).toBe(magic)
-    expect(w.towns.reduce((sum, t) => sum + t.eco.cash, 0)).toBe(960)
+    expect(
+      w.towns.reduce(
+        (sum, t) => sum + t.eco.cash,
+        w.trips.reduce((s, r) => s + r.cash, 0),
+      ),
+    ).toBe(960)
     const tech = w.history.filter((e) => e.kind === '科技')
     for (const t of w.towns.filter((t) => t.era === 4)) {
       const milestone = tech.find((e) => e.id === t.eco.tech['机械生命'])!
@@ -154,7 +164,12 @@ describe('regional economy', () => {
     for (let i = 0; i < 400; i++) step(w)
     expect(total()).toBeGreaterThan(count)
     expect(w.towns.reduce((n, t) => n + t.eco.assembled, 0)).toBeGreaterThan(assembled)
-    expect(w.towns.reduce((n, t) => n + t.eco.cash, 0)).toBe(960)
+    expect(
+      w.towns.reduce(
+        (n, t) => n + t.eco.cash,
+        w.trips.reduce((s, r) => s + r.cash, 0),
+      ),
+    ).toBe(960)
     for (const t of w.towns) checkEco(w, t)
     const designs = w.history.filter((x) => x.kind === '发明')
     expect(designs.length).toBeGreaterThan(0)
@@ -226,6 +241,11 @@ describe('regional economy', () => {
       expect(a.polity.unity).toBeLessThan(28)
       expect(a.eco.crisisId).toBeGreaterThan(0)
     }
-    expect(w.towns.reduce((n, t) => n + t.eco.cash, 0)).toBe(960)
+    expect(
+      w.towns.reduce(
+        (n, t) => n + t.eco.cash,
+        w.trips.reduce((s, r) => s + r.cash, 0),
+      ),
+    ).toBe(960)
   })
 })

@@ -1,4 +1,5 @@
 import { independenceAt, minimumTenure, unionName } from './names'
+import { electors, referendum } from './referendum'
 import type { Town, World, Emit } from './types'
 
 const members = (w: World, id: number) => w.towns.filter((t) => t.pop && t.polity.nation === id)
@@ -11,6 +12,8 @@ const names = (a: Town[]) => a.map((t) => t.name).join('、')
 function belong(w: World, t: Town, seat: Town, reason: string, loyalty: number) {
   const p = t.polity
   p.nation = seat.id
+  p.pollAfter = 0
+  p.pollLosses = 0
   p.aligned = w.tick
   p.loyalty = t === seat ? 100 : loyalty
   p.loyaltyNote = reason
@@ -184,16 +187,36 @@ function loyalty(w: World, t: Town, seat: Town, size: number) {
 }
 
 function secede(w: World, seat: Town, group: Town[], emit: Emit) {
-  const ready = group.filter((t) => t !== seat && w.tick - t.polity.aligned >= minimumTenure)
+  const ready = group.filter(
+    (t) =>
+      t !== seat &&
+      w.tick - t.polity.aligned >= minimumTenure &&
+      w.tick >= t.polity.pollAfter &&
+      t.people.alive.some((p) => p.age >= 64),
+  )
   const head = ready
     .filter((t) => t.polity.loyalty <= independenceAt)
     .sort((a, b) => a.polity.loyalty - b.polity.loyalty || civic(b) - civic(a))[0]
   if (!head) return
-  const rebels = ready.filter(
-    (t) =>
-      t === head ||
-      (t.polity.loyalty <= 58 && distance(t, head) <= 76 && distance(t, head) < distance(t, seat)),
-  )
+  // Vote before updating membership or frontier relationships. All cities see
+  // the same world, and every neighbour retains its own independent veto.
+  const voters = electors(w, seat)
+  const proposal = referendum(w, head, head, seat, emit, voters)
+  if (!proposal.passed) return
+  const ballots = [proposal.id],
+    rebels = [head]
+  for (const town of ready) {
+    if (
+      town === head ||
+      town.polity.loyalty > 58 ||
+      distance(town, head) > 76 ||
+      distance(town, head) >= distance(town, seat)
+    )
+      continue
+    const decision = referendum(w, town, head, seat, emit, voters, proposal.id)
+    ballots.push(decision.id)
+    if (decision.passed) rebels.push(town)
+  }
   const oldName = unionName(w, seat)
   const why =
     head.name +
@@ -201,7 +224,7 @@ function secede(w: World, seat: Town, group: Town[], emit: Emit) {
     head.polity.loyalty +
     '。' +
     head.polity.loyaltyNote +
-    (rebels.length > 1 ? '邻近自治城市共同脱离，推举' + head.name + '为首都。' : '本城选择独立。')
+    (rebels.length > 1 ? '各城公投分别通过，推举' + head.name + '为首都。' : '公投通过，本城独立。')
   for (const t of rebels) {
     belong(w, t, head, '脱离' + oldName + '，推举' + head.name + '为首都。', 72)
     t.polity.aidTrust = 0
@@ -214,6 +237,7 @@ function secede(w: World, seat: Town, group: Town[], emit: Emit) {
       }
   }
   const id = emit(head, '分裂', names(rebels) + '脱离' + oldName + '，成立' + unionName(w, head), why, true, [
+    ...ballots,
     head.polity.union,
     head.polity.anchor,
     head.polity.council.anchor,

@@ -122,7 +122,8 @@ describe('国家疆域', () => {
     for (let i = 0; i < 4000; i++) {
       step(w)
       if (w.tick % 40) continue
-      expect(w.towns.reduce((sum, t) => sum + t.eco.cash, 0)).toBe(960)
+      const enRoute = w.trips.reduce((sum, t) => sum + t.cash, 0)
+      expect(w.towns.reduce((sum, t) => sum + t.eco.cash, enRoute)).toBe(960)
       for (const t of w.towns) {
         const p = t.polity
         const seat = w.towns[p.nation]
@@ -135,6 +136,12 @@ describe('国家疆域', () => {
     }
     const events = w.history.map((e) => e.kind)
     expect(events).toEqual(expect.arrayContaining(['建国', '扩张', '分裂']))
+    expect(w.polls.some((p) => p.yes && p.no)).toBe(true)
+    for (const split of w.history.filter((e) => e.kind === '分裂')) {
+      expect(w.polls.some((p) => p.passed && p.town === split.town && split.parents.includes(p.id))).toBe(
+        true,
+      )
+    }
     expect(w.towns.length).toBeGreaterThan(4)
   }, 20000)
 })

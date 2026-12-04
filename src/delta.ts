@@ -58,7 +58,11 @@ type TownDelta = {
 }
 export type SeasonDelta = {
   start: ReturnType<typeof seasonStart>
-  fields: Omit<World, 'map' | 'actions' | 'towns' | 'history' | 'series' | 'events' | 'sources'>
+  fields: Omit<
+    World,
+    'map' | 'actions' | 'towns' | 'history' | 'series' | 'events' | 'sources' | 'polls' | 'source'
+  >
+  polls?: World['polls']
   history: World['history']
   series: World['series']
   events: World['events']
@@ -72,12 +76,15 @@ export type SeasonDelta = {
 // A clan remains in its founding town even if its members have moved away.
 export function packSeason(w: World, start: SeasonDelta['start']): SeasonDelta {
   if (w.tick !== start.tick + 1) throw new Error('只能传送相邻季节的变化')
-  const { map, actions, towns, history, series, events, sources, ...fields } = w
+  const { map, actions, towns, history, series, events, sources, source, polls, ...fields } = w
   const clans: People['clans'][] = towns.map(() => ({}))
   const touch = (key: number) => {
     const i = key % idStride
     clans[i][key] = towns[i].people.clans[key]
   }
+  // Departure can coincide with a birth or mastery. Include clans that
+  // changed even though their owners aren't in a town's roster this season.
+  for (const r of w.trips) for (const p of r.people) touch(p.clan)
   const updates = towns.map((t): TownDelta => {
     const { people, ...fields } = t
     const { alive, dead, clans: _, ...stats } = people
@@ -134,6 +141,7 @@ export function packSeason(w: World, start: SeasonDelta['start']): SeasonDelta {
     fields,
     towns: updates,
     clans,
+    polls: polls.at(-1)?.tick === w.tick ? polls : undefined,
     history: entries,
     series: series.slice(start.series),
     events: events.filter((e) => e.id >= start.nextId),
@@ -163,6 +171,7 @@ export function unpackSeason(prev: World, delta: SeasonDelta): World {
   function find(id: number) {
     if (!index) {
       index = new Map()
+      for (const trip of prev.trips) for (const p of trip.people) index.set(p.id, p)
       for (const t of prev.towns) for (const p of t.people.alive) index.set(p.id, p)
     }
     return index.get(id)
@@ -208,6 +217,7 @@ export function unpackSeason(prev: World, delta: SeasonDelta): World {
     ...prev,
     ...delta.fields,
     towns,
+    polls: delta.polls ?? prev.polls,
     history: append(prev.history, delta.history),
     series: append(prev.series, delta.series),
     events: append(prev.events, delta.events, delta.eventCount),

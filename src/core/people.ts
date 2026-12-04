@@ -463,6 +463,10 @@ function bury(w: World, t: Town, p: Person, cause: string) {
   // Amortized removal. IDs and clan numbers survive even after old names expire.
   if (pool.dead.length > w.setup.limit / 2) pool.dead.splice(0, w.setup.limit / 8)
 }
+export function buryTraveler(w: World, t: Town, p: Person, cause: string) {
+  bury(w, t, p, cause)
+  t.roadDeaths++
+}
 export function compatible(a: Person, b: Person) {
   return (
     a.sex !== b.sex &&
@@ -485,10 +489,14 @@ function eligible(w: World, p: Person) {
 }
 // The current village may have lost residents this season before its pop is
 // refreshed. Use the living roster here, and the committed counts elsewhere.
+export function localSpace(w: World, t: Town) {
+  const reserved = w.trips.reduce((n, r) => n + (r.to === t.id || r.from === t.id ? r.people.length : 0), 0)
+  return Math.max(0, w.setup.limit / 4 - t.people.alive.length - reserved)
+}
 export function space(w: World, t: Town) {
-  let available = w.setup.limit
+  let available = w.setup.limit - w.trips.reduce((n, r) => n + r.people.length, 0)
   for (const v of w.towns) if (v.id !== t.id) available -= v.pop
-  return Math.max(0, Math.min(w.setup.limit / 4, available) - t.people.alive.length)
+  return Math.max(0, Math.min(localSpace(w, t), available - t.people.alive.length))
 }
 function breed(w: World, t: Town, shortage: number, humans: number) {
   const a = t.people.alive,
@@ -501,7 +509,7 @@ function breed(w: World, t: Town, shortage: number, humans: number) {
   // With colonies, older towns could otherwise replace every loss locally
   // and monopolise the world's remaining places. At 96% of the world limit
   // slow birth accumulation in towns above 1.4 times an equal living share.
-  let occupied = n,
+  let occupied = n + w.trips.reduce((s, r) => s + r.people.length, 0),
     towns = 1
   for (const v of w.towns)
     if (v.id !== t.id && v.pop) {
@@ -510,7 +518,7 @@ function breed(w: World, t: Town, shortage: number, humans: number) {
     }
   const crowded = towns > 4 && occupied >= w.setup.limit * 0.96 && n * towns > w.setup.limit * 1.4
   pool.credit += crowded ? n * 2 : n * (n < cap * 0.9 ? 8 : 5) + 100
-  let slots = Math.min(cap - n, w.setup.limit - occupied, Math.floor(pool.credit / 1000))
+  let slots = Math.min(localSpace(w, t), w.setup.limit - occupied, Math.floor(pool.credit / 1000))
   pool.credit %= 1000
   if (slots <= 0) return
   const women: Person[] = [],

@@ -9,6 +9,8 @@ import { links, relations } from './diplomacy'
 import { layout, markerAt, atlasTowns, type Layer } from './markers'
 import { borders } from './borders'
 import { migrations, traces, traceAt, type Trace } from './migration'
+import { timing, itineraries, destination, tripColor, type Itinerary, type XY } from './travel'
+import { plot, pinAt, showPins } from './convoy'
 
 export type { Layer } from './markers'
 
@@ -17,12 +19,17 @@ export function mount(
   w: World,
   onSelect: (id: number) => void,
   onTile: (x: number, y: number) => void,
+  onTrip?: (id: number) => void,
 ) {
   let T = cellSize(w.map.width)
   const density = Math.min(2, devicePixelRatio || 1)
   let layer: Layer = 'terrain'
   let pointer: { x: number; y: number } | null = null
   let pinned: number | undefined
+  const clock = timing()
+  let active: number | null = null
+  let journeys: Itinerary[] = [],
+    pins: ReturnType<typeof plot> = []
   const regions = borders(),
     drawTowns = atlasTowns()
   let migration: Trace[] = [],
@@ -65,6 +72,34 @@ export function mount(
     cx = (w.map.width * T) / 2
     cy = (w.map.height * T) / 2
   }
+  function frame(points: XY[]) {
+    const xs = points.map((p) => p.x),
+      ys = points.map((p) => p.y)
+    const a = Math.min(...xs),
+      b = Math.max(...xs),
+      c = Math.min(...ys),
+      d = Math.max(...ys)
+    factor = 1
+    const step = zoomLevel() * T
+    factor = Math.max(
+      0.76,
+      Math.min(4.6, (width - 90) / (step * (b - a + 15)), Math.max(95, height - 190) / (step * (d - c + 15))),
+    )
+    cx = (T * (a + b + 1)) / 2
+    cy = (T * (c + d + 1)) / 2
+    constrain()
+  }
+  function track(id: number | null) {
+    if (active === id) return
+    active = id
+    if (id === null) return
+    layer = 'migration'
+    pointer = null
+    pinned = undefined
+    refresh()
+    const trip = journeys.find((t) => t.trip.id === id)
+    if (trip) frame(trip.points)
+  }
   function focus(id: number, moveId?: number) {
     const target = w.towns[id]
     if (!target) return
@@ -77,25 +112,7 @@ export function mount(
       refresh()
       const route = migration.find((m) => m.move.id === moveId)?.points
       if (route) {
-        const xs = route.map((p) => p.x),
-          ys = route.map((p) => p.y)
-        const a = Math.min(...xs),
-          b = Math.max(...xs),
-          c = Math.min(...ys),
-          d = Math.max(...ys)
-        factor = 1
-        const step = zoomLevel() * T
-        factor = Math.max(
-          0.76,
-          Math.min(
-            4.6,
-            (width - 90) / (step * (b - a + 15)),
-            Math.max(95, height - 190) / (step * (d - c + 15)),
-          ),
-        )
-        cx = (T * (a + b + 1)) / 2
-        cy = (T * (c + d + 1)) / 2
-        constrain()
+        frame(route)
         return
       }
       pinned = undefined
@@ -107,7 +124,18 @@ export function mount(
   }
   function refresh() {
     if (layer === 'diplomacy') alliances = links(w, selected)
-    if (layer === 'migration') migration = traces(w, selected, pinned)
+    if (layer === 'migration') {
+      const previous = journeys.find((t) => t.trip.id === active)
+      journeys = itineraries(w)
+      const current = journeys.find((t) => t.trip.id === active)
+      if (previous && !current) pinned = w.moves.find((m) => m.departure === active)?.id
+      if (previous && current && previous.trip.route.at(-1) !== current.trip.route.at(-1))
+        frame(current.points)
+      migration = traces(w, selected, pinned)
+    } else {
+      pins = []
+      journeys = []
+    }
   }
   function layers(mode: Layer) {
     if (layer === mode) return
@@ -160,6 +188,14 @@ export function mount(
     const pos = geo(x, y)
     return traceAt(migration, pos.x, pos.y, 8 / (T * zoomLevel()))
   }
+  function partyAt(x: number, y: number) {
+    if (layer !== 'migration') return
+    const candidate = pinAt(pins, { x, y })
+    if (candidate) return candidate.trip
+    if (markerAt(markers, x, y)) return
+    const p = geo(x, y)
+    return traceAt(journeys, p.x, p.y, 7 / (T * zoomLevel()))?.trip
+  }
   function tooltip(c: C, anchor: { x: number; y: number }, color: string, ...lines: string[]) {
     c.save()
     c.font = '600 13px "Microsoft YaHei", sans-serif'
@@ -208,6 +244,7 @@ export function mount(
     c.setTransform(density, 0, 0, density, 0, 0)
     if (layer === 'diplomacy') relations(c, alliances, point, t)
     const saved = layer === 'migration' ? migration.find((s) => s.move.id === pinned) : undefined
+    const engaged = journeys.find((t) => t.trip.id === active)?.trip
     markers = layout(
       w,
       point,
@@ -216,12 +253,17 @@ export function mount(
       height,
       layer,
       selected,
-      saved ? [saved.move.from, saved.move.to] : [],
+      saved ? [saved.move.from, saved.move.to] : engaged ? [engaged.from, engaged.to] : [],
     )
     const hover = pointer && !drag ? markerAt(markers, pointer.x, pointer.y) : undefined
-    const tracing = pointer && !drag && !hover ? lineAt(pointer.x, pointer.y) : undefined
+    const tracing =
+      pointer && !drag && !hover && !partyAt(pointer.x, pointer.y) ? lineAt(pointer.x, pointer.y) : undefined
     const detail = tracing ?? saved
-    if (layer === 'migration') migrations(c, migration, point, t, detail)
+    if (layer === 'migration') {
+      migrations(c, migration, point, t, detail, journeys.length ? 0.46 : 1)
+      const obstacles = markers.flatMap((m) => (m.label ? [m.body, m.label] : [m.body]))
+      pins = plot(c, clock(journeys, t), active, point, width, height, obstacles)
+    }
     if (selectedTile) {
       const { x, y } = point(...selectedTile)
       const d = Math.max(10, z * T)
@@ -233,7 +275,20 @@ export function mount(
       c.strokeRect(x - d / 2, y - d / 2, d, d)
     }
     drawTowns(c, markers, t)
-    if (hover && pointer && !drag) {
+    showPins(c, pins, t)
+    const party = pointer && !drag ? partyAt(pointer.x, pointer.y) : undefined
+    if (party && pointer) {
+      tooltip(
+        c,
+        pointer,
+        tripColor(party),
+        w.towns[party.from].name + ' → ' + destination(w, party),
+        party.mode + ' · ' + party.people.length + ' 人 · 粮 ' + party.food,
+        party.blocked
+          ? '返程受阻 · 点击追踪'
+          : '已行 ' + party.cursor + '/' + (party.route.length - 1) + ' 格 · 点击追踪',
+      )
+    } else if (hover && pointer && !drag) {
       const info = unionName(w, hover.t) + (hover.capital ? ' · 首都' : '')
       if (eco && hover.t.pop) tooltip(c, pointer, hover.hue, ...readout(hover.t))
       else tooltip(c, pointer, hover.hue, hover.t.name + ' · ' + hover.t.pop + ' 人', info)
@@ -241,7 +296,7 @@ export function mount(
       const { move } = detail
       const anchor = pointer && tracing ? pointer : { x: width / 2, y: height - 22 }
       const date = '第 ' + (1 + Math.floor(move.tick / 4)) + ' 年 ' + ['春', '夏', '秋', '冬'][move.tick % 4]
-      const text = date + ' · ' + move.count + ' 人' + (move.found ? '建村' : '迁居')
+      const text = date + ' · ' + move.count + ' 人' + (move.returned ? '返回' : move.found ? '建村' : '迁居')
       const body = w.towns[move.from].name + ' → ' + w.towns[move.to].name
       tooltip(
         c,
@@ -340,7 +395,11 @@ export function mount(
       } else {
         pointer = e.pointerType === 'touch' ? null : { x: e.offsetX, y: e.offsetY }
         canvas.style.cursor =
-          markerAt(markers, e.offsetX, e.offsetY) || lineAt(e.offsetX, e.offsetY) ? 'pointer' : 'grab'
+          markerAt(markers, e.offsetX, e.offsetY) ||
+          lineAt(e.offsetX, e.offsetY) ||
+          partyAt(e.offsetX, e.offsetY)
+            ? 'pointer'
+            : 'grab'
       }
     },
     options,
@@ -368,6 +427,11 @@ export function mount(
       pointer = null
       canvas.style.cursor = 'grab'
       if (click) {
+        const trip = partyAt(e.offsetX, e.offsetY)
+        if (trip && onTrip) {
+          onTrip(trip.id)
+          return
+        }
         const town = markerAt(markers, e.offsetX, e.offsetY)
         if (town) {
           pinned = undefined
@@ -403,6 +467,7 @@ export function mount(
     },
     layers,
     focus,
+    track,
     zoom,
     reset,
     destroy() {
