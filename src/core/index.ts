@@ -2,6 +2,7 @@ import { initOrbit, orbit, orbitPower, offworld } from './orbit'
 import { initWild, wild, wildPower, rezone } from './wild'
 import { initSociety, social, socialPower } from './social'
 import { initIndustry, industry, industryPower, planShifts, buildBeat } from './industry'
+import { housingBeat, planHousing } from './housing'
 import { replay as replay13 } from '../v13'
 import { encode as encode13 } from '../v13/rules'
 import { initNature, ecoPower } from './ecology'
@@ -14,12 +15,18 @@ import { succession } from './nations'
 import { replay as replay12 } from '../v12'
 import { encode as encode12 } from '../v12/rules'
 import { migrate, travel, supplyTrip, advanceParties } from './migration'
+import { planLines, advanceLines } from './productionLines'
+import { fieldBeat } from './fieldCampaign'
+import { callWatch } from './streetSiege'
 import { advanceEnvoys } from './diplomacy'
 import { encounter } from './encounter'
 import { hash } from './random'
 import { continent, siteAt } from './continent'
+import { planStreetExits } from './streetExits'
 import { newFlow } from './flow'
 import { advanceCargo } from './freight'
+import { carryOverTraffic } from './traffic'
+import { advanceCarriers } from './extraction'
 import { initEco, produce, trade, develop, gift, collect, deliver } from './economy'
 import { initPeople, labor, live, influence, processBatches } from './people'
 import { initPolity, found, politics } from './polity'
@@ -131,10 +138,19 @@ export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
   if (opts.progressive || opts.living || opts.flow) w.setup.progressive = w.progressive = true
   if (opts.living || opts.flow) w.setup.living = w.living = true
   check(opts.individual === undefined || typeof opts.individual === 'boolean')
+  check(opts.community === undefined || typeof opts.community === 'boolean')
+  check(opts.transitions === undefined || typeof opts.transitions === 'boolean')
+  check(opts.traffic === undefined || typeof opts.traffic === 'boolean')
+  check(opts.personal === undefined || typeof opts.personal === 'boolean')
   if (opts.flow) {
     w.setup.flow = true
     w.flow = newFlow()
-    if (opts.individual) w.setup.individual = w.flow.individual = true
+    const transitions = opts.transitions || opts.community
+    if (opts.individual || opts.personal || opts.traffic || transitions) w.setup.individual = w.flow.individual = true
+    if (opts.personal || opts.traffic || transitions) w.setup.personal = w.flow.personal = true
+    if (opts.traffic || transitions) w.setup.traffic = w.flow.traffic = true
+    if (transitions) w.setup.transitions = w.flow.transitions = true
+    if (opts.community) w.setup.community = w.flow.community = true
   }
   if (opts.drive !== undefined) {
     check(opts.drive === '光帆' || (magic && opts.drive === '灵航'), '星港路线与魔法规则冲突')
@@ -206,20 +222,29 @@ function openSeason(w: World) {
   w.tick++
   if (w.living) {
     beginLife(w)
-    w.landUse = []
+    w.landUse = w.flow?.traffic ? carryOverTraffic(w) : []
     terraform(w, emit)
   }
   wild(w, emit)
+  if (w.flow?.personal) planHousing(w)
+  if (w.flow?.transitions) planLines(w)
   const food = w.towns.map((t) => t.food)
   for (const t of w.towns) produce(w, t, labor(w, t), emit)
   return { begin, food }
+}
+// Towns settle in rotated order. The worker uses the same schedule when it
+// transmits only the local rosters that could have changed on this beat.
+export function settlementPhase(w: World, townIndex: number) {
+  const count = w.towns.length
+  const offset = count > 4 ? w.tick % count : 0
+  return 16 + Math.floor((((townIndex + count - offset) % count) * 5) / count)
 }
 function settleTowns(w: World, begin: number, food: number[], emit: Emit, phase?: number) {
   const offset = w.towns.length > 4 ? w.tick % w.towns.length : 0
   for (let i = 0; i < w.towns.length; i++) {
     // Preserve the existing rotated town order while spreading settlements over time.
-    if (phase !== undefined && phase !== 16 + Math.floor((i * 5) / w.towns.length)) continue
     const t = w.towns[(i + offset) % w.towns.length]
+    if (phase !== undefined && phase !== settlementPhase(w, t.id)) continue
     const pop = t.pop
     const balance = t.food - t.need
     const shortage = Math.max(0, -balance),
@@ -303,13 +328,17 @@ function toPhase(w: World, target: number) {
       advanceParties(w, emit, p)
       advanceEnvoys(w, p)
     }
+    if (f.transitions) fieldBeat(w, p, emit)
     advanceCargo(w, emit)
+    if (f.personal) advanceCarriers(w, p)
     if (p === 8) collect(w)
     if (p === 12) {
       deliver(w, emit)
       trade(w, emit)
     }
     if (f.individual) buildBeat(w, p, emit)
+    if (f.personal) housingBeat(w, p, emit)
+    if (f.transitions) advanceLines(w, p, emit)
     if (p >= 16 && p <= 20) settleTowns(w, begin, food, emit, p)
     if (p === 22) institutions(w, emit)
     if (p === 24) {
@@ -327,8 +356,11 @@ function toPhase(w: World, target: number) {
 function planSeason(w: World) {
   const f = w.flow!
   delete f.plan
+  // Clone the dense, regular person/clan tables directly. General structured
+  // cloning each nested resident costs more than the season in large worlds.
   const fork = structuredClone({
     ...w,
+    towns: w.towns.map(t => ({ ...t, people: { ...t.people, alive: [], clans: {} } })),
     map: undefined,
     source: undefined,
     history: [],
@@ -336,6 +368,14 @@ function planSeason(w: World) {
     sources: {},
     actions: [],
   }) as unknown as World
+  for (const town of w.towns) {
+    const pool = fork.towns[town.id].people
+    pool.alive = town.people.alive.map(p => ({
+      ...p, traits: p.traits.slice(), journal: p.journal.slice(),
+      memories: p.memories.map(([tick, text]) => [tick, text]),
+    }))
+    for (const key in town.people.clans) pool.clans[key] = { ...town.people.clans[key] }
+  }
   fork.actions = w.actions // never appended by intra-season transitions
   fork.history = w.history.slice() // old log records are immutable
   fork.sources = { ...w.sources }
@@ -348,6 +388,22 @@ export function advancePhase(w: World, target: number) {
   check(f && Number.isInteger(target) && target >= 0 && target <= 24, '无效的季内时刻')
   if (f.phase === 24) {
     check(w.tick < maxTick, '已到达推演上限')
+    if (f.nextCommunity) {
+      f.community = true
+      delete f.nextCommunity
+    }
+    if (f.nextTransitions) {
+      f.transitions = true
+      delete f.nextTransitions
+    }
+    if (f.nextTraffic) {
+      f.traffic = true
+      delete f.nextTraffic
+    }
+    if (f.nextPersonal) {
+      f.personal = true
+      delete f.nextPersonal
+    }
     if (f.nextIndividual) {
       f.individual = true
       delete f.nextIndividual
@@ -355,6 +411,7 @@ export function advancePhase(w: World, target: number) {
     f.phase = 0
     f.opening = openSeason(w)
     if (f.individual) planShifts(w)
+    if (f.traffic) planStreetExits(w)
     if (target !== 24) planSeason(w)
   }
   check(target >= f.phase, '世界时间不能倒退')
@@ -376,6 +433,31 @@ export function intervene(w: World, action: Action) {
   const altered: [number, number][] = []
   let note = ''
   switch (power) {
+    case '启用城防与师徒采运':
+    case '启用战役与工艺转型':
+    case '启用排队与补运':
+    case '启用个人交货与建村':
+      if (power === '启用城防与师徒采运') check(!w.flow?.community && !w.flow?.nextCommunity, '已启用城防与师徒采运')
+      else if (power === '启用战役与工艺转型') check(!w.flow?.transitions && !w.flow?.nextTransitions, '已启用战役与工艺转型')
+      else if (power === '启用排队与补运') check(!w.flow?.traffic && !w.flow?.nextTraffic, '已启用排队与补运')
+      else check(!w.flow?.personal && !w.flow?.nextPersonal, '已启用个人交货与建村')
+      w.progressive = w.living = true
+      if (!w.flow) {
+        w.flow = newFlow()
+        beginLife(w)
+      }
+      w.flow.nextIndividual = w.flow.nextPersonal = true
+      if (power === '启用城防与师徒采运') {
+        w.flow.nextTraffic = w.flow.nextTransitions = w.flow.nextCommunity = true
+        note = '下一季起，本地居民应对入城来军，家庭学习新工艺，采回的药草与纤维在卸货后入库。'
+      } else if (power === '启用战役与工艺转型') {
+        w.flow.nextTraffic = w.flow.nextTransitions = true
+        note = '下一季起，新动员的队伍按世界刻行动，新工艺需经筹备、建设和实际生产。'
+      } else if (power === '启用排队与补运') {
+        w.flow.nextTraffic = true
+        note = '下一季起仓门依次卸货，工地可在当季再次领料。'
+      } else note = '下一季起居民分别交货，新成立的村庄逐栋建宅。'
+      break
     case '启用居民行动':
       check(!w.flow?.individual && !w.flow?.nextIndividual, '已经启用居民行动')
       w.progressive = w.living = true
@@ -410,6 +492,9 @@ export function intervene(w: World, action: Action) {
     case '通航':
       note = orbitPower(w, t, a)
       break
+    case '召集城防':
+      note = callWatch(w,t)
+      break
     case '结盟':
     case '解盟':
     case '争端':
@@ -428,6 +513,16 @@ export function intervene(w: World, action: Action) {
       a.target = action.target
       note = wildPower(w, t, a)
       break
+    case '暂缓收货':
+    case '恢复收货': {
+      check(w.flow?.community && t.pop > 0, '请选择已启用城防与师徒采运的本地聚落')
+      const closing = power === '暂缓收货'
+      check(closing !== !!t.eco.receivingPaused, closing ? '公仓已暂缓收货' : '公仓正常收货')
+      if (closing) t.eco.receivingPaused = true
+      else delete t.eco.receivingPaused
+      note = closing ? '公仓暂停卸货。货物由到门居民持有，保留到达顺序。' : '公仓恢复收货。门前居民依原队列逐人卸货。'
+      break
+    }
     case '阻路':
     case '修路':
       check(Number.isInteger(action.target), '需要指定街道格')

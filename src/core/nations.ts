@@ -65,12 +65,24 @@ export function attach(w: World, parent: Town, child: Town, emit: Emit) {
   remember(group, id)
 }
 
-export function changeFlag(w: World, win: Town, lose: Town, emit: Emit, settlement: number) {
+export function changeFlag(w: World, win: Town, lose: Town, emit: Emit, settlement: number, occupied = false) {
   const old = w.towns[lose.polity.nation],
     seat = w.towns[win.polity.nation]
-  if (old === seat || !seat.pop || (old === lose && members(w, old.id).length > 1)) return -1
-  const why =
-    '停战时对方累计' +
+  if (old === seat || !seat.pop) return -1
+  if (old === lose) {
+    const remaining = members(w, old.id).filter(t => t !== lose)
+    if (remaining.length && !occupied) return -1
+    if (remaining.length) {
+      const next = remaining.reduce((a,b) => civic(a) >= civic(b) ? a : b)
+      const reason = old.name + '城门易手，其余 ' + remaining.length + ' 城另以' + next.name + '为首都。'
+      for (const t of remaining) belong(w, t, next, reason, Math.max(50, t.polity.loyalty))
+      const moved = emit(next, '迁都', next.name + '接任首都', reason, true, [settlement, old.polity.union])
+      remember(remaining, moved)
+    }
+  }
+  const why = occupied
+    ? '野外交锋后队伍实际抵达城内并完成驻留。' + lose.name + '转归' + seat.name + '，居民家系、债务和产权保留。'
+    : '停战时对方累计' +
     (w.progressive && w.society.cases.some((c) => c.campaign && c.log === settlement) ? '战果' : '支持') +
     '至少高出四分之一，本城转归' +
     seat.name +

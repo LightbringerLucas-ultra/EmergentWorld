@@ -33,6 +33,8 @@ export type StreetState = {
 }
 export type { Layer } from './markers'
 
+import { productionSites } from './lineArt'
+import { findLine, sitePoint } from './lineSite'
 import { resourceScene } from './resourceScene'
 import { worldClock } from './worldClock'
 import { cast, episodes, workKey, type Episode } from '../episodes'
@@ -61,6 +63,7 @@ export function mount(
     processes = processScene()
   let operation: ProcessTarget | null = null
   cities.sync(w)
+  const plants = productionSites()
   const nature = natureScene(),
     earth = earthScene(),
     hearth = hearthScene((town, id) => cities.position(w.towns[town], { site: id }) ?? w.towns[town])
@@ -463,6 +466,17 @@ export function mount(
     lockedScene = false
     operation = null
     if (!target) return
+    if (target.kind === 'production') {
+      const line = findLine(w,target)
+      if (!line) return
+      pointer=null
+      pinned=undefined
+      following=undefined
+      if (local) publish(null)
+      operation=target
+      center(sitePoint(line,w.map.width), Math.min(width * 0.48, 160))
+      return
+    }
     const match = processes.center(
       w,
       target,
@@ -524,7 +538,7 @@ export function mount(
   }
   function camera() {
     if (w.flow?.individual && !document.hidden)
-      stream.frame(w, following !== undefined || lockedScene ? followBound : undefined)
+      stream.frame(w, !w.flow.personal && (following !== undefined || lockedScene) ? followBound : undefined)
     frameU = w.flow ? stream.position(w) : replayClock().progress
     frameTime = w.flow
       ? 1 + ((w.tick - 1) * 24 + frameU) * 0.65
@@ -549,7 +563,11 @@ export function mount(
       const match = destinationOf(replay)
       if (match) center(match.point)
     }
-    if (operation && !drag) {
+    if (operation?.kind === 'production' && !drag) {
+      const line = findLine(w,operation)
+      if (line && px>=18) center(sitePoint(line,w.map.width))
+      else operation=null
+    } else if (operation && !drag) {
       const match = processes.center(w, operation, frameTime)
       if (match && px >= 18) {
         operation = match.u.target
@@ -856,6 +874,7 @@ export function mount(
       unpaved,
       frameU,
     )
+    plants.draw(c,w,point,px,width,height,frameU,operation)
     travellers.draw(c, w, point, px, width, height, t, active, following)
     if (selectedTile && !local) {
       const { x, y } = point(...selectedTile)
@@ -959,6 +978,8 @@ export function mount(
     const walker = pointer && !drag && px >= 18 ? residents.near(pointer.x, pointer.y)[0] : undefined
     if (pointer && walker) {
       tooltip(c, pointer, '#ffdf90', walker.p.name + ' #' + walker.p.id, describe(walker.a), '点击跟随')
+    } else if (pointer && plants.hit(pointer.x,pointer.y)) {
+      tooltip(c,pointer,'#e4ca92',plants.hit(pointer.x,pointer.y)!.label,'点击查看工艺')
     } else if (pointer && live) {
       if (!lockedScene) tooltip(c, pointer, live.hue, live.title, w.flow ? '点击跟看' : '点击重看地图现场')
     } else if (pointer && mission) {
@@ -983,7 +1004,7 @@ export function mount(
         : target.parcel !== undefined
           ? '主街 · 地块 #' + target.parcel
           : 'site' in f
-            ? places(town)[f.site]?.[0]
+            ? f.court === undefined ? places(town)[f.site]?.[0] : (f.court + 1) + ' 号院 · ' + (town.housing?.lots.find((l) => l.plot === f.court)?.finished !== undefined ? '住宅' : '营帐与工地')
             : null
       if (label) tooltip(c, pointer, '#ffe4a5', label)
     } else if (party && pointer) {
@@ -1130,7 +1151,7 @@ export function mount(
           feedback?.episode?.(live.target)
           return
         }
-        const hit = processes.hit(at.x, at.y)
+        const hit = processes.hit(at.x, at.y) ?? plants.hit(at.x,at.y)
         if (hit && feedback?.process) feedback.process(hit.target)
         else onTile(p.x, p.y)
       } else if (k === '+' || k === '=') zoom(1)
@@ -1278,7 +1299,7 @@ export function mount(
           feedback?.episode?.(live.target)
           return
         }
-        const mission = processes.hit(e.offsetX, e.offsetY)
+        const mission = processes.hit(e.offsetX, e.offsetY) ?? plants.hit(e.offsetX,e.offsetY)
         if (mission && feedback?.process) {
           feedback.process(mission.target)
           return

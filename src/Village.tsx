@@ -1,3 +1,4 @@
+import { siteCarrier, siteTime } from './core/housingRuns'
 import { useEffect, useRef, useState, useMemo } from 'react'
 import { ArrowLeft, ChevronLeft, ChevronRight, X, User, Footprints, Leaf } from 'lucide-react'
 import { conditions } from './map/environment'
@@ -7,6 +8,7 @@ import { choices, jobs, type Career, type Person } from './core/people'
 import { places } from './map/grounds'
 import { avatar } from './map/resident'
 import { homeNumber } from './map/citizenMotion'
+import { houseCost, type HomeWorker } from './core/housing'
 import { units } from './map/processData'
 import type { mount, StreetState } from './map'
 import { type Focus } from './map/street'
@@ -51,6 +53,66 @@ export function Village({
   const { alive } = t.people
   const driver = alive.find((p) => p.id === driverId)
   const site = focus && 'site' in focus ? focus.site : -1
+  const court = focus && 'site' in focus ? focus.court : undefined
+  const house = court === undefined ? undefined : t.housing?.lots.find((l) => l.plot === court)
+  const crew = t.housing?.shift?.plot === court ? t.housing?.shift?.workers : undefined
+  const phase = w.flow?.phase ?? 24
+  const time = siteTime(w.tick, phase)
+  const liveSite = !!w.flow?.traffic
+  const fetching = crew?.some(a => {
+    const run = a.runs?.at(-1)
+    return !a.stopped && run?.request && run.end > time
+  })
+  const delivering = crew?.flatMap(a => {
+    if (a.runs) {
+      const load = siteCarrier(a)
+      return load ? [{ wood: load.wood, stone: load.stone }] : []
+    }
+    return !a.stopped && a.depart !== undefined && !a.unloaded ? [{ wood: a.wood, stone: a.stone }] : []
+  }) ?? []
+  const required = house ? ([['木材', 'wood'], ['石料', 'stone']] as const).map(([name, key]) => ({
+    name, missing: houseCost[key] - house[key], stock: t.eco.stock[name],
+    onRoad: delivering.reduce((total, a) => total + a[key], 0),
+  })).filter((g) => g.missing > 0) : []
+  const waitingFor = required.filter((g) => g.missing > g.onRoad).map((g) => g.name).join('、')
+  const shiftDelivered = crew?.every((a) => a.unloaded || a.stopped || (phase > 13 && a.depart === undefined))
+  function houseStatus() {
+    if (house?.finished !== undefined) return '已完工 · 可入住'
+    if (!crew?.length) return '临时营帐'
+    if (liveSite) {
+      if (required.some(g => g.onRoad)) return '材料运往工地'
+      if (fetching) return '返仓补领建材'
+      if (waitingFor) return '等待' + waitingFor
+      return crew.some(a => a.started !== undefined) ? '正在施工' : '材料齐备，准备施工'
+    }
+    if (shiftDelivered && waitingFor) return '等待' + waitingFor
+    if (required.some((g) => g.onRoad)) return '材料运往工地'
+    if (required.length) return crew.some((a) => phase >= a.ready) ? '等待' + waitingFor : '工人前往公仓'
+    if (phase > 19) return '本班收工'
+    return crew.some((a) => a.started !== undefined) ? '正在施工' : '材料齐备，准备施工'
+  }
+  function workerStatus(a: HomeWorker) {
+    if (a.stopped) return '已离班'
+    const run = a.runs?.at(-1)
+    if (run) {
+      const loaded = !!(run.wood || run.stone)
+      if (time < run.end) {
+        if (run.to === '公仓') return run.request ? run.from === '家' ? '从家支援补料' : '返仓补领建材' : '前往公仓'
+        if (run.to === '家') return '收工回家'
+        return loaded ? '运料途中' : '前往工地'
+      }
+      if (run.to === '家') return '已回家'
+      if (run.to === '公仓') return '在公仓等料'
+      if (house?.finished !== undefined) return '完工收工'
+      return a.started !== undefined ? '现场施工' : waitingFor ? '等待' + waitingFor : '现场备工'
+    }
+    if (house?.finished !== undefined) return '完工收工'
+    if (phase > 19) return '本班收工'
+    if (a.depart === undefined) return phase < a.ready ? '前往公仓' : phase > 13 ? '本班未领料' : '在公仓等料'
+    if (!a.unloaded) return a.wood || a.stone ? '运料途中' : '前往工地'
+    if (a.started !== undefined) return '现场施工'
+    return waitingFor ? '等待' + waitingFor : '现场备工'
+  }
   const chosenId = focus && 'person' in focus ? focus.person : undefined
   const chosen =
     chosenId === undefined
@@ -105,7 +167,7 @@ export function Village({
           世界
         </button>
         <b>
-          {t.name} · {eras[t.era]}
+          {t.name}{chosen && local.moving ? '名册' : ''} · {eras[t.era]}
         </b>
         <select
           aria-label="选择居民或地点"
@@ -121,7 +183,7 @@ export function Village({
           <optgroup label="地点">
             {state.map(([name], i) => (
               <option value={'b-' + i} key={i}>
-                {name}
+                {i === 6 && t.housing?.shift ? name + ' · 建屋工地' : name}
               </option>
             ))}
           </optgroup>
@@ -133,7 +195,7 @@ export function Village({
                   ? '#' +
                     p.id +
                     ' · ' +
-                    (city.shift?.people.includes(p.id)
+                    (t.housing?.shift?.workers.some((a) => a.person === p.id) ? '建屋' : city.shift?.people.includes(p.id)
                       ? '建造'
                       : (w.landUse?.find((a) => a.crew?.some((m) => m.person === p.id))?.kind ?? activity(p)))
                   : ' · ' + activity(p)}
@@ -208,7 +270,7 @@ export function Village({
                     </select>
                   )}
                   <div className="followRow">
-                    <span>跟随中 · {remote ? '在外' : '院落 ' + (homeNumber(chosen) + 1)}</span>
+                    <span>跟随中 · {remote ? '在外' : '家在 ' + (homeNumber(chosen) + 1) + ' 号院'}</span>
                     <button aria-expanded={more} onClick={() => details((v) => !v)}>
                       {more ? '简略' : '详情'}
                     </button>
@@ -230,6 +292,11 @@ export function Village({
                     </small>
                   )}
                   <small>最近经历 · {entry(chosen.memories.at(-1))}</small>
+                  {!remote && t.housing && (
+                    <button onClick={() => select({ site: 6, court: homeNumber(chosen) })}>
+                      查看 {homeNumber(chosen) + 1} 号院
+                    </button>
+                  )}
                   <div className="vrow">
                     <button onClick={() => inspect(chosen.id)}>
                       <User />
@@ -326,9 +393,38 @@ export function Village({
           )}
           {site >= 0 && parcel === undefined && (
             <>
-              <b>{state[site][0]}</b>
-              <div>{state[site][1]}</div>
-              <div>{state[site][2]}</div>
+              {site === 6 && t.housing ? (
+                house ? (
+                  <>
+                    <b>{house.plot + 1} 号院 · {houseStatus()}</b>
+                    <div>到场木材 {house.wood}/{houseCost.wood} · 石料 {house.stone}/{houseCost.stone}</div>
+                    {crew && required.map((g) => (
+                      <small key={g.name}>工地还缺{g.name} {g.missing} · 公仓 {g.stock} · 正运往工地 {g.onRoad}</small>
+                    ))}
+                    {!liveSite && shiftDelivered && waitingFor && <small>本班搬运已结束，剩余材料要等下一季再运。</small>}
+                    <div>已施工 {house.work}/{houseCost.work} 工</div>
+                    {crew?.map((a) => {
+                      const p = alive.find((person) => person.id === a.person)
+                      if (!p) return null
+                      return <button key={p.id} onClick={() => map.locate(p.id)}>跟随 {p.name} · {workerStatus(a)}</button>
+                    })}
+                    <small>住户 · {alive.filter((p) => homeNumber(p) === house.plot).map((p) => p.name).join('、') || '空置'}</small>
+                  </>
+                ) : (
+                  <>
+                    <b>居所 · 已建 {t.housing.lots.filter((l) => l.finished !== undefined).length}/{t.housing.lots.length} 院</b>
+                    {t.housing.lots.map((l) => <button key={l.plot} onClick={() => select({ site: 6, court: l.plot })}>
+                      {l.plot + 1} 号院 · {l.finished !== undefined ? '住宅' : t.housing?.shift?.plot === l.plot ? '工地' : '营帐'}
+                    </button>)}
+                  </>
+                )
+              ) : (
+                <>
+                  <b>{state[site][0]}</b>
+                  <div>{state[site][1]}</div>
+                  <div>{state[site][2]}</div>
+                </>
+              )}
               {eco && (site === 0 || site === 7 || site >= 9) && (
                 <button onClick={eco}>
                   <Leaf />

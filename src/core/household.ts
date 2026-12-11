@@ -22,6 +22,8 @@ export const reasons = [
   '工坊入股',
   '工坊计件',
   '股东分配',
+  '工艺计件',
+  '采运计件',
 ]
 export const pay: Record<Job, number> = { 采集: 3, 生产: 4, 研究: 3, 贸易: 5, 守护: 3 }
 export const dose = 3

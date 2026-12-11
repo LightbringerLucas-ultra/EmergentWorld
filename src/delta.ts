@@ -26,6 +26,7 @@ const columns = [
   'completed',
   'friend', 'creed','calling','vowed','sponsor','kept','progress','trauma','victimized',
 ] as const
+export { columns as residentNumbers }
 type Static =
   'name' | 'sex' | 'species' | 'mother' | 'father' | 'generation' | 'clan' | 'traits' | 'life' | 'tolerance'
 // A new resident field must be explicitly classified here before shipping.

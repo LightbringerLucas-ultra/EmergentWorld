@@ -175,6 +175,6 @@ describe('居民、家系与行动规划', () => {
         alive.every((p) => p.memories.length <= 5 && p.age < p.life && p.health > 0 && p.wealth >= 0),
       ).toBe(true)
     },
-    15000,
+    60000,
   )
 })

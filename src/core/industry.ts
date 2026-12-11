@@ -1,10 +1,12 @@
 import type { Action, Emit, Town, World } from './types'
+import { carrierBusy, orderTime } from './traffic'
 import { addStock } from './freight'
 import { fund, paid } from './lifeEvents'
 import { remember, type Person } from './people'
 import { transfer } from './household'
 import { hash } from './random'
-import { deployed } from './campaign'
+import { disabledSite, type WarSite } from './warSites'
+import { assignedResidents } from './assignments'
 
 export type Building = '住宅' | '工坊' | '道路' | '仓库'
 export type Site = {
@@ -81,6 +83,7 @@ export type Note = {
   end: number
 }
 export type City = {
+  warSites?: WarSite[]
   shift?: Shift
   project?: Project
   projects?: Project[]
@@ -360,7 +363,7 @@ function construct(w: World, t: Town, c: City, emit: Emit) {
     if (p.title === '主街') c.status = p.title + '停工 · ' + text
   }
   p.pause = ''
-  const absent = deployed(w, t.id)
+  const absent = assignedResidents(w, t.id)
   const worker =
     t.people.alive.find((r) => r.id === p.builder && adult(r) && !absent.has(r.id)) ?? builder(t, absent)
   p.builder = worker?.id ?? 0
@@ -498,9 +501,14 @@ export function planShifts(w: World) {
     const p = c.project
     if (!p || w.tick <= p.id) continue
     p.pause = ''
-    const absent = deployed(w, t.id)
+    const absent = assignedResidents(w, t.id)
+    for (const a of t.housing?.shift?.workers ?? []) absent.add(a.person)
     for (const x of w.landUse ?? []) {
-      if (x.town !== t.id || x.tick !== w.tick) continue
+      if (x.town !== t.id) continue
+      if (x.tick !== w.tick) {
+        if (w.flow?.traffic) for (const m of x.crew ?? []) if (carrierBusy(m,orderTime(w,x,0))) absent.add(m.person)
+        continue
+      }
       if (x.person !== undefined) absent.add(x.person)
       for (const m of x.crew ?? []) absent.add(m.person)
     }
@@ -824,10 +832,21 @@ function distribute(w: World, t: Town, c: City, amount: number) {
     )
 }
 function receive(w: World, t: Town, c: City, o: Order) {
+  if (disabledSite(c, '仓库') || disabledSite(c, '道路')) {
+    o.status = '滞留'
+    if (++o.wait >= 6) giveBack(w, t, c, o)
+    return
+  }
   if (c.block >= o.cell && c.block <= o.cell + 2) {
     o.cell = Math.max(o.cell, c.block - 1)
     o.status = '滞留'
     if (++o.wait >= 6) giveBack(w, t, c, o)
+    return
+  }
+  if (t.eco.receivingPaused && o.cell + 2 >= c.road[c.road.length - 1]) {
+    o.cell = c.road[c.road.length - 1]
+    o.status = '滞留'
+    c.status = '货车在公仓外候卸'
     return
   }
   o.status = '在途'
@@ -846,6 +865,10 @@ function receive(w: World, t: Town, c: City, o: Order) {
 }
 function order(w: World, t: Town, c: City) {
   const f = c.firm!
+  if (disabledSite(c, '工坊') || disabledSite(c, '仓库') || disabledSite(c, '道路')) {
+    c.status = '战损停工，等待实际修复'
+    return
+  }
   if (c.block >= 0) {
     c.status = '街道中断，新单暂停'
     return
@@ -871,7 +894,10 @@ function order(w: World, t: Town, c: City) {
   const input = c.stock ? 0 : 2
   if (input) {
     const all = t.people.alive
-    const away = w.progressive ? deployed(w, t.id) : undefined
+    const away = w.progressive ? assignedResidents(w, t.id) : undefined
+    if (w.flow?.traffic) {
+      for (const a of t.housing?.shift?.workers ?? []) if (!a.stopped) away?.add(a.person)
+    }
     let employee: Person | undefined
     for (let i = 0; i < all.length; i++) {
       const p = all[(i + f.batches) % all.length]
@@ -944,7 +970,7 @@ function cityTurn(w: World, t: Town, c: City, emit: Emit) {
     if (!c.road.length) return
   }
   if (c.block >= 0 && w.tick - c.broken >= 28 && t.eco.stock.石料 >= 2 && t.people.bank >= 4) {
-    const b = builder(t, w.progressive ? deployed(w, t.id) : undefined)
+    const b = builder(t, w.progressive ? assignedResidents(w, t.id) : undefined)
     if (b) {
       t.eco.stock.石料 -= 2
       transfer(w, t, null, b, 4, 13)
@@ -961,7 +987,7 @@ function cityTurn(w: World, t: Town, c: City, emit: Emit) {
   }
   if (c.block < 0 && t.pop) {
     if (!w.progressive) housing(w, t, c)
-    if (!c.firm) incorporate(w, t, c, emit)
+    if (!c.firm && !disabledSite(c, '工坊')) incorporate(w, t, c, emit)
   }
   const f = c.firm
   if (!f) {

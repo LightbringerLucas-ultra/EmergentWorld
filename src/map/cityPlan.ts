@@ -2,7 +2,7 @@ import type { Town, World } from '../core/types'
 import type { XY } from './travel'
 import { rng } from './draw'
 import type { Building } from '../core/industry'
-import { courtyards } from './homes'
+import { apronScale, courtyards } from './homes'
 
 // Geometry is in continent tiles relative to the town, centered at (0,0).
 export const cityRadius = (t: Town) => (t.pop < 140 ? 5.5 : t.pop < 360 ? 6.25 : t.pop < 1100 ? 7.4 : 8.85)
@@ -134,6 +134,7 @@ function streets(w: World, t: Town) {
   const north = [0, 2, 4, 3, 1]
   north.slice(1).forEach((j, i) => link(hubs[j], hubs[north[i]], 0.14))
   const homes = w.flow?.individual ? courtyards(w.seed, t.name) : []
+  const yardScale = apronScale(w,t)
   for (const a of homes) {
     lots.push({ ...a, site: 6, hx: 0.32, hy: 0.3 })
     const door = pos(a.x, a.y + 0.49)
@@ -147,6 +148,8 @@ function streets(w: World, t: Town) {
   // Extra gardens and residential courtyards. Only the 63 surveyed plots own a parcel ID.
   function vacant(a: XY, space: number) {
     if (homes.some((b) => Math.abs(a.x - b.x) < 0.55 + space && Math.abs(a.y - b.y - 0.55) < 0.3 + space))
+      return false
+    if (yardScale>1 && homes.some(b=>Math.abs(a.x-b.x)<.54*yardScale+space && a.y>b.y+.3-space && a.y<b.y+.4+.45*yardScale+space))
       return false
     return !lots.some((r) => Math.abs(r.x - a.x) < r.hx + space && Math.abs(r.y - a.y) < r.hy + space)
   }
@@ -264,7 +267,19 @@ function grid(plan: ReturnType<typeof streets>, d: number, block: number) {
   }
   allowed.fill(0)
   for (const i of open) allowed[i] = 1
+  // Resource access points, warehouse doors and queue lanes recur across
+  // carriers. The street grid is immutable for the lifetime of this plan.
+  const nearestByPoint = new Map<string, number>()
   function nearest(p: XY) {
+    const key = p.x + ',' + p.y
+    const previous = nearestByPoint.get(key)
+    if (previous !== undefined) return previous
+    const best = findNearest(p)
+    if (nearestByPoint.size >= 4096) nearestByPoint.clear()
+    nearestByPoint.set(key, best)
+    return best
+  }
+  function findNearest(p: XY) {
     const n = near(p)
     let best = open[0],
       score = Infinity
@@ -314,6 +329,6 @@ export function cityPlan(w: World, t: Town) {
   let g = grid(plan, spacing(t), block)
   // Floods shrink traversable space. Subdivide as needed; never discard a resident.
   while (g.open.length < t.people.alive.length * 1.15 + 4) g = grid(plan, g.d * 0.83, block)
-  return { ...plan, ...g }
+  return { ...plan, ...g, apronScale: apronScale(w,t) }
 }
 export type Plan = ReturnType<typeof cityPlan>

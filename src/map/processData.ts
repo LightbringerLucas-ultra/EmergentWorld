@@ -1,13 +1,17 @@
 import { travelPhase, walkingCursor, envoyPosition } from './travelMotion'
 import type { World } from '../core/types'
 import type { Person } from '../core/people'
+import type { Campaign } from '../core/campaign'
+import { fieldClock, fieldStep } from '../core/fieldCampaign'
+import { fieldPose } from './fieldPose'
 import { parcelPos } from './cityPlan'
 import { colors } from './draw'
 import { location, atStep, type XY } from './travel'
 
-export type ProcessTarget = { kind: 'army' | 'envoy' | 'construction'; id: number; town: number }
+export type ProcessTarget = { kind: 'army' | 'envoy' | 'construction' | 'production'; id: number; town: number }
 export type Unit = {
   target: ProcessTarget
+  campaign?: Campaign
   hue: string
   title: string
   info: string
@@ -41,11 +45,18 @@ export function units(w: World): Unit[] {
       if (!roster.size) continue
       const members = t.people.alive.filter((p) => roster.has(p.id))
       if (!members.length) continue
-      const phase = a.phase === '重建' ? '返乡' : a.phase
-      const goal =
-        a.phase === '重建' ? (side ? points.length - 1 : 0) : Math.floor((points.length - 2) / 2) + side
+      const field = a.field
+      const phase = field?.stage ?? (a.phase === '重建' ? '返乡' : a.phase)
+      const home = side ? points.length - 1 : 0
+      let goal = a.phase === '重建' ? home : Math.floor((points.length - 2) / 2) + side
+      if (field) {
+        if (['撤回', '解散', '已归', '整队'].includes(phase)) goal = home
+        else if (field.lead >= 0 && (phase === '向城行进' || phase === '城内争夺')) goal = field.lead === 0 ? points.length-1 : 0
+        else goal = field.battle
+      }
       rows.push({
         target: { kind: 'army', id: dispute.id, town: t.id },
+        campaign: field ? a : undefined,
         hue: colors[dispute.sides[side].nation] ?? colors[t.id],
         battle: {
           round: a.round,
@@ -55,12 +66,13 @@ export function units(w: World): Unit[] {
             a.phase === '交锋' ||
             (a.phase === '重建' && a.round > 0 && a.sides[1].cursor - a.sides[0].cursor === 1),
           face: {
-            x: points[a.sides[1 - side].cursor].x - points[army.cursor].x,
-            y: points[a.sides[1 - side].cursor].y - points[army.cursor].y,
+            x: atStep(points,a.sides[1 - side].cursor).x - atStep(points,army.cursor).x,
+            y: atStep(points,a.sides[1 - side].cursor).y - atStep(points,army.cursor).y,
           },
           attack: (a.round - 1) % 2 === side,
         },
-        title: t.name + '军 · ' + phase,
+        title: t.name + '军 · ' + (field && field.lead >= 0 && (phase === '向城行进' || phase === '城内争夺')
+          ? w.towns[dispute.sides[1-field.lead].town].name + ' · ' : '') + (field?.street && phase==='城内争夺' ? (side===field.lead?'来军':'守军')+' · '+field.street.stage + (field.site?' · '+field.site.kind+' #'+field.site.tile:'') : phase),
         info:
           members.length +
           ' 人 · 士气 ' +
@@ -134,7 +146,7 @@ export function travelClock() {
         const id = key(row.target),
           prior = seed === w.seed ? legs.get(id) : undefined
         const end = row.step,
-          tile = row.points[end]
+          tile = atStep(row.points,end)
         if (
           prior &&
           prior.tick === w.tick &&
@@ -158,6 +170,12 @@ export function travelClock() {
       seed = w.seed
     }
     return (row: Unit) => {
+      if (row.campaign?.field) {
+        const step = fieldStep(row.campaign,row.side as 0|1,fieldClock(w,travelPhase(w,time)))
+        const people = row.members.map((_,i) => fieldPose(w,row,i,time))
+        const center = people.reduce((sum,p) => ({x:sum.x+p.x, y:sum.y+p.y}), {x:0,y:0})
+        return { step, q: { x:center.x/people.length, y:center.y/people.length }, moving:people.some(p=>p.moving), people }
+      }
       if (w.flow?.individual && row.target.kind === 'envoy') {
         const envoy = w.society.missions!.find((m) => m.id === row.target.id)!
         const phase = travelPhase(w, time)

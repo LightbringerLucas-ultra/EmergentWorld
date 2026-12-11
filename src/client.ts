@@ -4,14 +4,14 @@ import type { Payment } from './core/lifeEvents'
 import type { Career } from './core/people'
 import type { Preview, Command, Reply } from './protocol'
 import type { World } from './core'
-import { unpackSeason } from './delta'
+import { worldFromReply } from './worldFromReply'
 import type { Poll } from './core/referendum'
-import { recipe } from './core/rules'
+import { recipe, maxTick } from './core/rules'
 
 let worker = new Engine()
 let seq = 0
 let latest: World
-const waiting = new Map<number, { resolve: (w: World) => void; reject: (e: Error) => void }>()
+const waiting = new Map<number, { resolve: (w: Reply) => void; reject: (e: Error) => void }>()
 let failed = false
 function bind() {
   worker.onerror = worker.onmessageerror = () => {
@@ -28,41 +28,10 @@ function bind() {
     }
     waiting.delete(data.id)
     if (data.type === 'error') job.reject(new Error(data.message))
-    else if (
-      data.type === 'ballots' ||
-      data.type === 'life' ||
-      data.type === 'career' ||
-      data.type === 'payments'
-    )
-      job.reject(new Error('模拟线程返回了非世界数据'))
-    else {
-      try {
-        latest =
-          data.type === 'world'
-            ? data.world
-            : data.type === 'beat'
-              ? {
-                  ...latest,
-                  ...(data.trips
-                    ? {
-                        trips: data.trips,
-                        society: data.missions
-                          ? { ...latest.society, missions: data.missions }
-                          : latest.society,
-                      }
-                    : {}),
-                  flow: { ...latest.flow!, phase: data.phase, shipments: data.shipments },
-                }
-              : data.type === 'season'
-                ? unpackSeason(latest, data.delta)
-                : { ...latest, ...data.state }
-        job.resolve(latest)
-      } catch (err) {
-        job.reject(err instanceof Error ? err : new Error('无法读取季节数据'))
-      }
-    }
+    else job.resolve(data)
   }
 }
+
 bind()
 
 // Build a candidate on its own thread. Cancellation or validation failure
@@ -74,7 +43,7 @@ export function replaceTimeline(
   ready: () => Promise<void>,
 ) {
   return new Promise<World>((resolve, reject) => {
-    if (waiting.size) return reject(new Error('模拟正在进行，请稍后再试'))
+    if (commands) return reject(new Error('模拟正在进行，请稍后再试'))
     const candidate = new Engine()
     let settled = false
     const clean = () => {
@@ -117,6 +86,9 @@ export function replaceTimeline(
         await ready()
         if (settled) return
         clean()
+        clearForecast()
+        for (const job of waiting.values()) job.reject(new Error('时间线已切换'))
+        waiting.clear()
         worker.onmessage = worker.onerror = worker.onmessageerror = null
         worker.terminate()
         worker = candidate
@@ -190,11 +162,95 @@ export function previewLife(w: World, person: number, signal: AbortSignal, progr
 export function previewCareer(w: World, person: number, signal: AbortSignal, progress: (n: number) => void) {
   return reconstruct({ type: 'career', data: recipe(w), person }, signal, progress) as Promise<Career>
 }
-export function run(command: Command) {
-  return new Promise<World>((resolve, reject) => {
+function request(command: Command, displayed?: World) {
+  return new Promise<Reply>((resolve, reject) => {
     if (failed) return reject(new Error('模拟线程不可用，请刷新页面'))
     const id = ++seq
     waiting.set(id, { resolve, reject })
-    worker.postMessage({ id, command, seasonDelta: true })
+    try {
+      worker.postMessage({ id, command, seasonDelta: true, displayed })
+    } catch (err) {
+      waiting.delete(id)
+      reject(err)
+    }
   })
+}
+
+type Prediction = { data: Reply } | { error: unknown }
+const forecast: Promise<Prediction>[] = []
+let windowSize = 0, inFlight = 0, generation = 0, commands = 0, restoreDisplayed = false, pauseEpoch = 0
+let order = Promise.resolve()
+
+function clearForecast() {
+  generation++
+  inFlight = 0
+  forecast.length = 0
+  restoreDisplayed = false
+}
+
+// This is a read-ahead cursor, like the decode cursor of a video. Only run()
+// commits a result. The UI, saves and branches always use the displayed world.
+function prepareNext() {
+  if (commands || failed || restoreDisplayed || forecast.length >= windowSize) return
+  const f = latest?.flow
+  if (!f?.personal || latest.towns.reduce((n,t) => n+t.pop,0) < 1000) return
+  const available = maxTick * 24 - ((latest.tick - 1) * 24 + f.phase)
+  const epoch = generation
+  // Keep the worker busy between animation frames. FIFO on a single worker
+  // preserves order; never enqueue beyond the end of the world.
+  while (inFlight < 3 && forecast.length < Math.min(windowSize, available)) {
+    inFlight++
+    const result = request({ type: 'pulse' }).then(
+      (data): Prediction => ({ data }),
+      (error): Prediction => ({ error }),
+    )
+    forecast.push(result)
+    void result.then(value => {
+      if (epoch !== generation) return
+      inFlight--
+      if ('data' in value) prepareNext()
+    })
+  }
+}
+
+export function aheadForPlayback(rate: number) {
+  if (rate === 0 && windowSize) pauseEpoch++
+  windowSize = rate >= 8 ? 24 : rate > 0 ? 2 : 0
+  prepareNext()
+}
+
+export function run(command: Command): Promise<World> {
+  commands++
+  const issued = pauseEpoch
+  const task = order.then(async () => {
+    const prepared = command.type === 'pulse' && !restoreDisplayed ? forecast.shift() : undefined
+    let response: Reply
+    if (prepared) {
+      const prediction = await prepared
+      if ('error' in prediction) {
+        clearForecast()
+        restoreDisplayed = true
+        throw prediction.error
+      }
+      response = prediction.data
+    } else {
+      // Commands entering the worker are FIFO. Even an in-flight prediction
+      // runs before this reset; it cannot overwrite the player's intervention.
+      const displayed = forecast.length || restoreDisplayed ? latest : undefined
+      clearForecast()
+      response = await request(command, displayed)
+    }
+    if (command.type === 'pulse' && pauseEpoch !== issued) {
+      // Pausing while the next computation is in flight keeps the
+      // currently displayed beat, including its exact stock and queue.
+      clearForecast()
+      restoreDisplayed = true
+      return latest
+    }
+    latest = worldFromReply(latest, response)
+    return latest
+  })
+  const finished = () => { commands--; prepareNext() }
+  order = task.then(finished, finished)
+  return task
 }

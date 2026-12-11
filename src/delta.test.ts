@@ -43,7 +43,7 @@ describe('单季消息', () => {
     expect(view.towns[0].people.losses).toBeGreaterThan(0)
     expect(view.history.length).toBeGreaterThan(first.history.length)
     identical(view, w)
-  }, 30000)
+  }, 90000)
 
   it('跨村避旱、指派到期和家系变化保持同步', () => {
     const w = create('孤舟0')

@@ -1,5 +1,7 @@
 import { it, expect, vi } from 'vitest'
-import { create, advancePhase, step } from '../core'
+import { readFileSync } from 'node:fs'
+import { create, advancePhase, replay, step } from '../core'
+import { episodes } from '../episodes'
 import { defaults } from '../core/rules'
 import { withdraw, stockAt } from '../core/resources'
 import { natureScene } from './natureScene'
@@ -14,6 +16,22 @@ import type { C } from './draw'
 const world = () => create('AURORA-01', { ...defaults, flow: true })
 vi.mock('./resident', () => ({ personSprite: () => {} }))
 const c = new Proxy({} as C, { get: () => () => {} })
+
+it('云汀采矿现场分列运回、到门和卸毕，仓门等候者不计入已卸人数', () => {
+  const fixture = new URL('../../scenarios/2.8/01-云汀窄路让行与仓门排队-736.json', import.meta.url)
+  const w = replay(JSON.parse(readFileSync(fixture, 'utf8')))
+  const scene = natureScene()
+  const order = w.landUse!.find(a => a.town === 0 && a.kind === '采矿')!
+  const report = () => episodes(w).find(e => e.kind === '作业' && e.data.id === order.id)!.detail
+  advancePhase(w, 12)
+  expect(scene.phase(w, order.id, 12)).toBe('已卸 0/4 人')
+  expect(report()).toBe('运回途中 3 人，卸货中 1 人。')
+  advancePhase(w, 13)
+  expect(scene.phase(w, order.id, 13)).toBe('已卸 1/4 人')
+  expect(report()).toBe('运回途中 1 人，仓门等候 2 人，已卸 1 人。')
+  advancePhase(w, 14)
+  expect(report()).toBe('运回途中 1 人，仓门等候 1 人，卸货中 1 人，已卸 1 人。')
+})
 
 it('第0刻起代表离城。第8刻才有货。第12刻交付且重新显示城内居民', () => {
   const w = world(),

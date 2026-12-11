@@ -287,7 +287,7 @@ export function grow(w: World, t: Town, labor: Labor) {
   wildlife(t, labor.采集, season, defer)
   const keep = f.conserved ? Math.ceil(e.forestMax / 2) : 0
   f.wood = Math.min(Math.max(0, e.trees - keep), Math.ceil(labor.采集 / 3), 120 - e.stock.木材)
-  if (defer) return // These are limits for planGather; collection occurs at phase 8.
+  if (defer) return // planGather reserves quotas. Actual collection debits the site at pickup.
   e.trees -= f.wood
   e.stock.木材 += f.wood
 }

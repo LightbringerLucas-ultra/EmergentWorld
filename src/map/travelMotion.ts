@@ -69,7 +69,7 @@ export function tripOffset(w: World, t: Trip, p: Person, seat: XY & { size: numb
       .filter((r) => r.to < 0 && !r.blocked && r.survey !== undefined && r.survey < w.tick)
     const name = names[w.towns.length + earlier.length]
     if (!name) return seat
-    city = { ...w.towns[t.from], name, pop: t.people.length }
+    city = { ...w.towns[t.from], name, founded: w.tick, pop: t.people.length }
   }
   const h = homeAt(w, city, p)
   const size = Math.min(0.018, spacing(city) * 0.055) * 100 * (p.age < 64 ? 0.78 : 1)

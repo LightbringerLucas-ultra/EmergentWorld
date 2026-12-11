@@ -34,6 +34,24 @@ export function fish(c: C, x: number, y: number) {
   r('#183c57', 5, -1, 1, 2)
   p('#3683b0', 1, 1, -2, 3, 0, 4)
 }
+export function plantBundle(c: C, x: number, y: number, herb: boolean) {
+  const {r, p} = pen(c, x, y)
+  if (herb) {
+    p('#794f36', -8,-3,-6,5,6,5,9,-3)
+    r('#cab16e', -8,-3,16,3)
+    for (const d of [-4,0,4]) {
+      p('#396c41', d,0,d-3,-9,d+1,-8,d+3,-2)
+      r('#c487bc',d-2,-10+d%3,4,3)
+      r('#f9d1d8',d-2,-10+d%3,2,1)
+    }
+  } else {
+    for (const d of [-5,-2,1,4]) {
+      p('#92703f', d-4,4,d-1,-9,d+4,-10,d+1,4)
+      p('#dbcb80', d-3,3,d,-9,d+2,-9,d,3)
+    }
+    r('#71533a', -7,-2,13,3); r('#c78a55', -6,-2,10,1)
+  }
+}
 export function box(c: C, x: number, y: number, hue: string) {
   const { r } = pen(c, x, y)
   r(ink, -10, -7, 20, 15)
@@ -66,6 +84,8 @@ function icon(c: C, kind: Kind, hue: string) {
     }
     o('#f9cb97', 0, 4, 4, 6)
     r('#673632', -2, 7, 4, 2)
+  } else if (kind === '采药' || kind === '割麻') {
+    plantBundle(c, 0, 1, kind === '采药')
   } else if (kind === '海贸') {
     p('#e5ad55', -11, 3, 10, 3, 5, 8, -6, 8)
     p('#fff0bd', -7, 1, 1, -11, 2, 1)
@@ -97,6 +117,8 @@ export function cargo(c: C, kind: Kind, hue: string, n: number) {
   } else if (kind === '采矿') {
     stone(c, -4, -1)
     if (n >= 2) stone(c, 4, -5)
+  } else if (kind === '采药' || kind === '割麻') {
+    plantBundle(c, 0, -1, kind === '采药')
   } else {
     box(c, 0, -1, hue)
     if (kind === '捕鱼') fish(c, 0, -7)

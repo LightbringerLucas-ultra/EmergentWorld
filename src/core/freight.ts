@@ -187,6 +187,7 @@ export function advanceCargo(w: World, emit: Emit) {
   if (!f || !f.phase) return
   for (let i = f.depot.length - 1; i >= 0; i--) {
     const d = f.depot[i]
+    if (w.towns[d.town].eco.receivingPaused) continue
     d.quantity = store(w.towns[d.town], d.good, d.quantity)
     if (!d.quantity) f.depot.splice(i, 1)
   }
@@ -205,6 +206,11 @@ export function advanceCargo(w: World, emit: Emit) {
     else {
       s.cursor = target
       if (target !== s.route.length - 1) {
+        i++
+        continue
+      }
+      if (buyer.eco.receivingPaused) {
+        s.reason = '抵达目的地，公仓暂缓收货。货物及托管款保留。'
         i++
         continue
       }

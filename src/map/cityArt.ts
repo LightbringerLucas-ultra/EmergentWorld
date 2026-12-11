@@ -1,4 +1,6 @@
 import type { Town } from '../core/types'
+import { brokenSite } from './fieldArt'
+import type { WarSite } from '../core/warSites'
 import { details, detailStrength } from './cityCostume'
 import { worksite, layCourses } from './worksite'
 import { builtFraction } from './buildRoute'
@@ -289,7 +291,7 @@ export function pitchCamp(c: C, t: Town, g: Plan, stage: number) {
   c.restore()
 }
 
-export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false, camp = false) {
+export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false, camp = false, damage?: WarSite[]) {
   const { R, terrain, paths, lots, paved } = g
   const density = hi ? 100 : 28
   const side = Math.ceil(R * density)
@@ -410,9 +412,24 @@ export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false, camp = f
     .sort((a, b) => Number(b.kind === '道路') - Number(a.kind === '道路') || a.y - b.y)
   for (const s of order) {
     if (camp && campLot(s)) continue
+    if (t.housing && campLot(s)) {
+      // Pioneer workshops and market stalls begin as outdoor activity areas.
+      if (s.site < 5) {
+        c.save()
+        c.translate(Math.round(s.x * 100), Math.round(s.y * 100))
+        const { r, p } = pen(c)
+        crate(c, -8, 6)
+        r('#715344', 5, -12, 2, 20)
+        p(colors[t.polity.nation >= 0 ? t.polity.nation : t.id], 7, -12, 17, -10, 7, -5)
+        c.restore()
+      }
+      continue
+    }
     c.save()
     c.translate(Math.round(100 * s.x), Math.round(100 * s.y))
-    lotArt(c, t, s, s.parcel === undefined || !g.homes.length ? q : rng(t.name + s.parcel))
+    const scar = s.parcel === undefined ? undefined : damage?.find(site => site.tile === s.parcel && site.kind === s.kind && site.damage > 0)
+    if (!scar?.ruined) lotArt(c, t, s, s.parcel === undefined || !g.homes.length ? q : rng(t.name + s.parcel))
+    if (scar) brokenSite(c, !!scar.ruined, scar.kind === '道路', scar.damage / scar.max)
     c.restore()
   }
   return c.canvas

@@ -92,3 +92,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.hh-school { margin: 0 0 .7rem; padding: .45rem .7rem; border-left: 2px solid var(--mint, #70ddbd); }
+.hh-school summary { cursor: pointer; }
+.hh-school ol { padding-left: 1.3rem; }
+.hh-school li { margin: .3rem 0; }

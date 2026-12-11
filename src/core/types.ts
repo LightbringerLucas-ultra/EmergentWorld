@@ -25,6 +25,8 @@ export interface Move {
   reason?: string
 }
 export interface Town extends Base {
+  streetExits?: number[][]
+  housing?: import('./housing').Housing
   expedition: number
   origin: number
   founded: number
@@ -46,11 +48,17 @@ export type Job = '采集' | '生产' | '研究' | '贸易' | '守护'
 export type Labor = Record<Job, number> // effective worker counts
 export type Power =
   | '启用进程'
+  | '启用城防与师徒采运'
+  | '启用战役与工艺转型'
+  | '启用排队与补运'
+  | '启用个人交货与建村'
   | '启用居民行动'
   | '启用连续世界'
   | '启用现场'
   | '结盟'
   | '解盟'
+  | '暂缓收货'
+  | '恢复收货'
   | '阻路'
   | '修路'
   | '断源'
@@ -59,6 +67,7 @@ export type Power =
   | '连通'
   | '争端'
   | '接济'
+  | '召集城防'
   | '断交'
   | '和谈'
   | '磁暴'
@@ -98,6 +107,10 @@ export type Action = {
 }
 export type Setup = {
   individual?: boolean
+  community?: boolean
+  transitions?: boolean
+  traffic?: boolean
+  personal?: boolean
   flow?: boolean
   living?: boolean
   progressive?: boolean

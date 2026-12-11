@@ -232,6 +232,15 @@ main .settings-menu {
 .flow-panel [data-kind] {
   --tone: #78dcca;
 }
+.line-details dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .4rem .8rem;
+  margin: .7rem 0;
+}
+.line-details dt { color: #aec4c2; }
+.line-details dd { margin: 0; overflow-wrap: anywhere; }
+.flow-panel [data-kind='工艺'] { --tone: #dfbb76; }
 .flow-panel [data-kind='建筑'] {
   --tone: #efcb86;
 }

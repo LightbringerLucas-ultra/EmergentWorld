@@ -25,6 +25,7 @@ import {
 import {
   costLabel,
   discoveries,
+  productionEffect,
   goods,
   interest,
   known,
@@ -35,6 +36,8 @@ import {
 } from './core/economy'
 import { eras, type Town, type World } from './core/types'
 import './economy.css'
+import type { Action } from './core/types'
+import { SupplyGate } from './SupplyGate'
 
 const icons = [Wheat, Trees, Mountain, Leaf, Flower2, Pickaxe, Flame, Anvil, Gem, Zap, Cog, Cpu]
 const colors = [
@@ -225,7 +228,7 @@ function Ecology({ t }: { t: Town }) {
   )
 }
 
-export function EconomyPanel({ w, t }: { w: World; t: Town }) {
+export function EconomyPanel({ w, t, apply }: { w: World; t: Town; apply: (action: Action) => void }) {
   const [tab, setTab] = useState(0)
   const e = t.eco
   const items = ['粮食', ...goods] as const
@@ -281,6 +284,12 @@ export function EconomyPanel({ w, t }: { w: World; t: Town }) {
               )
             })}
           </div>
+          {w.flow?.community && (
+            <details>
+              <summary>{t.name}公仓 · {t.eco.receivingPaused ? '暂缓收货' : '正常收货'}</summary>
+              <SupplyGate world={w} town={t} apply={apply} />
+            </details>
+          )}
           <h3>村域生态</h3>
           <Ecology t={t} />
           <p>
@@ -322,7 +331,9 @@ export function EconomyPanel({ w, t }: { w: World; t: Town }) {
         <>
           <p>
             已掌握 {learnt.length} / {research.length} 项技术，本季本地研究增加 {e.gained}{' '}
-            点知识。按下方基础技术清单的顺序，每季解锁第一项满足全部条件的技术。研发需有余粮，知识和材料会被消耗。
+            点知识。{w.flow?.transitions
+              ? '满足条件的研究先投入知识和物资，试验后才能推广。新工艺还要在有合适自然条件的地块上建成设施并试作，具体班次可从地图上查看。'
+              : '按下方基础技术清单的顺序，每季解锁第一项满足全部条件的技术。研发需有余粮，知识和材料会被消耗。'}
           </p>
           <TechMap t={t} research={research} />
           {!w.setup.magic && <p>此世界已关闭灵术与灵能机路线。</p>}
@@ -366,7 +377,7 @@ export function EconomyPanel({ w, t }: { w: World; t: Town }) {
                     <b>{d.name}</b>
                     <span>{eras[d.era]}</span>
                   </div>
-                  <div>{d.effect}</div>
+                  <div>{(w.flow?.transitions && t.id!==16 && productionEffect[d.name]) || d.effect}</div>
                   <p>
                     前提　{d.requires.map((r) => r.replace('|', '或')).join(' + ') || '无'} · 至少 {d.people}{' '}
                     人

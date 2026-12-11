@@ -1,0 +1,118 @@
+{
+  "version": 6,
+  "seed": "橡林",
+  "tick": 19,
+  "phase": 2,
+  "setup": {
+    "limit": 1000,
+    "start": 100,
+    "climate": "温和",
+    "magic": true,
+    "faith": false,
+    "progressive": true,
+    "living": true,
+    "flow": true,
+    "individual": true,
+    "personal": true,
+    "traffic": true,
+    "transitions": true,
+    "community": true
+  },
+  "actions": [
+    {
+      "town": 0,
+      "power": "争端",
+      "target": 2,
+      "tick": 12
+    },
+    {
+      "town": 0,
+      "power": "断交",
+      "target": 2,
+      "tick": 12
+    }
+  ],
+  "check": [
+    195225751,
+    137
+  ],
+  "summary": [
+    {
+      "id": 0,
+      "x": 75,
+      "y": 98,
+      "founded": 0,
+      "nation": 0,
+      "pop": 30,
+      "food": 124,
+      "era": 1,
+      "machines": 0,
+      "system": "长老议会",
+      "cash": 208,
+      "loyalty": 100,
+      "departures": 0,
+      "arrivals": 0,
+      "water": 90,
+      "pollution": 0,
+      "bank": 15373
+    },
+    {
+      "id": 1,
+      "x": 187,
+      "y": 103,
+      "founded": 0,
+      "nation": 1,
+      "pop": 30,
+      "food": 163,
+      "era": 1,
+      "machines": 0,
+      "system": "长老议会",
+      "cash": 230,
+      "loyalty": 100,
+      "departures": 0,
+      "arrivals": 0,
+      "water": 100,
+      "pollution": 0,
+      "bank": 15364
+    },
+    {
+      "id": 2,
+      "x": 80,
+      "y": 157,
+      "founded": 0,
+      "nation": 2,
+      "pop": 29,
+      "food": 89,
+      "era": 1,
+      "machines": 0,
+      "system": "长老议会",
+      "cash": 208,
+      "loyalty": 100,
+      "departures": 0,
+      "arrivals": 0,
+      "water": 100,
+      "pollution": 0,
+      "bank": 15361
+    },
+    {
+      "id": 3,
+      "x": 178,
+      "y": 157,
+      "founded": 0,
+      "nation": 3,
+      "pop": 30,
+      "food": 197,
+      "era": 1,
+      "machines": 0,
+      "system": "长老议会",
+      "cash": 278,
+      "loyalty": 100,
+      "departures": 0,
+      "arrivals": 0,
+      "water": 100,
+      "pollution": 0,
+      "bank": 15318
+    }
+  ],
+  "digest": "d6e2dc4b"
+}

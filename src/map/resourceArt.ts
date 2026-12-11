@@ -1,7 +1,7 @@
 import { pen, type C, tree, rng } from './draw'
 import type { TileStock } from '../core/resources'
 
-const palette = { 林木: '#9bef92', 矿石: '#97dbf9', 煤炭: '#e5cbfe', 鱼群: '#85eed6' }
+const palette = { 林木: '#9bef92', 矿石: '#97dbf9', 煤炭: '#e5cbfe', 鱼群: '#85eed6', 地力:'#e8ca77', 药草:'#dfb6f3', 野麻:'#ede08c' }
 export const hue = (s: TileStock) => (s.after ? palette[s.kind] : '#ff9c73')
 export function level(s: TileStock, n: number) {
   if (!s.after || !s.max) return 0
@@ -158,13 +158,48 @@ function fish(c: C, s: TileStock) {
   }
 }
 
+function plants(c: C, s: TileStock) {
+  const herb = s.kind === '药草'
+  const visible = level(s, 12)
+  for (const {x, y, i} of sorted) {
+    if (i >= 12) continue
+    const {r, p, o} = pen(c, x, y)
+    o('#485b3d88', 1, 1, 6, 2)
+    if (i >= visible) {
+      r('#a69257', -2, -1, 4, 2)
+    } else if (herb) {
+      p('#326f4b', -5, -3, -7, -8, -3, -8, 0, -3, 3, -9, 6, -9, 4, -2, 0, 0)
+      r('#7caa63', -1, -9, 2, 9)
+      r('#ba81bd', -4, -12, 6, 4)
+      r('#edd4ef', -3, -12, 2, 2)
+      r('#f4df84', -1, -10, 2, 2)
+    } else {
+      for (let j = 0; j < 3; j++) {
+        r('#748e49', -3 + j*3, -10 - j, 2, 11 + j)
+        p('#9bb151', -3+j*3, -7, -7+j*3, -12, -4+j*3, -12, -2+j*3, -8)
+        r('#d6b975', -3+j*3, -14-j, 3, 4)
+      }
+    }
+  }
+}
+
 export function habitat(c: C, tile: number, stocks: TileStock[]) {
-  const land = stocks.filter((s) => s.kind !== '鱼群')
-  if (land.length) patch(c, tile, land[0].kind !== '林木')
-  const combined = land.filter((s) => s.kind !== '林木').length > 1
+  const land = stocks.filter((s) => s.kind !== '鱼群' && s.kind !== '地力')
+  if (land.length) patch(c, tile, land[0].kind === '矿石' || land[0].kind === '煤炭')
+  const combined = land.filter((s) => s.kind === '矿石' || s.kind === '煤炭').length > 1
   for (const stock of stocks) {
     if (stock.kind === '林木') forest(c, tile, stock)
     else if (stock.kind === '鱼群') fish(c, stock)
-    else deposit(c, stock, combined)
+    else if (stock.kind === '药草' || stock.kind === '野麻') plants(c, stock)
+    else if(stock.kind === '地力') {
+      const {r}=pen(c)
+      const rows=level(stock,6)
+      r('#65513a',-30,-19,60,39)
+      for(let i=0;i<6;i++) {
+        const y=-16+i*6
+        r(i<rows?'#af9259':'#796044',-27,y,54,3)
+        r(i<rows?'#d2b575':'#957655',-25,y,49,1)
+      }
+    } else deposit(c, stock, combined)
   }
 }

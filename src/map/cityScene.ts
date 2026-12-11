@@ -5,6 +5,8 @@ import type { XY } from './travel'
 import { cityPlan, cityRadius, cityZoom, squared, parcelPos, type Plan } from './cityPlan'
 import { crowd, type Crowd, type Body } from './cityPeople'
 import { actor, animateTown, townArt, dots, campStage, pitchCamp } from './cityArt'
+import { homesteads } from './homesteads'
+import { drawAlleys } from './alley'
 import { nextStop } from './nextStop'
 import { units } from './processData'
 
@@ -15,6 +17,7 @@ type CityState = {
   people: Crowd
   layout: string
   paint: string
+  warStamp?: string
   art?: HTMLCanvasElement
   camp?: boolean
   unpaved?: boolean
@@ -23,11 +26,13 @@ type CityState = {
   level: number
   driver?: number
   rev: number
+  roster: Town['people']['alive']
+  absent: Set<number>
 }
 type Visible = { hidden?: Set<number>; city: CityState; t: Town; origin: XY; px: number }
 type Target = NonNullable<Focus>
 function locate({ people, plan }: CityState, focus: Target) {
-  return 'person' in focus ? people.members.get(focus.person) : plan.hubs[focus.site]
+  return 'person' in focus ? people.members.get(focus.person) : focus.court === undefined ? plan.hubs[focus.site] : plan.homes[focus.court]
 }
 const unit = (d: number) => Math.min(0.018, d * 0.055)
 function ring(c: C, a: XY, rad: number, px: number, driver: boolean) {
@@ -68,6 +73,11 @@ function pick(v: Visible, p: XY, lotsOnly = false): Match | undefined {
   for (const r of plan.lots) {
     if (Math.abs(r.x - p.x) > r.hx || Math.abs(r.y - p.y) > r.hy) continue
     if (v.city.driver !== undefined && r.kind === '道路') return
+    if (v.t.housing && r.site === 6 && !r.kind) {
+      const court = plan.homes.findIndex((a) => a.x === r.x && a.y === r.y)
+      if (!v.t.housing.lots.some((l) => l.plot === court)) continue
+      return { town, focus: { site: 6, court } }
+    }
     return { town, focus: { site: r.site }, parcel: r.parcel }
   }
 }
@@ -95,7 +105,8 @@ export function cityScene() {
     }
     if (w !== world || at !== w.tick || actions !== w.actions.length) {
       world = w
-      away = new Set(units(w).flatMap((v) => v.members.map((p) => p.id)))
+      const nextAway = new Set(units(w).flatMap((v) => v.members.map((p) => p.id)))
+      if (nextAway.size !== away.size || [...nextAway].some(id => !away.has(id))) away = nextAway
       at = w.tick
       actions = w.actions.length
       revision++
@@ -124,6 +135,8 @@ export function cityScene() {
       b?.project?.sites.map((s) => s.tile + s.type).join(':'),
       w.progressive,
       w.flow?.individual,
+      w.flow?.personal,
+      !!t.housing,
     ].join('/')
     const paint = [
       t.era,
@@ -136,14 +149,18 @@ export function cityScene() {
       const plan = cityPlan(w, t)
       const people = crowd(plan)
       people.refresh(t, s?.people.members, s?.driver, away)
-      s = { layout, paint, plan, people, level: 0, high: false, driver: s?.driver, rev: revision }
+      s = { layout, paint, plan, people, level: 0, high: false, driver: s?.driver, rev: revision, roster: t.people.alive, absent: away }
       cities.set(t.id, s)
     } else {
       if (s.paint !== paint) {
         s.art = undefined
         s.paint = paint
       }
-      s.people.refresh(t, undefined, undefined, away)
+      if (!w.flow?.personal || s.driver !== undefined || s.roster !== t.people.alive || s.absent !== away) {
+        s.people.refresh(t, undefined, undefined, away)
+        s.roster = t.people.alive
+        s.absent = away
+      }
       s.rev = revision
       s.level = 0
     }
@@ -195,13 +212,16 @@ export function cityScene() {
         far = px < 25
       const own = !!w.flow?.individual && controlled === undefined
       const changed = !own && people.update(now, controlled, time === 0, !far)
-      const stage = w.flow?.individual ? campStage(t.founded, w.tick, phase) : 1
+      const stage = w.flow?.individual && !t.housing ? campStage(t.founded, w.tick, phase) : 1
       const camp = stage < 1
-      if (!city.art || city.high !== high || city.unpaved !== unpaved || city.camp !== camp) {
+      const damaged = w.industry?.cities[t.id]?.warSites
+      const warStamp = damaged?.map(s => s.tile + '/' + s.damage + '/' + !!s.ruined).join(',')
+      if (!city.art || city.high !== high || city.unpaved !== unpaved || city.camp !== camp || city.warStamp !== warStamp) {
+        city.warStamp = warStamp
         city.camp = camp
         city.unpaved = unpaved
         city.high = high
-        city.art = townArt(t, plan, high, unpaved, camp)
+        city.art = townArt(t, plan, high, unpaved, camp, damaged)
       }
       c.save()
       c.translate(origin.x, origin.y)
@@ -212,6 +232,8 @@ export function cityScene() {
       c.drawImage(city.art, -R, -R, 2 * R, 2 * R)
       c.imageSmoothingEnabled = false
       if (camp) pitchCamp(c, t, plan, stage)
+      if (t.housing) homesteads(c, t, plan)
+      if (!far && t.streetExits) drawAlleys(c, plan, t)
       if (!far)
         animateTown(
           c,

@@ -8,14 +8,7 @@ export function darken(color: string, amount: number) {
 }
 
 export type C = CanvasRenderingContext2D
-export function rng(s: string) {
-  let z = 17
-  for (const c of s) z = Math.imul(z, 31) + c.charCodeAt(0)
-  return () => {
-    z = (Math.imul(1664525, z) + 1013904223) >>> 0
-    return z / 4294967296
-  }
-}
+export { layoutRandom as rng } from '../core/layoutRandom'
 
 export function surface(width: number, height: number) {
   const el = document.createElement('canvas')

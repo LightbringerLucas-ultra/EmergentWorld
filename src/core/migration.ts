@@ -1,6 +1,8 @@
 import { baggage, fund, paid } from './lifeEvents'
+import { registerPlots } from './housing'
+import { addStock } from './freight'
 import { legCursor, type TravelLeg } from './travelLeg'
-import { deployed } from './campaign'
+import { assignedResidents } from './assignments'
 import { waystation } from './landUse'
 import { withdraw } from './resources'
 import { siteAt } from './continent'
@@ -14,6 +16,7 @@ import { maxTowns, type Emit, type Town, type World } from './types'
 
 type Site = ReturnType<typeof siteAt>
 export type Trip = {
+  kit?: { wood: number; stone: number }
   leg?: TravelLeg
   seats?: number[]
   survey?: number
@@ -245,7 +248,7 @@ function volunteers(
 ) {
   const kin = to && new Set(to.people.alive.map((p) => p.id))
   const ranked: Choice[] = []
-  const absent = w.progressive ? deployed(w) : undefined
+  const absent = w.progressive ? assignedResidents(w) : undefined
   for (const group of groups) {
     if (group.length > room) continue
     let count = 0,
@@ -361,6 +364,13 @@ function depart(w: World, src: Town, site: Site, chosen: Choice, building: boole
   const trip = journey(w, src, site)
   if (!trip || (trip.water && fleet(src) < n)) return
   const boats = trip.water ? ships(src, n) : 0
+  const kit = building && w.flow?.personal
+    ? { wood: Math.min(src.eco.stock.木材, 3), stone: Math.min(src.eco.stock.石料, 1) }
+    : undefined
+  if (kit) {
+    src.eco.stock.木材 -= kit.wood
+    src.eco.stock.石料 -= kit.stone
+  }
   const tag = building ? '开拓' : !to!.pop ? '复居' : short(src) && src.drought ? '避旱' : '移居'
   const bank = Math.floor((src.people.bank * n) / src.pop)
   const cash = Math.floor((src.eco.cash * n) / src.pop)
@@ -385,7 +395,8 @@ function depart(w: World, src: Town, site: Site, chosen: Choice, building: boole
     `路线 ${trip.route.length - 1} 格，成本 ${trip.cost}。` +
     (boats ? `海路 ${trip.water} 格，造船 ${boats} 艘，消耗木材 ${boats * 4}、纤维 ${boats * 2}。` : '') +
     `${chosen.lead.name} #${chosen.lead.id} 勇敢 ${chosen.lead.traits[4]}，家庭意愿 ${chosen.score} 分。` +
-    `同行 ${n} 人，民生公账 ${bank} 铜币，公库 ${cash} 金币，口粮 ${food}。`
+    `同行 ${n} 人，民生公账 ${bank} 铜币，公库 ${cash} 金币，口粮 ${food}。` +
+    (kit ? `随行建材：木材 ${kit.wood}、石料 ${kit.stone}。` : '')
   const skills: Trip['skills'] = {}
   if (building)
     for (const k of ['耕作', '文字']) {
@@ -419,6 +430,7 @@ function depart(w: World, src: Town, site: Site, chosen: Choice, building: boole
     ...Object.values(skills),
   ])
   w.trips.push({
+    ...(kit ? { kit } : {}),
     ...(w.progressive ? { notes: [{ tick: w.tick, text: '启程 · ' + reason }] } : {}),
     id,
     from: src.id,
@@ -498,6 +510,12 @@ function arrival(w: World, r: Trip, emit: Emit) {
   to.eco.cash += r.cash
   if (w.living) baggage(w, to, fund(w.towns[r.from], '旅团', r.id), r.bank, r.cash, false, '旅团交存')
   to.food += r.food
+  if (r.kit) {
+    addStock(w, to, '木材', r.kit.wood)
+    addStock(w, to, '石料', r.kit.stone)
+  }
+  if (building && w.flow?.personal) to.housing = { lots: [] }
+  if (to.housing) registerPlots(to)
   if (building) to.settlers = n
   if (r.tag === '避旱' && !r.returning) to.polity.refugees += n
   resettle(to)

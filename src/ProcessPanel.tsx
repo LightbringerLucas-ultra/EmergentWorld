@@ -5,6 +5,7 @@ import {
   Hammer,
   Flag,
   FlaskConical,
+  Factory,
   Landmark,
   Orbit,
   ChevronRight,
@@ -22,6 +23,7 @@ import { colors } from './palette'
 import { allied, checkMission } from './core/campaign'
 import { canDispute } from './core/social'
 import { stamp, type Flow, type Kind } from './flows'
+import { LineDetails } from './LineDetails'
 import './process.css'
 
 const icons = {
@@ -30,6 +32,7 @@ const icons = {
   建筑: Hammer,
   迁徙: Footprints,
   研究: FlaskConical,
+  工艺: Factory,
   政事: Landmark,
   星际: Orbit,
   疫病: HeartPulse,
@@ -50,6 +53,11 @@ type Props = {
   history: (id?: number) => void
   follow: (id: number) => void
   flowMode?: boolean
+  family?: (id: number) => void
+  communityMode?: boolean
+  transitionsMode?: boolean
+  trafficMode?: boolean
+  personalMode?: boolean
   liveMode?: boolean
   enable: () => void
 }
@@ -102,7 +110,7 @@ function Diplomacy({ w, apply, busy, town }: Props) {
     </div>
   )
 }
-function Fight({ item: f, w, busy, apply }: Props & { item: Flow }) {
+function Fight({ item: f, w, busy, apply, follow }: Props & { item: Flow }) {
   const c = w.society.cases.find((c) => c.id === f.id)!
   const g = c.campaign
   const active = ['交涉', '战事'].includes(c.stage)
@@ -128,6 +136,33 @@ function Fight({ item: f, w, busy, apply }: Props & { item: Flow }) {
           })}
         </div>
       )}
+      {g?.field?.street && <details>
+        <summary>{w.towns[g.field.street.town].name} · {g.field.street.stage}</summary>
+        <p>现场来军 {g.field.street.contact?.attack.length??0} 人 · 接战守军 {g.field.street.contact?.defend.length??0} 人 · 已召后备 {g.field.street.reserve} 人 · 拨粮 {g.field.street.meals} 份</p>
+        {g.field.street.closed===undefined && g.field.street.reserveAlarm===undefined && <button disabled={busy} onClick={()=>apply({power:'召集城防',town:g.field!.street!.town})}>召集城防</button>}
+        {g.field.street.actors.filter(a=>a.role==='避难'||a.role==='后备').map(a=>{
+          const p=w.towns[g.field!.street!.town].people.alive.find(v=>v.id===a.id)
+          return p && <button key={a.id} onClick={()=>follow(a.id)}>{a.role} · {p.name} #{p.id}</button>
+        })}
+        {g.field.street.strikes.slice(-6).map(h=><p key={h.clock}>第 {Math.floor((h.clock-1)/24)+1} 季 · {(h.clock-1)%24+1} 刻，#{h.ids.join('、#')} 抵达 #{h.tile} 地块，建筑受损。</p>)}
+      </details>}
+      {g?.field && <details>
+        <summary>交战地与参战居民</summary>
+        <p>会合地块 #{g.route[g.field.battle]}{g.field.site && ' · ' + w.towns[g.field.site.town].name + g.field.site.kind + ' #' + g.field.site.tile}。</p>
+        {g.field.site && <p>{(() => {
+          const target = g.field.site!
+          const current = w.industry.cities[target.town]?.warSites?.find(s=>s.tile === target.tile)
+          return '建筑当前损伤 ' + (current?.damage ?? 0) + '/' + target.max + (current?.ruined ? ' · 已停用' : '')
+        })()}</p>}
+        {g.sides.map((unit,i) => {
+          const t = w.towns[c.sides[i].town]
+          if (!unit.ids.length) return null
+          return <div className="participants" key={t.id}>{unit.ids.map(id => {
+            const p = t.people.alive.find(p=>p.id===id)
+            return p && <button key={id} onClick={()=>follow(id)}>跟随{p.name} #{id}</button>
+          })}</div>
+        })}
+      </details>}
       {c.flag >= 0 && <p className="alertFlow">停战易帜 · {w.history.find((e) => e.id === c.flag)?.text}</p>}
       {active && !c.peace && (
         <div className="flow-actions">
@@ -198,6 +233,7 @@ function Detail(props: Props & { item: Flow }) {
           </div>
         )}
       </div>
+      {f.kind === '工艺' && f.map && <LineDetails world={w} target={f.map} follow={props.follow} family={props.family} />}
       {f.kind === '战事' && <Fight {...props} />}
       {f.trip != null &&
         w.trips
@@ -313,14 +349,14 @@ export function ProcessPanel(props: Props) {
               </button>
             </div>
           )}
-          {((props.flowMode && !w.flow?.individual && !w.flow?.nextIndividual) ||
+          {((props.communityMode && !w.flow?.community && !w.flow?.nextCommunity) || (props.transitionsMode && !w.flow?.transitions && !w.flow?.nextTransitions) || (props.trafficMode && !w.flow?.traffic && !w.flow?.nextTraffic) || (props.personalMode && !w.flow?.personal && !w.flow?.nextPersonal) || (props.flowMode && !w.flow?.individual && !w.flow?.nextIndividual) ||
             !w.progressive ||
             (props.liveMode && !w.living)) && (
             <details>
               <summary>此世界沿用旧规则</summary>
-              <p>可先自动保存，再从本季启用新规则。旧进度可在存档中读取。</p>
+              <p>启用前会自动保存，旧进度可在存档中读取。</p>
               <button disabled={busy} onClick={props.enable}>
-                {props.flowMode
+                {props.communityMode ? '保存并启用城防与师徒采运' : props.transitionsMode ? '保存并启用战役与工艺转型' : props.trafficMode ? '保存并启用排队与补运' : props.personalMode && w.flow?.individual ? '保存并启用个人交货与建村' : props.flowMode
                   ? w.flow
                     ? '保存并启用居民行动'
                     : '保存并启用连续世界'

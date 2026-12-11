@@ -41,7 +41,7 @@ export type Command =
         | 'vote'
     }
 // Older clients can omit the capability and keep receiving full updates.
-export type Request = { id: number; command: Command | Preview; seasonDelta?: boolean }
+export type Request = { id: number; command: Command | Preview; seasonDelta?: boolean; displayed?: World }
 export type Reply = { id: number } & (
   | {
       type: 'beat'
@@ -50,6 +50,7 @@ export type Reply = { id: number } & (
       phase: number
       shipments: NonNullable<World['flow']>['shipments']
     }
+  | { type: 'residentBeat'; state: import('./residentBeat').ResidentBeat; edits?: import('./residentBeat').RosterEdit[][]; incrementalClans?: boolean }
   | { type: 'progress'; percent: number }
   | { type: 'world'; world: World }
   | { type: 'update'; state: Omit<World, 'map'> }

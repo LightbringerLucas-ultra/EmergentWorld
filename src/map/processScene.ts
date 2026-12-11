@@ -5,6 +5,10 @@ import { type C, pen } from './draw'
 import { crest, formation, memberSpot } from './unitArt'
 import { travelPhase, envoySize } from './travelMotion'
 import { roundClock, scoreLine, sparks } from './roundArt'
+import { fieldPose, type FieldPose } from './fieldPose'
+import { fieldActor, fieldStandard } from './fieldArt'
+import { parcelPos } from './cityPlan'
+import { colors } from './draw'
 
 type Box = XY & { w: number; h: number }
 type Project = (x: number, y: number) => XY
@@ -70,7 +74,7 @@ function place(
 function drawPath(c: C, u: Unit, project: Project, step: number, site: XY, active: boolean) {
   const route = u.points
   const forward = u.target.kind === 'envoy' ? u.phase !== '返程' : (u.side === 0) !== (u.phase === '返乡')
-  const dir = forward ? 1 : -1
+  const dir = u.campaign ? Math.sign(u.goal-step) || 1 : forward ? 1 : -1
   // Only the remaining return route is known. Never draw a fictitious trail
   // starting at the opposite town when a campaign was cut short.
   const home = forward ? 0 : route.length - 1
@@ -95,7 +99,7 @@ function drawPath(c: C, u: Unit, project: Project, step: number, site: XY, activ
   c.save()
   c.lineJoin = c.lineCap = 'round'
   c.globalAlpha = active ? 1 : 0.75
-  if (u.phase !== '返乡' && u.phase !== '返程')
+  if (!u.campaign && u.phase !== '返乡' && u.phase !== '返程')
     trace(active ? home : step - dir * Math.min(3, Math.abs(step - home)), false)
   if (u.phase !== '交锋') trace(active ? u.goal : step + dir * Math.min(3, Math.abs(step - u.goal)), true)
   // Arrow on the next full edge, never across a bend or beyond the target.
@@ -142,6 +146,10 @@ export function processScene() {
     for (const u of units(w)) {
       const i = u.members.findIndex((p) => p.id === id)
       if (i < 0) continue
+      if (u.campaign?.field) {
+        const { x, y } = fieldPose(w,u,i,time)
+        return { x,y }
+      }
       const { q, step } = clock(w, time)(u)
       if (u.target.kind === 'envoy') return q
       const tile = u.points[Math.round(step)]
@@ -166,7 +174,7 @@ export function processScene() {
         : undefined)
     if (!u) return
     const a = position(u).q
-    if (follow.kind === 'army' && u.battle?.field) {
+    if (follow.kind === 'army' && (u.campaign?.field?.stage === '野外交锋' || u.battle?.field)) {
       const other = data.find((v) => v.target.kind === 'army' && v.target.id === follow.id && v !== u)
       if (other) {
         const b = position(other).q
@@ -200,15 +208,22 @@ export function processScene() {
       badges: { u: Unit; site: XY; extent: number; active: boolean }[] = []
     const occupied = [...obstacles, { x: 0, y: 0, w: W, h: 58 }, { x: 0, y: H - 52, w: W, h: 52 }]
     const view = []
+    const fighters: {u:Unit; pose:FieldPose; screen:XY}[] = []
     for (const u of data) {
-      const { q, step, moving } = position(u),
-        site = project(q.x, q.y)
+      const pos = position(u)
+      const { q, step, moving } = pos, site = project(q.x, q.y)
       const active = !!follow && key(follow) === key(u.target)
       const bld = u.target.kind === 'construction',
         near = px >= 40
       const linked = follow?.kind === 'army' && u.target.kind === 'army' && u.target.id === follow.id
       const margin = near ? px : 6
-      if (!bld && (active || linked || near)) drawPath(c, u, project, step, site, active || linked)
+      if (!bld && (active || linked || (near && !u.campaign))) drawPath(c, u, project, step, site, active || linked)
+      if (pos.people) {
+        for (const pose of pos.people) {
+          const screen = project(pose.x, pose.y)
+          if (screen.x >= -px && screen.x <= W+px && screen.y >= -px && screen.y <= H+px) fighters.push({u,pose,screen})
+        }
+      }
       if (site.x < -margin || site.y < -margin || site.x > W + margin || site.y > H + margin) continue
       const tile = u.points[Math.round(step)]
       const sailing = !bld && w.map.tiles[tile.x + tile.y * w.map.width] < 2
@@ -218,7 +233,9 @@ export function processScene() {
       const { u, near, bld, moving, active } = v
       const site = { ...v.site }
       let extent = 7
-      if (near && !(bld && w.flow?.individual)) {
+      if (u.campaign) {
+        extent = Math.max(5, Math.min(48, px*0.19))
+      } else if (near && !(bld && w.flow?.individual)) {
         if (bld) extent = px * 0.235
         else {
           const shared = w.flow?.individual
@@ -277,9 +294,33 @@ export function processScene() {
       }
       badges.push({ u, active, site, extent })
     }
+    for(const u of data) {
+      const field=u.campaign?.field
+      if(!field || u.side!==0 || field.lead<0 || field.atSiteSince===undefined) continue
+      const during=field.stage==='城内争夺', returning=field.stage==='撤回'
+      if(!during && !returning) continue
+      const clock=(w.tick-1)*24 + travelPhase(w,time), elapsed=clock-field.since
+      if((during && (field.street ? field.street.stage!=='议事处交接' : elapsed<12)) || returning && elapsed>3) continue
+      const dispute=w.society.cases.find(v=>v.id===u.target.id)!
+      const defender=dispute.sides[1-field.lead], town=w.towns[defender.town]
+      const changed=!!field.occupied && town.polity.nation!==defender.nation
+      const raised = during ? Math.max(0,1-(field.street ? field.street.held/8 : (elapsed-12)/4)) : changed ? Math.min(1,elapsed/3) : 1
+      const q=field.street ? {x:-0.29,y:1.79} : field.site ? parcelPos(field.site.tile) : {x:0,y:0}
+      const pos=project(town.x+q.x+0.34,town.y+q.y+0.10)
+      if(px>=25 && pos.x>=-20 && pos.x<=W+20 && pos.y>=0 && pos.y<=H+70)
+        fieldStandard(c,pos.x,pos.y,px,colors[changed?town.polity.nation:defender.nation],raised,clock)
+    }
+    fighters.sort((a,b) => a.screen.y - b.screen.y || a.pose.member.id - b.pose.member.id)
+    for (const { u, pose, screen } of fighters) {
+      fieldActor(c, pose, screen.x, screen.y, px, u.hue)
+      const s = Math.max(0.085, Math.min(5.2, px * 0.012))
+      const target = { x:screen.x, y:screen.y-7*s, rx:Math.max(3,7*s), ry:Math.max(4,10*s) }
+      actors.push({ id:pose.member.id, ...target })
+      marks.push({ u, box:{ x:target.x-target.rx, y:target.y-target.ry, w:target.rx*2, h:target.ry*2 } })
+    }
     // A battle icon belongs between adjacent troops regardless of orientation.
     for (const v of view) {
-      if (!v.near || !v.u.battle?.field || v.u.side || v.moving) continue
+      if (v.u.campaign || !v.near || !v.u.battle?.field || v.u.side || v.moving) continue
       const foe = view.find(
         (a) => a.u.target.kind === 'army' && a.u.target.id === v.u.target.id && a.u.side === 1,
       )
@@ -311,7 +352,7 @@ export function processScene() {
         const label = named
           ? w.towns[u.target.town].name + ' · ' + u.phase + ' ' + u.members.length + '人'
           : u.phase
-        const result = named ? scoreLine(u) : ''
+        const result = named && !u.campaign ? scoreLine(u) : ''
         const alongside = !!result && !!u.battle?.face.y
         const available = alongside
           ? Math.max(108, Math.floor(Math.max(site.x, W - site.x) - extent - 14))
@@ -342,7 +383,7 @@ export function processScene() {
         c.lineWidth = 2
         c.strokeStyle = u.hue
         c.stroke()
-        if (px < 40) {
+        if (px < 40 && !u.campaign) {
           const { o } = pen(c, site.x, site.y)
           o('#1a273c', 0, 0, 6, 6)
           o(u.hue, 0, 0, 4, 4)

@@ -2,6 +2,8 @@ import type { World, Town, Emit } from './types'
 import { allied, deployed, type Army, type Campaign } from './campaign'
 import { journey } from './migration'
 import { march } from './diplomacy'
+import { beginField } from './fieldCampaign'
+import { busyCarriers } from './traffic'
 import { draw } from './random'
 import { support } from './nations'
 import { cease, impact, type Dispute } from './social'
@@ -27,6 +29,14 @@ export function noteCampaign(w: World, c: Dispute, text: string) {
 
 function muster(w: World, t: Town) {
   const away = deployed(w, t.id)
+  if (w.flow?.transitions) {
+    for (const id of busyCarriers(w, t.id, w.flow.phase)) away.add(id)
+    for (const hand of t.housing?.shift?.workers ?? []) if (!hand.stopped) away.add(hand.person)
+    for (const id of w.industry.cities[t.id]?.shift?.people ?? []) away.add(id)
+    for (const order of w.industry.cities[t.id]?.orders ?? [])
+      if (order.status === '在途' || order.status === '滞留') away.add(order.worker.id)
+    for (const line of t.eco.lines ?? []) if (line.person) away.add(line.person)
+  }
   const ready = t.people.alive.filter((p) => p.age >= 64 && p.health > 30 && !away.has(p.id))
   const value = (p: Person) =>
     p.traits[4] + p.health + (p.job === '守护' ? 120 : 0) + Math.min(20, p.life - p.age)
@@ -64,6 +74,7 @@ export function negotiate(w: World, c: Dispute, emit: Emit) {
     side.cursor = i ? cm.route.length - 1 : 0
     for (const p of people[i]) remember(w, p, '战事 #' + c.id + ' · 集结出发，暂停本城工作')
   })
+  if (w.flow?.transitions) beginField(w, c)
   const text = `四季交涉无果，两国禁运。${a.name}集结 ${people[0].length} 人，${b.name}集结 ${people[1].length} 人。两城相距 ${path.route.length - 1} 格，接近后交锋。`
   c.since = w.tick
   c.stage = '战事'
@@ -112,13 +123,14 @@ function assist(w: World, t: Town, foe: Town) {
   return { backup, text }
 }
 
-export function battle(w: World, c: Dispute, emit: Emit) {
+export function battle(w: World, c: Dispute, emit: Emit, decision?: (why: string, settle: boolean) => void) {
+  const resolve = (why: string, settle: boolean) => decision ? decision(why, settle) : cease(w, c, emit, why, settle)
   const cm = c.campaign!,
     parties = cm.sides
   const towns = c.sides.map((x) => w.towns[x.town])
   const able = parties.map((s, i) => refresh(towns[i], s).filter((p) => !c.sides[i].hurt.includes(p.id)))
   if (able.some((ps) => !ps.length)) {
-    cease(w, c, emit, '一方已无参战居民，结束战事。', cm.round > 0)
+    resolve('一方已无参战居民，结束战事。', cm.round > 0)
     return
   }
   const meals = parties.map((s, i) => provision(w, c, i, towns[i], s))
@@ -202,14 +214,11 @@ export function battle(w: World, c: Dispute, emit: Emit) {
     const win = broken[0] ? 1 : 0
     const bonus = Math.max(12, c.sides[1 - win].score - c.sides[win].score + 1)
     c.sides[win].score += bonus
-    cease(
-      w,
-      c,
-      emit,
+    resolve(
       towns[1 - win].name + '已无力继续交锋，' + towns[win].name + '留守战场，战果 +' + bonus + '。',
       true,
     )
-  } else if (broken[0] || cm.round >= 5) cease(w, c, emit, '双方按累计战果议定停战。', true)
+  } else if (broken[0] || cm.round >= 5) resolve(decision ? '双方完成本轮会战。' : '双方按累计战果议定停战。', true)
 }
 
 export function returnHome(w: World, c: Dispute) {

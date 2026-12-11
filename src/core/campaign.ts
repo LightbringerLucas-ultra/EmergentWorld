@@ -5,6 +5,7 @@ import type { Person } from './people'
 type Notes = { tick: number; text: string }[]
 export type Army = { cursor: number; enlisted?: number[]; ids: number[]; morale: number; supplies: number }
 export type Campaign = {
+  field?: import('./fieldCampaign').FieldCampaign
   phase: '交涉' | '集结' | '行军' | '交锋' | '重建' | '结束'
   route: number[]
   sea: boolean
@@ -46,8 +47,19 @@ export function deployed(w: World, town?: number) {
         c.sides.forEach((s, i) => {
           if (town === undefined || s.town === town) for (const id of c.campaign!.sides[i].ids) set.add(id)
         })
+    if(w.flow?.community) for(const d of w.society.cases) {
+      const s=d.campaign?.field?.street
+      if(!s || d.stage==='结束' || (town!==undefined && s.town!==town))continue
+      for(const a of s.actors) if(a.role==='后备'||a.role==='避难') {
+        if(s.closed===undefined || (w.tick-1)*24+(w.flow?.phase??0)<Math.ceil((a.end+2)/24)*24-2) set.add(a.id)
+      }
+    }
     for (const m of w.society.missions ?? [])
       if (m.phase !== '结束' && (town === undefined || m.from === town)) set.add(m.envoy)
+  }
+  if (w.flow?.transitions) for (const [id,city] of (w.industry?.cities ?? []).entries()) {
+    if (town !== undefined && town !== id) continue
+    for (const site of city.warSites ?? []) if (site.repair) set.add(site.repair.person)
   }
   return set
 }

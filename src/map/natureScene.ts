@@ -7,13 +7,14 @@ import { site } from './natureLand'
 import { dock, net, shoal, skiff } from './natureSea'
 import { worker } from './natureCrew'
 import { loadArt } from './natureFreight'
+import { warehouseReport } from '../warehouseReport'
 
 export type NatureTarget = string
 type Box = XY & { w: number; h: number }
 type Hit = { target: NatureTarget; title: string; info: string; hue: string; shipment?: number }
 type Project = (x: number, y: number) => XY
 type Lock = number | Set<number>
-const ranked = { 伐木: 1, 采矿: 2, 捕鱼: 3, 狩猎: 0, 海贸: 4, 陆运: 4, 补给: 0, 采集: 0 }
+const ranked = { 伐木: 1, 采矿: 2, 捕鱼: 3, 狩猎: 0, 海贸: 4, 陆运: 4, 采药: 2, 割麻: 2, 补给: 0, 采集: 0 }
 const touches = (a: Box, b: Box) =>
   a.x <= b.x + b.w && a.y <= b.y + b.h && a.x + a.w >= b.x && a.y + a.h >= b.y
 const covers = (box: Box, x: number, y: number) =>
@@ -216,7 +217,12 @@ export function natureScene() {
         reserved.push(box)
         badge(c, q.x, q.y, a.shipment && !f.sailing ? '陆运' : a.log.kind, a.hue, size / 16)
         marks.push({ box, hit: info })
-        if (current && f.moving && Math.hypot(q.x - point.x, q.y - point.y) > size + 5) {
+        if (
+          current &&
+          !a.log.crew?.[0]?.schedule &&
+          f.moving &&
+          Math.hypot(q.x - point.x, q.y - point.y) > size + 5
+        ) {
           const { o } = pen(c, point.x, point.y)
           o('#172335', 0, 0, 6, 6)
           o(a.hue, 0, 0, 4, 4)
@@ -321,7 +327,7 @@ export function natureScene() {
         )
       }
     }
-    if (selected) {
+    if (selected && !selected.a.log.crew?.[0]?.schedule) {
       const { point, a, info } = selected
       if (touches(frame, at(point, px))) {
         const top = Math.max(16, point.y - 0.51 * px - 16)
@@ -333,6 +339,12 @@ export function natureScene() {
   function phase(w: World, id: NatureTarget, p: number) {
     const a = rows(w).find((a) => a.log.id === id)
     if (!a) return ''
+    if (a.log.crew?.[0]?.schedule) {
+      const report = warehouseReport(a.log)
+      if (report) return report.label
+      const n = a.log.crew.filter((m) => m.status === '已交').length
+      if (n) return `到仓 ${n}/${a.log.crew.length} 人`
+    }
     const f = motion(a, p)
     if (f.phase === '捕鱼') return f.work > 0.59 ? '收网' : '撒网'
     return f.phase

@@ -3,6 +3,7 @@ import type { LandUse } from './core/landUse'
 import type { Birth, Death, Payment } from './core/lifeEvents'
 import type { Earth } from './core/earth'
 import { freightActs } from './map/freightActs'
+import { warehouseReport } from './warehouseReport'
 export const workKey = (w: World, id: string) => (w.flow ? 'task' + id : 'work' + w.tick + '-' + id)
 export function due(e: Episode) {
   return e.kind === '出生' || e.kind === '离世' || e.kind === '收付' ? e.data.at : undefined
@@ -79,7 +80,7 @@ export function episodes(w: World): Episode[] {
       kind: '作业',
       key: workKey(w, a.id),
       title: a.kind + ' · ' + a.amount + ' ' + a.unit,
-      detail: a.detail,
+      detail: warehouseReport(a)?.detail ?? a.detail,
       town: a.town,
       data: a,
       participants: a.crew?.map((m) => m.person) ?? (a.person ? [a.person] : []),

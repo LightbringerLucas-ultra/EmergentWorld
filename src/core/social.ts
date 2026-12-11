@@ -435,8 +435,9 @@ export function cease(w: World, c: Dispute, emit: Emit, why: string, settle: boo
     true,
     c.campaign ? [c.id, c.log, c.campaign.last] : [c.id, c.log],
   )
-  if (won && Math.max(x.score, y.score) * 4 >= Math.min(x.score, y.score) * 5) {
-    c.flag = changeFlag(w, win, lose, emit, c.log)
+  const field = c.campaign?.field
+  if (won && (field ? field.occupied : Math.max(x.score, y.score) * 4 >= Math.min(x.score, y.score) * 5)) {
+    c.flag = changeFlag(w, win, lose, emit, c.log, !!field)
   }
   for (const s of c.sides) w.society.cooling[s.nation] = w.tick + (fought ? 64 : 24)
   c.stage = fought ? '重建' : '结束'
@@ -457,7 +458,7 @@ function advance(w: World, c: Dispute, emit: Emit) {
     b = w.towns[y.town]
   const elapsed = w.tick - c.since
   if (c.stage === '重建') {
-    const returned = !c.campaign || returnHome(w, c)
+    const returned = c.campaign?.field ? c.campaign.field.stage === '已归' : !c.campaign || returnHome(w, c)
     for (const s of c.sides) {
       const t = w.towns[s.town]
       if (elapsed <= 8 && t.pop && t.eco.stock.木材 >= 1) {
@@ -486,6 +487,7 @@ function advance(w: World, c: Dispute, emit: Emit) {
     }
     return
   }
+  if (c.campaign?.field && c.stage === '战事') return
   if (!a.pop || !b.pop || a.polity.nation !== x.nation || b.polity.nation !== y.nation) {
     cease(w, c, emit, '城址已空或国家改变，争端终止。', false)
     return

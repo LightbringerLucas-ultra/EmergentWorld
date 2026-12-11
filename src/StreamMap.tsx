@@ -1,19 +1,30 @@
 import { useEffect, useState, useRef } from 'react'
 import { Crosshair, Eye, X } from 'lucide-react'
-import type { World } from './core'
+import type { World, Action } from './core'
+import { SupplyGate } from './SupplyGate'
+import type { Flow } from './flows'
 import type { Account } from './core/lifeEvents'
 import type { Shipment } from './core/freight'
 import { tileResources } from './core/resources'
+import { watch } from './core/watch'
+import { warehouseStage } from './warehouseReport'
 import { caption, category, due, episodes, lifePosition, type Episode } from './episodes'
 import type { mount } from './map'
 import './stream.css'
 type MapView = ReturnType<typeof mount>
 type Props = {
+  apply: (action: Action) => void
   w: World
   map: MapView | null
+  processes: Flow[]
+  currentProcess?: Flow
+  revealProcess: () => void
+  clearProcess: () => void
+  observeProcess: (flow: Flow) => void
   current?: Episode
   choose: (e?: Episode) => void
   inspect: (id: number) => void
+  follow: (id: number) => void
   tile: [number, number] | null
   clearTile: () => void
   browsing: (open: boolean) => void
@@ -21,6 +32,21 @@ type Props = {
   watching: (s: string) => void
   playing: boolean
   decelerate: () => void
+}
+function gateRecord(m: import('./core/landUse').Carrier, origin:number, tick:number, phase:number) {
+  const f=m.traffic!, time=(tick-origin)*24+phase
+  const moment=(at:number) => {
+    const season=Math.floor(at/24), mark=Number((at%24).toFixed(2))
+    return (season ? '第'+(origin+season)+'季 ' : '')+mark+' 刻'
+  }
+  if(f.lost) return ' · 搬运人离场，货未进仓'
+  if(m.status === '取消' && !f.empty) return ' · 取货前已离场'
+  if(f.empty) return ' · 空手返回'
+  if(f.done!==undefined) return ' · '+moment(f.gate)+' 到门，'+moment(f.done)+' 卸毕'
+  if(f.start!==undefined) return ' · 卸货中，'+moment(f.start+1)+' 交付'
+  if(f.joined!==undefined) return ' · '+moment(f.gate)+' 到门，前有 '+f.rank+' 人'
+  if(time >= f.out[0] && time < f.out[1] || time>=f.back[0] && time<f.back[1]) return ' · 窄路让行'
+  return ' · 预计 '+moment(f.gate)+' 到门'
 }
 export function StreamMap(p: Props) {
   const { w, current: e } = p
@@ -46,7 +72,9 @@ export function StreamMap(p: Props) {
       p.choose(target)
     }
   }, [p.w, p.playing, p.subject])
-  const categories = open ? [...new Set(list.map(category))] : []
+  const processes = open && w.flow?.transitions ? p.processes.filter(f => !f.done && (f.kind === '工艺' || f.kind === '战事')) : []
+  const categories = open ? [...new Set([...list.map(category), ...processes.map(f=>f.kind)])] : []
+  const shownProcesses = processes.filter(f=>(tag==='全部'||tag===f.kind) && (!query || [f.title,f.brief,...(f.people??[])].join(' ').includes(query)))
   const rows = open
     ? list.filter(
         (x) =>
@@ -150,6 +178,11 @@ export function StreamMap(p: Props) {
               }}
             />
             <div className="liveRows" key={tag + query}>
+              {shownProcesses.slice(0,tag==='全部' && !query?2:count).map(f => (
+                <button key={f.key} onClick={()=>{close();p.observeProcess(f)}}>
+                  <span>{f.kind}</span><b>{f.title}</b><small>{f.stage} · {f.brief}</small>
+                </button>
+              ))}
               {rows.slice(0, count).map((x) => (
                 <button
                   key={x.key}
@@ -166,14 +199,20 @@ export function StreamMap(p: Props) {
                   </small>
                 </button>
               ))}
-              {count < rows.length && <button onClick={() => more(count + 24)}>更多</button>}
-              {!rows.length && <p>本季暂无匹配项。可以继续播放。</p>}
+              {(count < rows.length || tag!=='全部' && count<shownProcesses.length) && <button onClick={() => more(count + 24)}>更多</button>}
+              {!rows.length && !shownProcesses.length && <p>本季暂无匹配项。可以继续播放。</p>}
             </div>
           </>
         )}
       </div>
       {e ? (
         <Scene p={p} e={e} key={e.key} />
+      ) : p.currentProcess && (p.currentProcess.kind==='工艺' || w.flow?.transitions && p.currentProcess.kind==='战事') ? (
+        <section className="livePlayer place" aria-label="跟看进程">
+          <div className="liveHead"><b>{p.currentProcess.title}</b><button aria-label="结束跟看进程" onClick={p.clearProcess}><X size={16}/></button></div>
+          <p>{p.currentProcess.stage} · {p.currentProcess.brief}</p>
+          <button onClick={p.revealProcess}>查看进程详情</button>
+        </section>
       ) : tile !== undefined && tileResources(w, tile).length > 0 ? (
         <section className="livePlayer place">
           <div className="liveHead">
@@ -268,6 +307,39 @@ function Scene({ p, e }: { p: Props; e: Episode }) {
           {e.kind === '作业' && !shipping && (
             <>
               <Stock w={w} tile={e.data.tile} />
+              {w.flow?.community && (e.data.kind === '采药' || e.data.kind === '割麻') &&
+                <SupplyGate world={w} town={t} good={e.data.kind === '采药' ? '草药' : '纤维'} apply={p.apply} />}
+              {e.data.crew?.some((m) => m.schedule) && (
+                <div aria-label="逐人交仓记录">
+                  {e.data.crew
+                    .slice()
+                    .sort((a, b) => a.schedule!.arrive - b.schedule!.arrive || a.person - b.person)
+                    .map((m) => {
+                      const local = t.people.alive.find((person) => person.id === m.person)
+                      const resident = local ? { name: local.name, alive: true } : watch(w, m.person)
+                      const label = resident.name + ' #' + m.person
+                      return (
+                        <div className="carrierReceipt" key={m.person}>
+                          <button onClick={() => p.inspect(m.person)} title={'查看' + label + '的人物档案'}>
+                            {label}
+                          </button>
+                          {resident.alive && (
+                            <button aria-label={'跟随 ' + label} onClick={() => p.follow(m.person)}>跟随</button>
+                          )}
+                          <small>
+                            {m.traffic ? warehouseStage(m) : m.status}
+                            {(e.data.kind === '采药' || e.data.kind === '割麻') && m.cargo.length > 0 &&
+                              (m.status === '已交' ? ' · 已交' : m.status === '待采' ? ' · 计划' : m.status === '取消' ? ' · 失去' : ' · 手持')}
+                            {m.cargo.map((c) => ' · ' + c.good + ' ×' + c.amount).join('')}
+                            {m.paid !== undefined && ' · 公账实付 ' + m.paid + ' 铜'}
+                            {m.traffic ? gateRecord(m, e.data.tick, w.tick, phase) : m.status !== '取消' &&
+                              ` · 第 ${m.schedule!.arrive} 刻${m.status === '已交' ? '到仓' : '预计到仓'}`}
+                          </small>
+                        </div>
+                      )
+                    })}
+                </div>
+              )}
               {!e.data.trip && (
                 <p>
                   {t.name}库存 · 粮 {t.food} · 木材 {t.eco.stock.木材} · 矿石 {t.eco.stock.矿石}
@@ -290,16 +362,18 @@ function Scene({ p, e }: { p: Props; e: Episode }) {
                 </div>
               )
             })}
-          <nav>
-            {e.participants
-              .slice(0, 6)
-              .filter((id) => !projected || w.towns.some((t) => t.people.alive.some((q) => q.id === id)))
-              .map((id) => (
-                <button key={id} onClick={() => p.inspect(id)}>
-                  人物 #{id}
-                </button>
-              ))}
-          </nav>
+          {!(e.kind === '作业' && e.data.crew?.[0]?.schedule) && (
+            <nav>
+              {e.participants
+                .slice(0, 6)
+                .filter((id) => !projected || w.towns.some((t) => t.people.alive.some((q) => q.id === id)))
+                .map((id) => (
+                  <button key={id} onClick={() => p.inspect(id)}>
+                    人物 #{id}
+                  </button>
+                ))}
+            </nav>
+          )}
         </div>
       )}
     </section>

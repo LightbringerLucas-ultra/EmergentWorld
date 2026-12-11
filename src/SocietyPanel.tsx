@@ -11,7 +11,7 @@ function Case({ w, c, inspect }: { w: World; c: Dispute; inspect: Props['inspect
   return (
     <article className="ref-card">
       <b>
-        {name}　·　{c.campaign?.phase ?? c.stage}{' '}
+        {name}　·　{c.campaign?.field?.stage ?? c.campaign?.phase ?? c.stage}{' '}
         {c.stage === '结束'
           ? ''
           : c.campaign && c.stage === '战事'
@@ -153,7 +153,9 @@ export function SocietyPanel({ w, t, apply, busy, inspect }: Props) {
           <details>
             <summary>停战与易帜怎么算</summary>
             <p>
-              {modern
+              {w.flow?.transitions
+                ? '整队后，双方沿路线分批出发，在本场选中的地点会合。交锋后可能撤回，也可能推进到败方城内。工坊、仓库或道路逐步受损。城内交接完成才改变归属，受损建筑需要居民运料修复。'
+                : modern
                 ? '出征者暂停工作。攻守取决于参战居民、士气、技术、援助、物资、地形与临场变数。缺粮使士气和攻守各减 12。每轮按双方实力分配战果，扣除对方等量士气。交锋最多五轮，一方士气耗尽或无人能战可提前结束。按战果结算时，败方移交公库金币的一成。胜方战果高出至少四分之一可使败方城址易帜，多城国家首都除外。和谈免赔款。两军沿路返城，重建八季，每城每季可耗一份木材恢复凝聚力。'
                 : '每季支持取决于守护居民、机体、人口、时代、国内协防与工料。缺粮时当季支持减半。自然停战时，弱方支付一成公库金币。支持差达四分之一时弱方城址可能易帜，多城国家首都除外。重建每季可耗一份木材恢复凝聚力。'}
             </p>

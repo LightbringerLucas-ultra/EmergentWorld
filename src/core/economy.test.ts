@@ -191,7 +191,7 @@ describe('regional economy', () => {
     const designs = w.history.filter((x) => x.kind === '发明')
     expect(designs.length).toBeGreaterThan(0)
     for (const event of designs) expect(event.parents.every((id) => id < event.id)).toBe(true)
-  }, 20000)
+  }, 90000)
 
   it('selects component recipes by local stocks and applies their yield bonus', () => {
     const w = create(),

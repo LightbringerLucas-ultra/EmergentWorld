@@ -4,7 +4,7 @@ import { allied } from '../core/campaign'
 import { defaults, encode } from '../core/rules'
 import { sumGold, sumMoney } from '../core/household'
 import { homeAt } from './homes'
-import { walkingCursor } from './travelMotion'
+import { tripOffset, walkingCursor } from './travelMotion'
 import { procession } from './procession'
 import { processScene } from './processScene'
 import { units } from './processData'
@@ -137,6 +137,20 @@ it('同一迁团从各户出发、逐刻走过海陆，全员连续进新居，�
   expect(t.seaSteps).toBeGreaterThan(0)
   expect(w.trips.includes(t)).toBe(false)
   expect(JSON.stringify(replay(encode(w))) === JSON.stringify(w)).toBe(true)
+}, 30000)
+
+it('大人口院落布局下，新村落脚前后的每位迁民都在同一院门', () => {
+  const w = create('AURORA-01', { ...defaults, flow: true, personal: true })
+  while (w.tick < 111) step(w)
+  advancePhase(w, 21)
+  const trip = w.trips.find((r) => r.to < 0 && r.survey !== undefined && r.survey < w.tick)!
+  expect(trip.cursor).toBe(trip.route.length - 1)
+  // Keep the actual arriving party and vary only the large-world yard layout.
+  const layout = { ...w, setup: { ...w.setup, start: 10000 } }
+  const doors = trip.people.map((p) => tripOffset(layout, trip, p, { x: 0, y: 0, size: 1 }, 22))
+  advancePhase(w, 22)
+  const village = w.towns.find((t) => t.founded === w.tick)!
+  for (const [i, p] of trip.people.entries()) same(doors[i], homeAt(layout, village, p))
 }, 30000)
 
 it('从屏幕人物而非使团或军团标签选中具体居民', () => {

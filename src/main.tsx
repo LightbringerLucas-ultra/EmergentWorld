@@ -32,7 +32,7 @@ import {
   MapPin,
   Sparkles,
 } from 'lucide-react'
-import { run, replaceTimeline } from './client'
+import { aheadForPlayback, run, replaceTimeline } from './client'
 import * as db from './storage'
 import { mount, type StreetState } from './map'
 import { Locator } from './Locator'
@@ -87,7 +87,8 @@ const errorText = (e: unknown) => {
 }
 const randomSeed = () =>
   crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0').toUpperCase()
-import samples from './samples.json'
+import historySamples from './samples.json'
+import { liveExamples, communityExamples, communitySceneNumbers } from './liveExamples'
 import { size } from './core/wild'
 import { IndustryPanel } from './IndustryPanel'
 import { SocietyPanel } from './SocietyPanel'
@@ -102,6 +103,13 @@ type Modal = 'find' | Domain | 'new' | 'files' | 'help' | Exclude<Section, 'vill
 const classic = new URLSearchParams(location.search).get('classic') === '1'
 const liveMode = !classic && !new URLSearchParams(location.search).has('progress')
 const flowMode = liveMode && !new URLSearchParams(location.search).has('living')
+const query = new URLSearchParams(location.search)
+const personalMode = flowMode && !query.has('flow') && !query.has('individual')
+const trafficMode = personalMode && !query.has('personal')
+const transitionsMode = trafficMode && !query.has('traffic')
+const communityMode = transitionsMode && !query.has('transitions')
+const samples = { ...(communityMode ? communityExamples : {}), ...(transitionsMode ? liveExamples : {}), ...historySamples }
+const upgradePower = communityMode ? '启用城防与师徒采运' : transitionsMode ? '启用战役与工艺转型' : trafficMode ? '启用排队与补运' : personalMode ? '启用个人交货与建村' : flowMode ? '启用居民行动' : liveMode ? '启用现场' : '启用进程'
 import { StreamMap } from './StreamMap'
 const standard = classic
   ? defaults
@@ -109,7 +117,7 @@ const standard = classic
       ...defaults,
       progressive: true,
       ...(liveMode ? { living: true } : {}),
-      ...(flowMode ? { flow: true, individual: !new URLSearchParams(location.search).has('flow') } : {}),
+      ...(flowMode ? { flow: true, individual: !new URLSearchParams(location.search).has('flow'), personal: personalMode, traffic: trafficMode, transitions: transitionsMode, community: communityMode } : {}),
     }
 import { episodes, type Episode } from './episodes'
 import { LiveMap } from './LiveMap'
@@ -287,6 +295,10 @@ function App() {
         living: standard.living,
         flow: standard.flow,
         individual: standard.individual,
+        personal: standard.personal,
+        traffic: standard.traffic,
+        transitions: standard.transitions,
+        community: standard.community,
       })
     }
     if (m === 'history') {
@@ -370,7 +382,9 @@ function App() {
   useEffect(() => {
     const map = view.current
     if (!map || !world?.flow) return
-    map.stream.rate(playing && !browsing ? rate : 0)
+    const playbackRate = playing && !browsing ? rate : 0
+    map.stream.rate(playbackRate)
+    aheadForPlayback(playbackRate)
     let raf = 0,
       alive = true
     const draw = () => {
@@ -477,7 +491,7 @@ function App() {
   const previousStage = useRef<string>('')
   useEffect(() => {
     if (phasePause && processKey && simple) play(false)
-    if (item?.map && status === '集结' && previousStage.current === item.key + '交涉')
+    if (item?.map && (status === '集结' || status === '整队') && previousStage.current === item.key + '交涉')
       view.current?.followProcess(item.map)
     previousStage.current = (item?.key ?? '') + (status ?? '')
     if (!item && processKey) setProcess(undefined)
@@ -518,6 +532,7 @@ function App() {
       open('orbit')
       setSpaceTarget(id)
     } else if (watch(w, id).alive) {
+      if (item?.kind === '工艺' || (w.flow?.transitions && item?.kind === '战事')) setProcess(undefined)
       show(null)
       view.current?.update(w, selected, tile)
       view.current?.locate(id)
@@ -633,12 +648,12 @@ function App() {
       else tell('本次推演未找到目标事件，停在 ' + date(w.tick))
     })
   }
-  const inspect = (id: number) => {
+  const inspect = (id: number, household = modal === 'households') => {
     const place = towns.find(
       (t) => t.people.alive.some((p) => p.id === id) || t.people.dead.some((p) => p.id === id),
     )
     if (place) pick(place.id)
-    setWallet(modal === 'households')
+    setWallet(household)
     setPerson(id)
     open('people')
   }
@@ -679,7 +694,7 @@ function App() {
     })
   function chooseFlow(f?: Flow, w = world!, target?: ProcessTarget) {
     if (episodeKey) chooseEpisode()
-    if (f) play(false)
+    if (f && !(w.flow?.transitions && (f.kind === '工艺' || f.kind === '战事'))) play(false)
     side.current?.scrollTo(0, 0)
     setProcess(f?.key)
     view.current?.followProcess(null)
@@ -722,7 +737,7 @@ function App() {
     open(
       f.kind === '战事' || f.kind === '外交'
         ? 'society'
-        : f.kind === '研究'
+        : f.kind === '研究' || f.kind === '工艺'
           ? 'economy'
           : f.kind === '建筑' && !f.title.endsWith('星港')
             ? 'industry'
@@ -733,6 +748,10 @@ function App() {
     play(false)
     void act(async () => {
       if (
+        action.power === '启用城防与师徒采运' ||
+        action.power === '启用战役与工艺转型' ||
+        action.power === '启用排队与补运' ||
+        action.power === '启用个人交货与建村' ||
         action.power === '启用居民行动' ||
         action.power === '启用连续世界' ||
         action.power === '启用进程' ||
@@ -743,7 +762,15 @@ function App() {
         branch.current = { parent, fork: world.tick }
         setWorld(w)
         tell(
-          w.flow
+          action.power === '启用城防与师徒采运'
+            ? '已备份。下一季起启用城防、家庭学艺和实名采运。'
+            : action.power === '启用战役与工艺转型'
+            ? '已备份。下一季起，新出征与工艺改造会显示在地图上。'
+            : action.power === '启用排队与补运'
+            ? '已备份。下一季起，仓门按到达顺序卸货，缺料工地可在当季再领料。'
+            : action.power === '启用个人交货与建村'
+            ? '已备份原进度。下一季起居民按到仓顺序交货，新建村庄由居民逐栋盖房。'
+            : w.flow
             ? '已保存原进度。继续播放，下一季起居民按各自路线行动。'
             : w.living
               ? '已保存原进度，推进一季看地图现场。'
@@ -1055,11 +1082,18 @@ function App() {
               <div ref={host} className="canvas" />
               {world.flow && (
                 <StreamMap
+                  apply={apply}
                   w={world}
                   map={view.current}
+                  processes={items}
+                  currentProcess={cinema && !near?.moving ? item : undefined}
+                  revealProcess={() => setCinema(false)}
+                  clearProcess={() => chooseFlow()}
+                  observeProcess={(f) => { chooseFlow(f); simplify(true); expand(false) }}
                   current={episodeKey ? episodes(world).find((e) => e.key === episodeKey) : undefined}
                   choose={chooseEpisode}
                   inspect={inspect}
+                  follow={(id) => focusResident(world, id)}
                   tile={tile}
                   clearTile={() => setTile(null)}
                   subject={subject}
@@ -1294,7 +1328,7 @@ function App() {
                 <select
                   className="flowRate"
                   aria-label="连续倍速"
-                  title="目标倍速。近距离跟随时会自动放缓，防止画面跳动。"
+                  title="目标倍速，实际速度取决于世界与绘制负载。"
                   value={rate}
                   onChange={(e) => setRate(Number(e.target.value))}
                 >
@@ -1479,9 +1513,14 @@ function App() {
               follow={(id) => focusResident(world, id)}
               liveMode={liveMode}
               flowMode={flowMode}
+              personalMode={personalMode}
+              family={id => inspect(id, true)}
+              communityMode={communityMode}
+              transitionsMode={transitionsMode}
+              trafficMode={trafficMode}
               enable={() =>
                 apply({
-                  power: flowMode ? '启用居民行动' : liveMode ? '启用现场' : '启用进程',
+                  power: upgradePower,
                   town: current.id,
                 })
               }
@@ -1884,9 +1923,9 @@ function App() {
               }}
             />
           )}
-          {modal === 'economy' && <EconomyPanel key={current.id} w={world} t={current} />}
+          {modal === 'economy' && <EconomyPanel key={current.id} w={world} t={current} apply={apply} />}
           {modal === 'ecology' && <EcologyPanel w={world} t={current} apply={apply} busy={busy} />}
-          {modal === 'households' && <HouseholdPanel w={world} t={current} inspect={inspect} />}
+          {modal === 'households' && <HouseholdPanel w={world} t={current} inspect={inspect} follow={id => focusResident(world, id)} />}
           {modal === 'people' && (
             <PeoplePanel
               locate={(id) => {
@@ -1978,6 +2017,32 @@ function App() {
                         act(async () => {
                           const w = await replace({ type: 'restore', data })
                           learn(new Set())
+                          if (label in communityExamples) {
+                            const number = communitySceneNumbers[label]
+                            if (number === 5 || number === 6) {
+                              const kind = number === 5 ? '采药' : '割麻'
+                              const town = number === 5 ? 1 : 5
+                              const site = episodes(w).find(e => e.town === town && e.kind === '作业' && e.data.kind === kind)
+                              if (site) chooseEpisode(site, w)
+                            } else {
+                              const spot = flows(w).find(f => !f.done && (number <= 2 || number === 7
+                                ? f.kind === '战事'
+                                : f.kind === '工艺' && f.town === 0 && f.title.includes('梯田') && w.towns[f.town].eco.lines?.some(l => l.kind === '梯田' && l.school)))
+                              if (spot) chooseFlow(spot, w)
+                            }
+                          } else if (label in liveExamples) {
+                            const rows=flows(w)
+                            const kind = label.includes('复用') ? '循环工场' : label.includes('机体') ? '机体装配线' : '梯田'
+                            const spot=/出征|城内|撤军/.test(label)
+                              ? rows.find(f=>f.kind==='战事' && !f.done)
+                              : rows.find(f=>f.kind==='工艺' && f.title.includes(kind) && f.people?.length)
+                            if (spot) chooseFlow(spot,w)
+                            else {
+                              view.current?.update(w,0)
+                              view.current?.focus(0)
+                              pick(0)
+                            }
+                          }
                           if (/移民|晨星/.test(label)) {
                             pick(w.orbit.port)
                             open('orbit')
@@ -2068,18 +2133,18 @@ function App() {
             <>
               <p>
                 存档保存在当前浏览器。读取或导入会替换当前进度，建议先保存，并定期导出备份。可导入 1.1–1.3 和
-                2.0–2.6 的 JSON。2.x 旧档保留原有规则，可备份后从下一季启用逐人行动。1.x
+                2.0–2.10 的 JSON。可备份旧世界，从下一季启用新规则。1.x
                 接续后，未来的迁徙和分裂时间可能改变。
               </p>
-              {flowMode && !world.flow?.individual && !world.flow?.nextIndividual && (
+              {flowMode && (communityMode ? !world.flow?.community && !world.flow?.nextCommunity : transitionsMode ? !world.flow?.transitions && !world.flow?.nextTransitions : trafficMode ? !world.flow?.traffic && !world.flow?.nextTraffic : personalMode ? !world.flow?.personal && !world.flow?.nextPersonal : !world.flow?.individual && !world.flow?.nextIndividual) && (
                 <button
                   disabled={busy}
                   onClick={() => {
                     show(null)
-                    apply({ power: '启用居民行动', town: 0 })
+                    apply({ power: upgradePower, town: 0 })
                   }}
                 >
-                  备份并启用居民行动
+                  {'备份并' + upgradePower}
                 </button>
               )}
               <div className="line">
@@ -2188,7 +2253,7 @@ function App() {
               <p>
                 全图的人点对应大陆全部在世居民，密集时会重叠。把鼠标放在聚落上滚轮放大，双击聚落或点「寻人」可直达近处。触屏可双指缩放。移动和建筑细节会随比例显现，点居民即可跟随，拖动地图或按
                 Esc
-                退出。近距离跟随时会自动放缓快进，保持画面连贯。采集与建造对应实际货物和工量，普通日常路线按职业与家庭安排。展开详情可查看档案或附身。用
+                退出。快进时持续跟随选中的居民。采集与建造对应实际货物和工量，普通日常路线按职业与家庭安排。展开详情可查看档案或附身。用
                 WASD 或点地移动，按 E
                 与附近地点互动。选另一位居民可相助、结友或切磋。科技面板展示资源、研发条件与机体。国家面板显示议政和外交。历史可检索里程碑与关联编号。
               </p>
@@ -2200,7 +2265,7 @@ function App() {
                 刻。暂停时可以移动镜头，查看当前库存、账户和在途货款。选「自动跟看」会在目标出现时定位并减速。打开「世界」查看建筑、外交与迁徙等进程。旧版世界可在右栏备份并升级。
               </p>
               <small>
-                居民行动 · v2.6　支持导入 1.1–1.3 和 2.0–2.6 的 JSON，更早的存档请用原版游戏打开。
+                居民行动 · v2.8　支持导入 1.1–1.3 和 2.0–2.8 的 JSON，更早的存档请用原版游戏打开。
               </small>
             </>
           )}

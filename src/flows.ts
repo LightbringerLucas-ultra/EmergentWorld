@@ -1,6 +1,7 @@
+import { siteTarget } from './map/lineSite'
 import type { World } from './core/types'
 import type { ProcessTarget } from './map'
-export type Kind = '战事' | '外交' | '迁徙' | '建筑' | '研究' | '政事' | '星际' | '疫病'
+export type Kind = '战事' | '外交' | '迁徙' | '建筑' | '研究' | '工艺' | '政事' | '星际' | '疫病'
 export type Entry = { tick: number; text: string; until?: number }
 export type Flow = {
   key: string
@@ -27,7 +28,8 @@ export function flows(w: World): Flow[] {
   for (const c of w.society.cases) {
     const [a, b] = c.sides,
       g = c.campaign
-    const stage = g?.phase ?? c.stage
+    const field = g?.field
+    const stage = field && field.stage !== '已归' ? field.stage : g?.phase ?? c.stage
     rows.push({
       kind: '战事',
       key: 'a' + c.id,
@@ -41,6 +43,8 @@ export function flows(w: World): Flow[] {
       stages:
         g && stage === '结束' && !g.route.length
           ? ['交涉', '结束']
+          : field
+            ? ['交涉','整队','出征','野外交锋',...(field.lead >= 0 ? ['向城行进','城内争夺'] : []),'撤回','解散','重建','结束']
           : g
             ? ['交涉', '集结', '行军', '交锋', '重建', '结束']
             : ['交涉', '战事', '重建', '结束'],
@@ -48,7 +52,15 @@ export function flows(w: World): Flow[] {
       people: g?.sides.flatMap((s) => s.enlisted ?? s.ids),
       map: g ? { kind: 'army', id: c.id, town: a.town } : undefined,
       brief:
-        c.outcome ||
+        (field && field.stage !== '已归' ? ({
+          '整队': '居民正从家门走向集合处',
+          '出征': '两支队伍正在赶路',
+          '野外交锋': '会合地块 #' + g!.route[field.battle] + ' · 已交锋 ' + g!.round + ' 轮',
+          '向城行进': field.lead >= 0 ? '两队正在前往' + name(c.sides[1-field.lead].town) : '队伍向城门前进',
+          '城内争夺': field.street ? name(field.street.town)+' · '+field.street.stage+(field.site?' · '+field.site.kind+' #'+field.site.tile:'') : field.site ? name(field.site.town) + ' · ' + field.site.kind + ' #' + field.site.tile : '两队正在城门驻留',
+          '撤回': field.reason || '在队居民沿路返乡',
+          '解散': '居民离开集合处，各自返回家门',
+        })[field.stage] : '') || c.outcome ||
         (c.peace
           ? '正在和谈'
           : stage === '交涉'
@@ -147,6 +159,16 @@ export function flows(w: World): Flow[] {
         progress: [p.done, p.total, '工'],
       })
     }
+  }
+  for (const t of w.towns) for (const line of t.eco.lines ?? []) {
+    const map = siteTarget(t.id, line)
+    const school = line.school?.stage !== '已归' ? line.school : undefined
+    rows.push({
+      kind:'工艺', key:keyFor(w,map), id:map.id, town:t.id, title:t.name+' · '+line.kind,
+      start: Math.floor(line.opened/24)+1, stage:school?.stage ?? line.stage, stages:[], done:false,
+      brief:school?.result || line.reason || line.operation, notes:[],
+      people:school ? [school.student,school.teacher].filter((id):id is number=>id!==undefined) : line.person===undefined?[]:[line.person], map,
+    })
   }
   for (const p of w.plans ?? []) {
     const kind =
@@ -275,6 +297,6 @@ export function flows(w: World): Flow[] {
   return rows
 }
 export const keyFor = (w: World, t: ProcessTarget) =>
-  t.kind === 'construction'
+  t.kind === 'production' ? 'line'+t.town+'-'+t.id : t.kind === 'construction'
     ? 'b' + t.town + '-' + w.industry.cities[t.town]?.project?.id
     : (t.kind === 'army' ? 'a' : 'd') + t.id

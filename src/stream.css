@@ -32,6 +32,13 @@
 .observe .liveHead {
   gap: 3px;
 }
+.carrierReceipt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 5px;
+  margin-top: 5px;
+}
 .map:has(.observe) .radar {
   display: none;
 }

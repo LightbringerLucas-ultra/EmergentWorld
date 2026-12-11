@@ -1,6 +1,6 @@
 import type { World } from './types'
 
-export type Deposit = '林木' | '矿石' | '煤炭' | '鱼群'
+export type Deposit = '林木' | '矿石' | '煤炭' | '鱼群' | '地力' | '药草' | '野麻'
 export type TileStock = {
   kind: Deposit
   max: number
@@ -17,6 +17,9 @@ export type Resources = Record<number, Partial<Record<Deposit, Entry>>>
 function capacity(w: World, tile: number, kind: Deposit) {
   const ground = w.map.tiles[tile]
   const n = (Math.imul(tile, 2654435761) >>> 12) % 7
+  if (kind === '药草') return ground === 4 || (ground === 3 && n < 3) ? 6 + n : 0
+  if (kind === '野麻') return ground === 2 || (ground === 3 && n >= 3) ? 7 + n : 0
+  if (kind === '地力') return ground === 3 || ground === 2 ? 12 + 2 * n : 0
   if (kind === '林木') return ground === 4 ? 12 + n : 0
   if (kind === '鱼群') return ground < 2 ? 14 + n : 0
   if (ground !== 5 && ground !== 6) return 0
@@ -25,6 +28,12 @@ function capacity(w: World, tile: number, kind: Deposit) {
 function growth(w: World, kind: Deposit, tick: number) {
   // Spring and summer restore saplings. Fish also recover in autumn.
   // A severe climate removes the summer recovery pulse.
+  if (kind === '药草' || kind === '野麻') {
+    if (tick <= 0) return 0
+    const seasons = Math.floor(tick / 4)
+    return seasons + (w.setup.climate === '严酷' ? 0 : Math.floor((tick + (kind === '药草' ? 3 : 2)) / 4))
+  }
+  if (kind === '地力') return Math.max(0, tick) * (w.setup.climate === '严酷' ? 1 : 2)
   if (tick <= 0 || (kind !== '鱼群' && kind !== '林木')) return 0
   return (
     Math.floor(tick / 4) +
@@ -34,6 +43,8 @@ function growth(w: World, kind: Deposit, tick: number) {
 }
 export function stockAt(w: World, tile: number, kind: Deposit): TileStock | undefined {
   if (!w.flow || !Number.isInteger(tile) || tile < 0 || tile >= w.map.tiles.length) return
+  if (kind === '地力' && !w.flow.transitions) return
+  if ((kind === '药草' || kind === '野麻') && !w.flow.community) return
   const old = w.flow.resources[tile]?.[kind]
   const base = capacity(w, tile, kind)
   const extra = old?.extra ?? 0
@@ -54,6 +65,16 @@ export function tileResources(w: World, tile: number): TileStock[] {
   for (const kind of ['林木', '矿石', '煤炭', '鱼群'] as const) {
     const v = stockAt(w, tile, kind)
     if (v) out.push(v)
+  }
+  if (w.flow?.community) {
+    for (const kind of ['药草', '野麻'] as const) {
+      const stock = stockAt(w, tile, kind)
+      if (stock) out.push(stock)
+    }
+  }
+  if (w.flow?.resources[tile]?.地力) {
+    const soil = stockAt(w, tile, '地力')
+    if (soil) out.push(soil)
   }
   return out
 }

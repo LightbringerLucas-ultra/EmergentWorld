@@ -1,7 +1,7 @@
 import { newborn, deceased } from './lifeEvents'
 import type { Trip } from './migration'
 import { offworld } from './orbit'
-import { deployed } from './campaign'
+import { assignedResidents } from './assignments'
 import { conclude, ongoing } from './plans'
 import { vows, intention, fulfill, blankVow, type PromiseFields } from './social'
 import { draw } from './random'
@@ -80,7 +80,15 @@ type Clan = {
   record: string
   best: number
 }
+// A worker may observe one transition to send the changed founding-family
+// records, including families of residents living in other settlements.
+const observedLineages = new WeakMap<World, Set<number>>()
+export function observeLineages(w: World, touched?: Set<number>) {
+  if (touched) observedLineages.set(w,touched)
+  else observedLineages.delete(w)
+}
 export function lineage(w: World, t: Town, k: Kin) {
+  observedLineages.get(w)?.add(k.clan)
   return (k.clan % stride === t.id ? t : w.towns[k.clan % stride]).people.clans[k.clan]
 }
 const basalLife = (k: Species) => (k === '森灵' ? 300 : 260)
@@ -173,6 +181,7 @@ function create(
   } else {
     const offer = draw(w, 24)
     transfer(w, t, null, p, Math.min(offer, pool.bank), origin.startsWith('迁入') ? 1 : 0, pool)
+    observedLineages.get(w)?.add(id)
     pool.clans[id] = {
       founder: p.name,
       founded: w.tick,
@@ -502,7 +511,7 @@ export function effort(p: Person): number {
 }
 export function labor(w: World, t: Town): Labor {
   const result: Labor = { 采集: 0, 生产: 0, 研究: 0, 贸易: 0, 守护: 0 }
-  const absent = w.progressive ? deployed(w, t.id) : undefined
+  const absent = w.progressive ? assignedResidents(w, t.id) : undefined
   for (const p of t.people.alive) if (!absent?.has(p.id)) result[p.job] += effort(p)
   for (const j of jobs) result[j] /= 100
   return result
@@ -638,7 +647,7 @@ function breed(w: World, t: Town, shortage: number, humans: number, absent?: Set
 }
 
 export function live(w: World, t: Town, shortage: number, emit: Emit): void {
-  const absent = w.progressive ? deployed(w, t.id) : undefined
+  const absent = w.progressive ? assignedResidents(w, t.id) : undefined
   const pool = t.people,
     a = pool.alive,
     n = a.length
@@ -689,13 +698,20 @@ export function live(w: World, t: Town, shortage: number, emit: Emit): void {
     vows(w, t, kin)
   }
   const s = staffing(t, pool)
+  const firstShifts = new Set<number>()
+  if (w.flow?.community)
+    for (const line of t.eco.lines ?? []) {
+      const school = line.school
+      if (school?.graduate !== undefined && school.qualified !== undefined && !school.firstReceipt &&
+          (w.tick-1)*24 - school.qualified < 96) firstShifts.add(school.graduate)
+    }
   for (const p of a) {
     if (p.age < adult || p.order > w.tick) continue
     if (p.order) {
       p.order = 0
       remember(w, p, '指派结束，恢复自主选择')
     }
-    if (p.phase || absent?.has(p.id)) continue
+    if (p.phase || absent?.has(p.id) || firstShifts.has(p.id)) continue
     choose(w, p, s)
   }
   breed(w, t, shortage, humans, absent)

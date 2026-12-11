@@ -1,9 +1,24 @@
+import { linePeopleTowns } from './core/productionLines'
+import { fieldRosterDirty } from './core/fieldCampaign'
+import { observeLineages } from './core/people'
+import { botanicalPayees, hasCarrierWork } from './core/extraction'
+import { housingDue } from './core/housing'
+import { beforeRosterBeat, comparedRosterBeat, packResidentBeat, type RosterEdit } from './residentBeat'
 import { shifting } from './core/earth'
 import { traceLife } from './core/biography'
 import { traceCareer } from './core/career'
 import { capturePayments } from './core/lifeEvents'
 import { watch, change } from './core/watch'
-import { advancePhase, create, step, replay, intervene, resumeLocal, type World } from './core'
+import {
+  advancePhase,
+  settlementPhase,
+  create,
+  step,
+  replay,
+  intervene,
+  resumeLocal,
+  type World,
+} from './core'
 import { packSeason, seasonStart } from './delta'
 import { recipe, maxTick, brushes } from './core/rules'
 import type { Request, Reply } from './protocol'
@@ -11,9 +26,11 @@ import { captureBallots } from './core/referendum'
 import { captureBallots as oldCapture } from './v13/referendum'
 import { replay as oldReplay } from './v13'
 let world: World | undefined
-self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>) => {
+self.onmessage = ({ data: { id, command, seasonDelta, displayed } }: MessageEvent<Request>) => {
   const send = (reply: Reply, transfer: ArrayBuffer[] = []) => self.postMessage(reply, { transfer })
   const progress = (percent: number) => send({ id, type: 'progress', percent })
+  // Player input always starts at the beat visible when the command was issued.
+  if (displayed) world = displayed
   const previous = world
   try {
     switch (command.type) {
@@ -53,9 +70,28 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
           oldMap = world.map,
           before = world.nextId,
           p = f.phase === 24 ? 0 : f.phase + 1,
+          buildShift =
+            f.individual && world.industry.cities.some((c) => c.shift?.jobs.some((j) => j.phase === p)),
+          // A supply shift moves stock. Labour shifts can pay or tire workers.
+          labourShift =
+            buildShift &&
+            world.industry.cities.some(
+              (c) => c.shift && !c.shift.supply && c.shift.jobs.some((j) => j.phase === p),
+            ),
+          fieldDirty = !!f.transitions && fieldRosterDirty(world, p),
+          fieldActive = !!f.transitions && (world.society.cases.some(c => c.campaign?.field && c.campaign.phase !== '结束') || world.industry.cities.some(c => c.warSites?.some(s => s.damage > 0 || s.repair !== undefined))),
+          lineTowns = f.transitions ? linePeopleTowns(world, p) : [],
+          payees = f.community ? botanicalPayees(world, p) : [],
+          lineActive = !!f.transitions && world.towns.some(t => t.eco.lines?.some(l =>
+            l.person !== undefined || (l.school && l.school.stage !== '已归' && l.school.stage !== '待人'))),
+          rosterStable =
+            !fieldDirty && !labourShift &&
+            ((p > 0 && p < 24 && (p < 16 || p === 21 || p === 23) && p !== 2) || (p === 2 && !world.trips.length && !world.society.missions?.length)),
+          localSettlement = p >= 16 && p <= 20 && !labourShift && !fieldDirty,
           silent =
-            (!f.individual ||
-              (p !== 2 && !world.industry.cities.some((c) => c.shift?.jobs.some((j) => j.phase === p)))) &&
+            !fieldActive && !lineActive && !lineTowns.length && !payees.length &&
+            (!f.individual || (p !== 2 && !buildShift)) &&
+            !(f.personal && (hasCarrierWork(world, p) || housingDue(world, p))) &&
             p > 0 &&
             p !== 8 &&
             p !== 12 &&
@@ -63,8 +99,18 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
             p !== 22 &&
             p !== 24 &&
             !f.depot.length
-        advancePhase(world, p)
-        if (p === 24 && world.tick < maxTick) advancePhase(world, 0)
+        const beforeResidents = seasonDelta && f.personal && !rosterStable && !localSettlement &&
+          (fieldDirty || p === 22 || p === 24) && world.towns.reduce((n,t)=>n+t.pop,0) >= 1000
+          ? beforeRosterBeat(world) : undefined
+        const partialRosters = localSettlement || (rosterStable && (lineTowns.length > 0 || payees.length > 0))
+        const touched = partialRosters || beforeResidents ? new Set<number>() : undefined
+        observeLineages(world,touched)
+        try {
+          advancePhase(world, p)
+          if (p === 24 && world.tick < maxTick) advancePhase(world, 0)
+        } finally {
+          observeLineages(world)
+        }
         if (world.map !== oldMap) break
         if (silent && world.nextId === before)
           send({
@@ -74,7 +120,33 @@ self.onmessage = ({ data: { id, command, seasonDelta } }: MessageEvent<Request>)
             shipments: f.shipments,
             ...(f.individual ? { trips: world.trips, missions: world.society.missions } : {}),
           })
-        else {
+        else if (beforeResidents) {
+          send({ id, type: 'residentBeat', incrementalClans: true, ...comparedRosterBeat(world, beforeResidents,touched) })
+        } else if (seasonDelta && f.personal && (rosterStable || localSettlement)) {
+          const current = world
+          const fullRoster = (t: World['towns'][number]) =>
+            (localSettlement && settlementPhase(current, t.id) === p) || lineTowns.includes(t.id)
+          // Harvest pay changes the carrier's purse and town accounts. A full
+          // census is only needed for a simultaneous settlement or factory shift.
+          const edits: RosterEdit[][] = []
+          for (const { town, id: person } of payees) {
+            const t = current.towns[town]
+            if (fullRoster(t)) continue
+            const i = t.people.alive.findIndex(r => r.id === person)
+            if (i >= 0) (edits[town] ??= []).push([i, t.people.alive[i]])
+          }
+          send({
+            id,
+            type: 'residentBeat',
+            ...(edits.length ? { edits } : {}),
+            incrementalClans: !!touched,
+            state: packResidentBeat(
+              current,
+              partialRosters ? fullRoster : undefined,
+              touched,
+            ),
+          })
+        } else {
           const { map, ...state } = world
           send({ id, type: 'update', state })
         }

@@ -11,7 +11,7 @@ export function plots(w: World): Plot[] {
   if (!w.flow) return []
   const changed = new Set(Object.keys(w.flow.resources).map(Number))
   for (const receipt of w.landUse ?? [])
-    if (['伐木', '采矿', '捕鱼'].includes(receipt.kind)) changed.add(receipt.tile)
+    if (['伐木', '采矿', '捕鱼', '采药', '割麻'].includes(receipt.kind)) changed.add(receipt.tile)
   const out: Plot[] = []
   for (const tile of changed) {
     const stock = tileResources(w, tile)

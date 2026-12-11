@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
+import { FamilyWork, familyStudies } from './FamilyWork'
 import { issuance, dose, sumMoney, reasons, pay } from './core/household'
 import { households } from './core/migration'
 import type { Person } from './core/people'
@@ -60,7 +61,8 @@ function Group({ g, visit }: { g: AccountGroup; visit: (p: Person) => void }) {
 }
 const budgetNote =
   '本期从夏季起算。家庭按同村未成年子女与父母合并，其余居民单列。合计包含户内转账，净额抵消户内往来。'
-export function Wallet({ w, t, p, jump }: { w: World; t: Town; p: Person; jump: (r: Person) => void }) {
+export function Wallet({ w, t, p, jump, follow }: { w: World; t: Town; p: Person; jump: (r: Person) => void; follow?: (id: number) => void }) {
+  const family = households(t).find(g => g.includes(p)) ?? [p]
   const entries = []
   const j = p.journal
   let balance = p.wealth
@@ -104,13 +106,16 @@ export function Wallet({ w, t, p, jump }: { w: World; t: Town; p: Person; jump: 
       </h4>
       {entries.length ? entries : <p>尚无铜币收支。</p>}
       <h4>同户预算</h4>
-      <Group g={group(households(t).find((g) => g.includes(p))!)} visit={jump} />
+      <Group g={group(family)} visit={jump} />
+      <FamilyWork members={family} studies={familyStudies(w)} width={w.map.width} follow={follow} />
       <p>{budgetNote}</p>
     </div>
   )
 }
 
-export function HouseholdPanel({ w, t, inspect }: { w: World; t: Town; inspect: (id: number) => void }) {
+export function HouseholdPanel({ w, t, inspect, follow }: { w: World; t: Town; inspect: (id: number) => void; follow: (id: number) => void }) {
+  const studies = familyStudies(w)
+  const [studying, onlyStudying] = useState(false)
   const [query, setQuery] = useState('')
   const [poor, setPoor] = useState(true)
   const [page, setPage] = useState(0)
@@ -124,6 +129,7 @@ export function HouseholdPanel({ w, t, inspect }: { w: World; t: Town; inspect: 
   const low = amounts.filter((v) => v < 4).length
   const q = query.trim().replace(/^#/, '')
   const groups = households(t)
+    .filter(g => !studying || g.some(p => studies.some(s => s.student === p.id)))
     .filter((g) => !q || g.some((p) => p.name.includes(q) || String(p.id) === q))
     .map(group)
     .sort((a, b) => (poor ? a.average - b.average : b.average - a.average))
@@ -178,6 +184,7 @@ export function HouseholdPanel({ w, t, inspect }: { w: World; t: Town; inspect: 
       <h4>同户预算 {groups.length} 户</h4>
       <p>{budgetNote} 点击姓名查看个人账目。</p>
       <div className="hh-tools">
+        {w.flow?.community && studies.length > 0 && <button aria-pressed={studying} onClick={() => { onlyStudying(!studying); setPage(0) }}>有学艺记录的家庭</button>}
         <input
           placeholder="姓名或居民编号"
           aria-label="查找家庭"
@@ -207,7 +214,10 @@ export function HouseholdPanel({ w, t, inspect }: { w: World; t: Town; inspect: 
       </div>
       {!groups.length && <p>没有可显示的居民。</p>}
       {groups.slice(here * 6, (here + 1) * 6).map((g) => (
-        <Group g={g} key={g.residents[0].id} visit={(p) => inspect(p.id)} />
+        <Fragment key={g.residents[0].id}>
+          <Group g={g} visit={p => inspect(p.id)} />
+          <FamilyWork members={g.residents} studies={studies} width={w.map.width} follow={follow} />
+        </Fragment>
       ))}
     </div>
   )

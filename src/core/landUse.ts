@@ -1,18 +1,35 @@
 import type { Job, Town, World } from './types'
 import type { Trip } from './migration'
 import { effort, type Person } from './people'
-import { deployed } from './campaign'
+import { carrierBusy, orderTime } from './traffic'
+import { assignedResidents } from './assignments'
+
+export type CarrierTime = {
+  depart: number
+  site: number
+  pickup: number
+  arrive: number
+  home: number
+}
+export type Carrier = {
+  person: number
+  cargo: NonNullable<LandUse['cargo']>
+  traffic?: import('./traffic').HaulTraffic
+  schedule?: CarrierTime
+  paid?: number
+  status?: '待采' | '在途' | '已交' | '取消'
+}
 
 /** Season receipts, or in flow mode planned and in-transit deliveries. */
 export type LandUse = {
   id: string
   tick: number
   town: number
-  kind: '伐木' | '采矿' | '捕鱼' | '狩猎' | '海贸' | '补给' | '采集' | '陆运'
+  kind: '伐木' | '采矿' | '捕鱼' | '狩猎' | '海贸' | '补给' | '采集' | '陆运' | '采药' | '割麻'
   phase?: '出发' | '运回' | '入库'
-  cargo?: { good: '木材' | '矿石' | '煤炭' | '粮食'; amount: number }[]
+  cargo?: { good: '木材' | '矿石' | '煤炭' | '粮食' | '纤维' | '草药'; amount: number }[]
   /** Named carriers and their individual shares of the manifest (2.6). */
-  crew?: { person: number; cargo: NonNullable<LandUse['cargo']> }[]
+  crew?: Carrier[]
   person?: number
   trip?: number
   event?: number
@@ -29,6 +46,7 @@ type Field = { tile: number; score: number }
 type Options = {
   parent: Map<number, number>
   wave: Map<number, number>
+  plants: Field[]
   forest: Field[]
   rock: Field[]
   sea: number[]
@@ -71,7 +89,7 @@ export function grounds(w: World, t: Town): Sites {
   // pooled reserves, not independent inventories at every map pixel.
   const parent = new Map([[start, -1]])
   const options: Options | undefined = w.flow
-    ? { parent, wave: new Map(), forest: [], rock: [], sea: [] }
+    ? { parent, wave: new Map(), plants: [], forest: [], rock: [], sea: [] }
     : undefined
   let frontier = [start]
   let grove = -1,
@@ -87,6 +105,8 @@ export function grounds(w: World, t: Town): Sites {
     for (const k of frontier) {
       const type = tiles[k],
         nearest = Math.abs(step - 13)
+      if (step >= 3 && step <= 12 && (type === 2 || type === 3 || type === 4))
+        options?.plants.push({ tile: k, score: Math.abs(step - 6) })
       if (step <= 20 && type === 4) options?.forest.push({ tile: k, score: nearest })
       if (step <= 20 && type === 4 && nearest < woodDist) {
         grove = k
@@ -144,6 +164,7 @@ export function grounds(w: World, t: Town): Sites {
     }
   }
   if (options) {
+    options.plants.sort((a, b) => a.score - b.score)
     options.forest.sort((a, b) => a.score - b.score)
     options.rock.sort((a, b) => a.score - b.score)
     out.options = options
@@ -188,12 +209,17 @@ function add(w: World, t: Town, work: Work, by?: Person) {
   ;(w.landUse ??= []).push({ id, town: t.id, tick: w.tick, ...work })
 }
 export function workers(w: World, t: Town) {
-  const busy = deployed(w, t.id),
+  const busy = assignedResidents(w, t.id),
     city = w.industry?.cities[t.id]
   for (const x of w.landUse ?? []) {
-    if (x.person) busy.add(x.person)
-    for (const member of x.crew ?? []) busy.add(member.person)
+    if (x.tick !== w.tick && w.flow?.traffic) {
+      for (const m of x.crew ?? []) if (carrierBusy(m, orderTime(w,x,0))) busy.add(m.person)
+    } else {
+      if (x.person) busy.add(x.person)
+      for (const member of x.crew ?? []) busy.add(member.person)
+    }
   }
+  for (const worker of t.housing?.shift?.workers ?? []) busy.add(worker.person)
   if (city?.project?.builder) busy.add(city.project.builder)
   if (city?.orders.length) busy.add(city.orders.at(-1)!.worker.id)
   // City construction usually hires the first producer. Prefer other workers.

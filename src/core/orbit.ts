@@ -4,7 +4,7 @@ import { initEco, goods } from './economy'
 import { initPeople, resettle, live } from './people'
 import { initPolity, found } from './polity'
 import { plan, ongoing, conclude } from './plans'
-import { deployed } from './campaign'
+import { assignedResidents } from './assignments'
 import { households } from './migration'
 import { assembly } from './council'
 import { hash } from './random'
@@ -254,7 +254,7 @@ function buildPort(w: World, t: Town, emit: Emit) {
 export const awaySeasons = 12
 const flightCost = 60
 function settlers(t: Town, w: World) {
-  const absent = w.progressive ? deployed(w) : undefined
+  const absent = w.progressive ? assignedResidents(w) : undefined
   const groups = households(t).filter(
     (g) =>
       g.some((p) => p.age >= 64 && p.age < 170 && p.traits[4] >= 40) &&

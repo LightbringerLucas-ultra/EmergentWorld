@@ -26,7 +26,7 @@ export const clamp = (a: number) => Math.min(1, Math.max(0, a))
 
 export function active(w: World): Activity[] {
   const records = [...(w.landUse ?? []), ...freightActs(w)].filter(
-    (e) => e.tick === w.tick && (e.amount > 0 || (w.flow && e.phase)) && w.towns[e.town],
+    (e) => (e.tick === w.tick || (w.flow?.traffic && e.crew?.some(m => m.traffic))) && (e.amount > 0 || (w.flow && e.phase)) && w.towns[e.town],
   )
   if (!records.length) return []
   const away = new Set(units(w).flatMap((v) => v.members.map((person) => person.id)))
@@ -121,23 +121,33 @@ function realtime(a: Activity, progress: number) {
   const last = a.points.length - 1,
     shipment = a.shipment,
     trip = a.log.trip != null
-  const taken = a.log.phase === '运回'
+  // At a shared site the work animation follows a resident who is actually
+  // working there. Once everyone leaves, use the most recent real pickup.
+  const people = a.log.crew?.[0]?.schedule ? a.log.crew : undefined
+  const atSite = people?.find((m) => m.schedule && m.status === '待采' && h >= m.schedule.site)
+  const recent = people?.reduce<typeof atSite>((last, m) => {
+    if (!m.schedule || m.status === '待采' || m.status === '取消') return last
+    return !last || m.schedule.pickup > last.schedule!.pickup ? m : last
+  }, undefined)
+  const timing = (atSite ?? recent ?? people?.[0])?.schedule
+  const siteAt = timing?.site ?? 4,
+    pickup = timing?.pickup ?? 8,
+    arrive = timing?.arrive ?? 12
+  const taken = people ? !!recent && !atSite : a.log.phase === '运回'
   const delivered = shipment ? shipment.status !== '在途' : trip || a.log.phase === '入库'
   const loaded = shipment ? shipment.status !== '退还' : a.log.amount > 0 && (taken || delivered)
-  const harvesting = !shipment && !taken && !delivered && h >= 4 && !trip
-  // Keep the resource intact until the tick-8 debit. The first half
-  // beat afterwards shows the tree toppling, fragments or the lifted net.
-  const unloading = taken && loaded && h < 8.65
-  const turn = clamp((h - 8.65) / 3.35)
+  const harvesting = !shipment && !taken && !delivered && h >= siteAt && !trip
+  const unloading = taken && loaded && h < pickup + 0.65
+  const turn = clamp((h - pickup - 0.65) / (arrive - pickup - 0.65))
   const work = !a.log.amount
     ? 0
     : delivered
       ? 1
       : unloading
-        ? 0.67 + 0.33 * clamp((h - 8) / 0.65)
+        ? 0.67 + 0.33 * clamp((h - pickup) / 0.65)
         : taken
           ? 1
-          : 0.67 * clamp((h - 4) / 4)
+          : 0.67 * clamp((h - siteAt) / (pickup - siteAt))
   const step = shipment
     ? shipment.cursor + (nextCursor(shipment) - shipment.cursor) * (delivered || now >= 24 ? 0 : h - now)
     : trip
@@ -146,7 +156,7 @@ function realtime(a: Activity, progress: number) {
         ? 0
         : taken
           ? last * (1 - turn)
-          : last * clamp(h / 4)
+          : last * clamp(h / siteAt)
   const q = atStep(a.points, step)
   const right = step < last ? Math.floor(step) + 1 : last,
     left = Math.max(0, right - 1)
@@ -185,7 +195,7 @@ function realtime(a: Activity, progress: number) {
         ? 0.68 + 0.28 * turn
         : harvesting
           ? 0.28 + work * 0.4
-          : 0.28 * clamp(h / 4)
+          : 0.28 * clamp(h / siteAt)
   return {
     p,
     work,

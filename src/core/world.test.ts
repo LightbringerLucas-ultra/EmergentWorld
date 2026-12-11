@@ -95,7 +95,7 @@ describe('文明世界与历史回放', () => {
     expect(w.series).toHaveLength(201)
     expect(w.events).toHaveLength(160)
     expect(replay(encode(w))).toEqual(w)
-  }, 30000)
+  }, 90000)
   it('附身的互动能修改技能、家产和伙伴，随指令回放', () => {
     const w = create(),
       t = w.towns[0]

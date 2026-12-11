@@ -6,7 +6,7 @@ import { closed } from './industry'
 import { embargo } from './social'
 import { machineTask } from './orbit'
 import { coastTrade, fieldwork } from './landUse'
-import { planGather, unload, backfill } from './extraction'
+import { botanicalLabor, planGather, unload, backfill } from './extraction'
 export { collect } from './extraction'
 import { habitat, initNature, grow, settleNature, disperse, type Nature } from './ecology'
 import { eras, type Town, type Labor, type World, type Emit } from './types'
@@ -59,6 +59,8 @@ type Production = {
   fishing: number
 }
 export interface Economy {
+  receivingPaused?: boolean
+  lines?: import('./productionLines').ProductionLine[]
   pending?: Production
   fish?: { stock: number; max: number; grew: number; caught: number }
   nature: Nature
@@ -92,6 +94,16 @@ export interface Economy {
   deals: Deal[]
   foodNote: string
   generated: number
+}
+export const productionEffect: Readonly<Record<string,string>> = {
+  耕作:'解锁梯田，工人携种、耕灌并送粮入仓',
+  冶炼:'解锁炭炉，在矿层上建炉并运木，炼成金属后送仓',
+  灵术:'可设林下灵圃，用林木、泉水、草药培育灵晶，并可用灵晶抵御灾害',
+  蒸汽动力:'可在煤层建设蒸汽工场，用煤炭驱动机床并储能',
+  灵能机:'可建灵能工场，以灵晶驱动机床',
+  风电:'可在可达地块架设风轮，储能运抵后可用',
+  电子计算:'可建设芯片工坊，实际投入石料、金属和能量',
+  机械生命:'可建设机体装配线，用芯片、机件和能量组装机体，启用后可分选炭炉弃渣',
 }
 export interface Discovery {
   name: string
@@ -198,8 +210,8 @@ export const discoveries: Discovery[] = [
     effect: '启用首台机械，后续个体可自主制造',
   },
 ]
-const unitCost: Cost = { 芯片: 2, 机件: 4, 能量: 10 }
-const unitLimit = 48
+export const unitCost: Cost = { 芯片: 2, 机件: 4, 能量: 10 }
+export const unitLimit = 48
 export const reserve = 120
 const prices: Record<Good, number> = {
   粮食: 1,
@@ -328,12 +340,13 @@ function dispatchMachines(w: World, t: Town) {
   const demand = Math.min(reserve - s.能量, Math.max(0, 64 + t.machines - s.能量))
   const wind =
     [21, 12, 30, 24][w.tick % 4] + (e.inventions.风轮 ? 8 : 0) + (e.sails ? 5 : 0) + variants(e, '金属') * 2
-  e.generated = known(e, '风电') ? Math.min(demand, wind) : 0
+  const physical = w.flow?.transitions && t.id !== 16
+  e.generated = !physical && known(e, '风电') ? Math.min(demand, wind) : 0
   for (const [tech, fuel, value] of [
     ['灵能机', '灵晶', 10],
     ['蒸汽动力', '煤炭', 8],
   ] as const) {
-    if (!known(e, tech)) continue
+    if (physical || !known(e, tech)) continue
     const burn = Math.min(s[fuel], 4, Math.floor((demand - e.generated) / value))
     s[fuel] -= burn
     e.generated += burn * value
@@ -355,7 +368,7 @@ function dispatchMachines(w: World, t: Town) {
   return counts
 }
 
-function industry(t: Town, workers: number, delivered = false) {
+function industry(t: Town, workers: number, delivered = false, physical = false) {
   if (!workers) return
   const e = t.eco,
     s = e.stock
@@ -370,6 +383,7 @@ function industry(t: Town, workers: number, delivered = false) {
     e.nature.flow.extraction = mine + coal
   }
   s.石料 = Math.min(reserve, s.石料 + loads)
+  if (physical) return
   if (known(e, '冶炼')) {
     const metal = Math.min(s.矿石, s.木材, loads, Math.max(0, 36 - s.金属))
     s.矿石 -= metal
@@ -452,10 +466,14 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
     const loads = Math.ceil((labor.生产 + units.制造 * 2 + (equipped ? 2 : 0)) / 2)
     const space = Math.max(t.pop, t.capacity) * 4 + t.pop - t.food - e.nature.flow.hunt * 3 - units.农务 * 5
     production.fishing = planGather(w, t, loads, units.制造 > 0, g, space)
+    if (w.flow.community)
+      production.labor = { ...labor, 采集: Math.max(0, g - botanicalLabor(w, t)) }
     e.pending = production
     t.harvest = e.shipping = e.gained = 0
     t.need = t.pop
-    e.foodNote = '本季作业正在进行，第 12 刻结算收获。'
+    e.foodNote = w.flow.personal
+      ? '渔获和猎物由居民各自运回，粮仓随到随收。'
+      : '本季作业正在进行，第 12 刻结算收获。'
     return
   }
   finishProduction(w, t, emit, production)
@@ -478,15 +496,31 @@ function finishProduction(w: World, t: Town, emit: Emit, p: Production, landed?:
     s = e.stock,
     g = labor.采集
   const { hunt } = e.nature.flow
-  s.纤维 = Math.min(reserve, s.纤维 + Math.ceil(g / 6))
-  s.草药 = Math.min(reserve, s.草药 + Math.ceil((g * e.trees) / e.forestMax / 9))
-  if (g > 0) s.灵晶 = Math.min(reserve, s.灵晶 + 2 * e.spring)
+  const fieldPlants = !!w.flow?.community && t.id !== 16
+  if (!fieldPlants) {
+    s.纤维 = Math.min(reserve, s.纤维 + Math.ceil(g / 6))
+    s.草药 = Math.min(reserve, s.草药 + Math.ceil((g * e.trees) / e.forestMax / 9))
+  }
+  const physical = !!w.flow?.transitions && t.id !== 16
+  if (g > 0 && !(physical && known(e,'灵术'))) s.灵晶 = Math.min(reserve, s.灵晶 + 2 * e.spring)
   const equipped = t.pop > 0 && (w.industry?.cities[t.id]?.supplies ?? 0) > 0
   const ore = e.ore,
     coal = e.coal
-  industry(t, labor.生产 + units.制造 * 2 + (equipped ? 2 : 0), landed !== undefined)
+  industry(t, labor.生产 + units.制造 * 2 + (equipped ? 2 : 0), landed !== undefined, physical)
   settleNature(w, t, labor, emit, burned)
-  const space = Math.max(t.pop, t.capacity) * 4 + t.pop - t.food - hunt * 3 - units.农务 * 5
+  const personal = !!w.flow?.personal && t.id !== 16 && landed !== undefined
+  // Early catches are already in t.food. Leave room for the actual remaining manifests.
+  const fieldReserve = personal
+    ? (w.landUse ?? []).reduce((n, task) => {
+        if (task.tick !== w.tick || task.town !== t.id || !task.crew) return n
+        for (const member of task.crew) {
+          if (member.status !== '待采' && member.status !== '在途') continue
+          for (const c of member.cargo) if (c.good === '粮食') n += c.amount
+        }
+        return n
+      }, 0)
+    : hunt * 3
+  const space = Math.max(t.pop, t.capacity) * 4 + t.pop - t.food - fieldReserve - units.农务 * 5
   const fish =
     landed !== undefined
       ? { food: landed, labor: p.fishing }
@@ -497,7 +531,7 @@ function finishProduction(w: World, t: Town, emit: Emit, p: Production, landed?:
   const fieldLabor = g - (fish?.labor ?? 0)
   const base = Math.round(fieldLabor * 2.5 + labor.生产 * 1.2 + labor.贸易 * 0.3 + labor.守护 * 0.5)
   const farming =
-    (known(e, '耕作') ? 135 : 100) + (e.inventions.水车 ? 9 : 0) + (e.sails ? 5 : 0) + variants(e, '石料') * 2
+    (!physical && known(e, '耕作') ? 135 : 100) + (e.inventions.水车 ? 9 : 0) + (e.sails ? 5 : 0) + variants(e, '石料') * 2
   if (e.sails) e.sails--
   const field = Math.min((t.capacity * w.setup.limit) / 500, base)
   const climate = [99, 115, 151, 58][season]
@@ -507,20 +541,23 @@ function finishProduction(w: World, t: Town, emit: Emit, p: Production, landed?:
   )
   const room = space - catchFood
   const crops = Math.min(potential, Math.max(0, room))
-  const flax = Math.min(reserve - s.纤维, Math.floor((potential - crops) / 12))
+  const flax = fieldPlants ? 0 : Math.min(reserve - s.纤维, Math.floor((potential - crops) / 12))
   s.纤维 += flax
-  t.harvest = crops + hunt * 3 + units.农务 * 5 + catchFood
+  const newFood = crops + (personal ? 0 : hunt * 3) + units.农务 * 5 + catchFood
+  t.harvest = (personal ? t.harvest : 0) + newFood
   t.need = t.pop
-  t.food += t.harvest
+  t.food += newFood
   e.foodNote =
     `田地基数 ${field}，农法 ${farming}% × 季节 ${climate}% × 肥力 ${t.fertility}% × 天候 ${sky}%` +
     (shield ? '（灵术抵灾）' : '') +
     (t.blessing ? ' × 繁荣 130%' : '') +
     ` × 生态 ${e.nature.multiplier}%` +
     (e.nature.flow.conserved ? '（休养山林）' : '') +
-    `。田地产粮 ${crops}，狩猎 ${hunt * 3}，机械 ${units.农务 * 5}。` +
+    (personal
+      ? `。田地产粮 ${crops}，机械 ${units.农务 * 5}。渔获和猎物按个人到仓时间计入。`
+      : `。田地产粮 ${crops}，狩猎 ${hunt * 3}，机械 ${units.农务 * 5}。`) +
     (catchFood ? `另有近海渔获 ${catchFood} 份。` : '') +
-    (crops < potential ? `按仓容减种 ${potential - crops} 份，兼作纤维 ${flax}。` : '')
+    (crops < potential ? (fieldPlants ? `按仓容减种 ${potential - crops} 份。` : `按仓容减种 ${potential - crops} 份，兼作纤维 ${flax}。`) : '')
   e.gained =
     Math.round(Math.sqrt(labor.研究)) +
     units.演算 +
@@ -836,7 +873,7 @@ function invent(w: World, t: Town, emit: Emit) {
   }
 }
 
-function assemble(w: World, t: Town) {
+export function assemble(w: World, t: Town) {
   t.machines++
   t.eco.units.push({ id: ++t.eco.assembled, born: w.tick, task: '休眠', wear: 0 })
 }
@@ -874,7 +911,11 @@ export function develop(w: World, t: Town, emit: Emit): void {
           )
           return
         }
-      } else conclude(w, pending, '已推广 · ' + d.effect)
+      } else {
+        if(w.flow?.community && t.id!==16 && productionEffect[d.name] &&
+          !t.eco.lines?.some(l=>l.tech===d.name && l.school?.qualified!==undefined)) continue
+        conclude(w, pending, '已推广 · ' + d.effect)
+      }
       const unlock = t.era < d.era
       t.era = Math.max(t.era, d.era)
       const parents = d.requires.map((r) => e.tech[path(e, r)!]!)
@@ -892,15 +933,16 @@ export function develop(w: World, t: Town, emit: Emit): void {
         t.name + '掌握' + d.name + (unlock ? '，进入' + eras[t.era] + (t.era === 2 ? '' : '时代') : ''),
         (source ? '已有' + source + '。' : '') +
           `余粮 ${t.food}，人口 ${t.pop}，投入知识 ${d.knowledge * (t.effort ?? 1)} 和${costLabel(d.cost)}。` +
-          d.effect +
+          (w.flow?.transitions && t.id !== 16 && productionEffect[d.name] ? productionEffect[d.name] : d.effect) +
           '。',
         true,
         parents,
       )
-      if (d.name === '机械生命') assemble(w, t)
+      if (d.name === '机械生命' && !(w.flow?.transitions && t.id !== 16)) assemble(w, t)
       return
     }
   invent(w, t, emit)
+  if (w.flow?.transitions && t.id !== 16) return
   const restart = t.era === 4 && !t.machines && t.pop > 0
   if ((restart || e.units.some((u) => u.task === '制造')) && t.machines < unitLimit && pay(e, unitCost)) {
     assemble(w, t)
@@ -963,7 +1005,9 @@ export function checkEco(w: World, t: Town): void {
     integer(id!, 0, w.nextId - 1)
     era = Math.max(era, d!.era)
   }
-  check(era === t.era && e.assembled > 0 === known(e, '机械生命'))
+  check(era === t.era)
+  if (w.flow?.transitions && t.id !== 16) check(!e.assembled || known(e,'机械生命'))
+  else check(e.assembled > 0 === known(e, '机械生命'))
   integer(e.assembled)
   integer(e.retired)
   integer(e.sails, 0, 8)

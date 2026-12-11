@@ -10,7 +10,7 @@ import { herd, animal, type Animal } from './wildlife'
 import { pen } from './draw'
 import { personSprite } from './resident'
 
-export type Focus = { person: number } | { site: number } | null
+export type Focus = { person: number } | { site: number; court?: number } | null
 export type StreetState = {
   t: Town
   seed: string

@@ -525,7 +525,7 @@ export function PeoplePanel({
                   ) : view === '家谱' ? (
                     <Family w={w} t={t} k={k} jump={jump} />
                   ) : view === '账目' ? (
-                    <Wallet w={w} t={t} p={k} jump={jump} />
+                    <Wallet w={w} t={t} p={k} jump={jump} follow={locate} />
                   ) : (
                     <Mind key={k.id} t={t} p={k} w={w} apply={apply} />
                   )}

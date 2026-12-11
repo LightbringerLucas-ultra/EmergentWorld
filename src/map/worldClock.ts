@@ -38,12 +38,12 @@ export function worldClock(now = () => performance.now()) {
       const timestamp = now(),
         start = w.flow.phase + fraction
       const wanted = Math.max(0, carry + ((timestamp - last) * speed) / 650)
-      const span = Math.min(1 - fraction, 0.5, wanted)
+      const span = Math.min(1 - fraction, w.flow.personal ? 1 : 0.5, wanted)
       last = timestamp
       const end = bound ? bound(start, start + span) : start + span
       fraction = Math.min(1, fraction + Math.max(0, end - start))
       if (fraction > 1 - 1e-7) fraction = 1
-      carry = fraction === 1 ? Math.min(0.4, Math.max(0, wanted - span)) : 0
+      carry = fraction === 1 ? Math.min(w.flow.personal ? 0.75 : 0.4, Math.max(0, wanted - span)) : 0
     },
     rate,
     paused: () => speed === 0,
