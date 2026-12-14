@@ -1,4 +1,10 @@
 import { linePeopleTowns } from './core/productionLines'
+import { civicLog, unpackLocal, withCivicLog } from './core/civic'
+import { nextCivic } from './civicEvents'
+import { nextMacro } from './macroView'
+import { isSupply } from './provisionView'
+import { stepSupply } from './supplyWatch'
+import { recallMoment, recallSupply } from './macroRecall'
 import { fieldRosterDirty } from './core/fieldCampaign'
 import { observeLineages } from './core/people'
 import { botanicalPayees, hasCarrierWork } from './core/extraction'
@@ -20,17 +26,42 @@ import {
   type World,
 } from './core'
 import { packSeason, seasonStart } from './delta'
-import { recipe, maxTick, brushes } from './core/rules'
+import { encode, recipe, maxTick, brushes } from './core/rules'
 import type { Request, Reply } from './protocol'
 import { captureBallots } from './core/referendum'
 import { captureBallots as oldCapture } from './v13/referendum'
 import { replay as oldReplay } from './v13'
+// This path belongs only to the bundled, action-free scene picker. Continue
+// the displayed world on an isolated copy. Require the same full digest as
+// a replay from the seed, and use the normal reader for all other cases.
+function continueSample(w:World,data:unknown,progress:(n:number)=>void) {
+  const file=data as ReturnType<typeof encode>
+  if(!w.macro||!w.flow||!file?.setup?.macro||file.version!==6||w.seed!==file.seed||
+    w.actions.length||file.actions?.length!==0||JSON.stringify(w.setup)!==JSON.stringify(file.setup)||
+    !Number.isInteger(file.tick)||file.tick<w.tick||file.tick>maxTick)return
+  const target=file.phase??24, start=w.tick
+  if(file.tick===w.tick && target<w.flow.phase)return
+  if(w.tick<file.tick&&w.flow.phase!==24)step(w)
+  while(w.tick<file.tick-1){
+    step(w)
+    if((w.tick-start)%40===0)progress(Math.floor(100*(w.tick-start)/(file.tick-start)))
+  }
+  if(w.tick!==file.tick||w.flow.phase!==target)advancePhase(w,target)
+  if(JSON.stringify(encode(w))===JSON.stringify(data))return w
+}
 let world: World | undefined
-self.onmessage = ({ data: { id, command, seasonDelta, displayed } }: MessageEvent<Request>) => {
-  const send = (reply: Reply, transfer: ArrayBuffer[] = []) => self.postMessage(reply, { transfer })
+self.onmessage = ({ data: { id, command, seasonDelta, displayed, displayedNotes } }: MessageEvent<Request>) => {
+  // Never let a prefetched action leak into the notes of the displayed world.
+  if (displayed) world = withCivicLog(displayed, displayedNotes)
+  const priorNotes = world && civicLog(world)
+  const send = (reply: Reply, transfer: ArrayBuffer[] = []) => {
+    if (world && (reply.type === 'world' ||
+      ((reply.type === 'update' || reply.type === 'residentBeat') && civicLog(world) !== priorNotes)))
+      reply.civic = civicLog(world)
+    self.postMessage(reply, { transfer })
+  }
   const progress = (percent: number) => send({ id, type: 'progress', percent })
   // Player input always starts at the beat visible when the command was issued.
-  if (displayed) world = displayed
   const previous = world
   try {
     switch (command.type) {
@@ -82,13 +113,14 @@ self.onmessage = ({ data: { id, command, seasonDelta, displayed } }: MessageEven
           fieldActive = !!f.transitions && (world.society.cases.some(c => c.campaign?.field && c.campaign.phase !== '结束') || world.industry.cities.some(c => c.warSites?.some(s => s.damage > 0 || s.repair !== undefined))),
           lineTowns = f.transitions ? linePeopleTowns(world, p) : [],
           payees = f.community ? botanicalPayees(world, p) : [],
-          lineActive = !!f.transitions && world.towns.some(t => t.eco.lines?.some(l =>
+          lineActive = !!f.transitions && world.towns.some(t => t.eco.lines?.some(l => !!l.crop ||
             l.person !== undefined || (l.school && l.school.stage !== '已归' && l.school.stage !== '待人'))),
           rosterStable =
             !fieldDirty && !labourShift &&
             ((p > 0 && p < 24 && (p < 16 || p === 21 || p === 23) && p !== 2) || (p === 2 && !world.trips.length && !world.society.missions?.length)),
           localSettlement = p >= 16 && p <= 20 && !labourShift && !fieldDirty,
           silent =
+            !(f.urban && p === 6 && world.industry.cities.some(c => c.orders.at(-1)?.escrow)) &&
             !fieldActive && !lineActive && !lineTowns.length && !payees.length &&
             (!f.individual || (p !== 2 && !buildShift)) &&
             !(f.personal && (hasCarrierWork(world, p) || housingDue(world, p))) &&
@@ -154,9 +186,15 @@ self.onmessage = ({ data: { id, command, seasonDelta, displayed } }: MessageEven
       }
       case 'restore': {
         let saved: World | undefined
+        if(command.sample && displayed && world) {
+          try { saved=continueSample(world,command.data,progress) } catch { /* verify from seed */ }
+        }
         if (command.snapshot) {
           try {
-            saved = resumeLocal(command.data, command.snapshot)
+            const cached = unpackLocal(command.snapshot, (command.data as { digest: string }).digest)
+            // A pre-2.13 continuous snapshot lacks public receipts. Rebuild
+            // those from its verified history instead of showing empty sites.
+            if (cached && (!cached.flow || command.snapshot.mapNotes)) saved = resumeLocal(command.data, cached)
           } catch {
             /* Invalid cache. Verify by replay. */
           }
@@ -164,13 +202,18 @@ self.onmessage = ({ data: { id, command, seasonDelta, displayed } }: MessageEven
         world = saved ?? replay(command.data, undefined, progress)
         break
       }
+      case 'recall':
+        world = 'supply' in command
+          ? recallSupply(command.data, command.supply, progress)
+          : recallMoment(command.data, command.event, progress)
+        break
       case 'rewind':
         if (!world && !command.data) throw Error('请先创建世界')
         world = replay(command.data ?? recipe(world!), command.tick, progress)
         break
       case 'act': {
         if (!world) throw Error('请先创建世界')
-        const next = structuredClone(world)
+        const next = withCivicLog(structuredClone(world), civicLog(world))
         intervene(next, command.action)
         world = next
         if (brushes.includes(command.action.power)) break
@@ -180,7 +223,7 @@ self.onmessage = ({ data: { id, command, seasonDelta, displayed } }: MessageEven
       }
       case 'advance': {
         const n = command.count
-        if (!world || !Number.isInteger(n) || n < 1 || n > maxTick - world.tick)
+        if (!world || !Number.isInteger(n) || n < 1 || n > maxTick - world.tick + Number(!!world.flow && world.flow.phase < 24))
           throw Error('最多推演至第 10,001 年春')
         const watched =
           command.until === 'person' ? watch(world, command.person ?? -1, command.family) : undefined
@@ -210,9 +253,17 @@ self.onmessage = ({ data: { id, command, seasonDelta, displayed } }: MessageEven
             trade = world.orbit.trade
           const eras = world.towns.map((t) => t.era),
             history = world.history.length
+          const startTick = world.tick, startPhase = world.flow?.phase ?? 24
           for (let i = 0; i < n; i++) {
             const first = world.nextId
+            if (command.until === 'macro' && command.macro && isSupply(command.macro.topic) && world.macro?.provision) {
+              if (stepSupply(world,command.macro)) break
+              if (n >= 80 && i % 20 === 0) progress(Math.floor((i * 100) / n))
+              continue
+            }
             step(world)
+            if (command.until === 'civic' && nextCivic(world, command.civicTopic ?? '全部', startTick, startPhase)) break
+            if (command.until === 'macro' && command.macro && nextMacro(world, command.macro, startTick, startPhase)) break
             if (command.until === 'ocean' && world.landUse?.some((e) => e.kind === '海贸')) break
             if (command.until === 'birth' && world.life?.births.some((b) => b.town < 16)) break
             if (

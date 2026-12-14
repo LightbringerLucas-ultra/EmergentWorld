@@ -1,5 +1,6 @@
 import type { Town, World, Emit } from './types'
 import type { Person } from './people'
+import { observeCivic } from './civic'
 
 export const policies = ['休养山林', '邻里互济', '开办公学', '拓建家园'] as const
 export function initialCouncil() {
@@ -72,6 +73,7 @@ export function assembly(w: World, t: Town, emit: Emit) {
     const pick = c.tally[old] === max ? old : c.tally.indexOf(max)
     c.tick = w.tick
     c.policy = policies[pick]
+    observeCivic(w, t, { kind: '议政', tally: c.tally.slice(), policy: c.policy, prior: policies[old] ?? '' })
     const id = emit(
       t,
       '议政',
@@ -87,6 +89,7 @@ export function assembly(w: World, t: Town, emit: Emit) {
     const cost = Math.min(1 + Math.floor(t.pop / 100), t.eco.stock.纤维)
     t.eco.stock.纤维 -= cost
     t.eco.knowledge += cost * 2
+    observeCivic(w, t, { kind: '公学', fibre: cost })
     c.effect = cost
       ? '本年消耗 ' + cost + ' 份纤维，获得 ' + cost * 2 + ' 点知识。'
       : '今年纤维不足，未开课。'

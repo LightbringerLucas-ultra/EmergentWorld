@@ -14,6 +14,8 @@ import { timing, itineraries, destination, tripColor, type Itinerary, type XY } 
 import { plot, pinAt, showPins } from './convoy'
 
 import { detailTerrain } from './detail'
+import { continentCover, releaseSeason, seasonArt, seasonFrame, type SeasonArt } from './seasonArt'
+import { seasonalScene } from './seasonScene'
 import { citizenScene, describe } from './citizenScene'
 import { cityScene, cityZoom, cityRadius } from './cityScene'
 import { procession } from './procession'
@@ -22,7 +24,9 @@ import { units, type ProcessTarget } from './processData'
 export type { ProcessTarget } from './processData'
 import type { Focus } from './street'
 import { places } from './grounds'
+import { streetName } from '../core/streetPlan'
 export type StreetState = {
+  atlas?: '街景' | '货路'
   town: number
   focus: Focus
   moving?: string
@@ -41,6 +45,11 @@ import { cast, episodes, workKey, type Episode } from '../episodes'
 import { earthScene } from './earthScene'
 import { hearthScene } from './hearthScene'
 import { natureScene } from './natureScene'
+import { civicScene } from './civicScene'
+import { civicSpace, type CivicBox } from './civicLayout'
+import { macroScene } from './macroScene'
+import type { MacroChoice } from '../macroView'
+import { highlighted, inTopic, topicColor, localLabel, concerns, type CivicChoice, type CivicEvent } from '../civicEvents'
 export function mount(
   host: HTMLElement,
   w: World,
@@ -54,15 +63,30 @@ export function mount(
     inspect: (id: number) => void
     episode?: (id: string) => void
     process?: (target: ProcessTarget) => void
+    civic?: (choice?: CivicChoice) => void
+    macro?: (choice?:MacroChoice) => void
   },
 ) {
   const terrain = detailTerrain(),
+    climate = seasonalScene(),
     cities = cityScene(),
     residents = citizenScene(cities.plan),
     travellers = procession(),
     processes = processScene()
   let operation: ProcessTarget | null = null
   cities.sync(w)
+  const publicSite = (town: World['towns'][number], site: number) =>
+    cities.position(town, { site }) ?? town
+  const publicLife = civicScene(publicSite)
+  let civicMode: CivicChoice | undefined
+  const worldLife = macroScene(publicSite,cities.plan)
+  let macroMode: MacroChoice | undefined
+  let macroSpot = ''
+  let macroManual = false
+  let macroFloor = 1
+  let original: { x: number; y: number; px: number } | undefined
+  let preview: { start: number; local?: number } | undefined
+  let publicSpot = ''
   const plants = productionSites()
   const nature = natureScene(),
     earth = earthScene(),
@@ -189,6 +213,7 @@ export function mount(
   let span = bounds(w)
   const fit = () => Math.min(width / span.x, height / span.y) * 0.94
   const limit = () => 700 / fit()
+  const zoomFloor = () => macroMode ? macroFloor : 1
   const zoomLevel = () => (fit() * factor) / T
   const point = (x: number, y: number) => ({
     x: width / 2 + ((x + 0.5) * T - cx) * zoomLevel(),
@@ -198,6 +223,9 @@ export function mount(
     const bound = (p: number, n: number) => {
       // Allow some ocean in the margins to keep the pointer fixed as the camera
       // zooms in from letterboxed overview, even on ultrawide displays.
+      // The focal point in a thematic view is the middle of the visible
+      // region, offset from the canvas centre by the inspector.
+      if (macroMode) return Math.max(-n*T/4, Math.min(p, n*T*1.25))
       const inset = Math.max(0, ((n * T) / 2) * (2 / factor - 1))
       return Math.max(inset, Math.min(p, n * T - inset))
     }
@@ -205,6 +233,15 @@ export function mount(
     cy = bound(cy, w.map.height)
   }
   function reset() {
+    if (macroMode) {
+      macroMode = original = undefined
+      worldLife.clear()
+      feedback?.macro?.()
+    }
+    if (civicMode) {
+      civicMode = original = preview = undefined
+      feedback?.civic?.()
+    }
     lockedScene = false
     operation = null
     keys = null
@@ -307,14 +344,15 @@ export function mount(
   }
   function scale(next: number, x = width / 2, y = height / 2) {
     const before = zoomLevel()
-    factor = Math.max(1, Math.min(limit(), next))
+    factor = Math.max(zoomFloor(), Math.min(limit(), next))
     cx += (x - width / 2) * (1 / before - 1 / zoomLevel())
     cy += (y - height / 2) * (1 / before - 1 / zoomLevel())
     constrain()
   }
   function zoom(delta: number, x = width / 2, y = height / 2) {
+    if (macroMode) macroManual=true
     keys = null
-    const f = Math.max(1, Math.min(limit(), (wheel?.f ?? factor) * 1.48 ** delta))
+    const f = Math.max(zoomFloor(), Math.min(limit(), (wheel?.f ?? factor) * 1.48 ** delta))
     if (reduced.matches) {
       wheel = undefined
       scale(f, x, y)
@@ -324,12 +362,151 @@ export function mount(
     keys = null
     if (px !== undefined) pointer = null
     if (px !== undefined) {
-      factor = Math.max(1, Math.min(700, px) / fit())
+      factor = Math.max(zoomFloor(), Math.min(700, px) / fit())
       wheel = undefined
     }
     cx = (q.x + 0.5) * T
     cy = (q.y + 0.5) * T
     constrain()
+  }
+  function focusMacro(force = true) {
+    if (!macroMode || !w.macro) return
+    if (force) macroManual=false
+    else if(macroManual || wheel || pinch) return
+    const view = worldLife.camera(w,macroMode,width,height,w.flow?.phase ?? 0)
+    if (!force && view.key===macroSpot && !view.trip) return
+    macroSpot=view.key
+    const px = Math.max(.28, view.px)
+    macroFloor = Math.min(1, px / fit())
+    const a={x:view.p.x+(width/2-view.safeX)/px,y:view.p.y+(height/2-view.safeY)/px}
+    center(a,px)
+    cx=(a.x+.5)*T
+    cy=(a.y+.5)*T
+  }
+  function macro(choice?:MacroChoice) {
+    if(!choice) {
+      macroMode=undefined
+      macroSpot=''
+      if(original) {
+        center(original,original.px)
+        original=undefined
+      }
+      worldLife.clear()
+      return
+    }
+    if(!w.macro)return
+    if(!macroMode){
+      original={x:cx/T-.5,y:cy/T-.5,px:zoomLevel()*T}
+      if(local)publish(null)
+      lockedScene=false
+      following=undefined
+      delete canvas.dataset.follow
+      delete canvas.dataset.location
+      delete canvas.dataset.clock
+      operation=null
+      replay=undefined
+      pinned=undefined
+      active=null
+      publicLife.clear()
+    }
+    macroMode=choice
+    focusMacro()
+  }
+  function selectMacro(x:number,y:number) {
+    const id=worldLife.hit(x,y)
+    if(id===undefined||!macroMode)return
+    const close=id===macroMode.town&&macroMode.topic!=='总览'&&macroMode.topic!=='邦交'
+    feedback?.macro?.({...macroMode,town:id,key:undefined,folded:false,close,point:undefined,mine:undefined,tracking:undefined})
+  }
+  function focusCivic() {
+    if (!civicMode) return
+    const area = civicSpace(width, height)
+    const target = highlighted(inTopic(publicLife.events(w), civicMode.topic), civicMode)
+    const safeX = area.x + area.w/2, safeY = area.y + area.h/2
+    let a: XY, px: number
+    if (civicMode.level === '城内' && target) {
+      const id = civicMode.town ?? target.town
+      const t = w.towns[id]
+      const sites = [2, 4, 5, 8, 10].map(i => publicSite(t,i))
+      const left = Math.min(...sites.map(p=>p.x)), right = Math.max(...sites.map(p=>p.x))
+      const top = Math.min(...sites.map(p=>p.y)), bottom = Math.max(...sites.map(p=>p.y))
+      a = { x:(left+right)/2, y:(top+bottom)/2 }
+      px = Math.max(33, Math.min(120, (area.w-62)/(right-left+2), (area.h-36)/(bottom-top+1.8)))
+      publicSpot = 'town/'+id
+    } else if (civicMode.level === '现场' && target) {
+      const id = civicMode.town !== undefined && concerns(target, civicMode.town) ? civicMode.town : target.town
+      const spot = publicSite(w.towns[id], target.site)
+      a = { x: spot.x, y: spot.y + .17 }
+      px = Math.min(380, area.w*.71, area.h*.76)
+      publicSpot = target.key + '/' + id + '/' + spot.x + '/' + spot.y
+    } else {
+      const towns = w.towns.filter(t=>t.pop)
+      const xs=(towns.length?towns:w.towns).map(t=>t.x), ys=(towns.length?towns:w.towns).map(t=>t.y)
+      const left=Math.min(...xs), right=Math.max(...xs), top=Math.min(...ys), bottom=Math.max(...ys)
+      a = { x:(left+right)/2,y:(top+bottom)/2 }
+      px = Math.min(12,Math.max(68,area.w-Math.min(155,area.w*.27))/(right-left+10),
+        Math.max(80,area.h-Math.min(124,area.h*.4))/(bottom-top+9))
+      publicSpot = 'all/'+towns.length
+    }
+    px=Math.max(fit(),px)
+    center({ x:a.x + (width/2-safeX)/px, y:a.y + (height/2-safeY)/px },px)
+    // At overview zoom a right-hand or bottom inspector may cover ocean.
+    // Permit that padding so the inhabited region stays in the usable area.
+    if (civicMode.level === '全境' || !target) {
+      cx = (a.x+.5+(width/2-safeX)/px)*T
+      cy = (a.y+.5+(height/2-safeY)/px)*T
+    }
+  }
+  function civic(choice?: CivicChoice) {
+    preview = undefined
+    if (!choice) {
+      civicMode = undefined
+      if (original) {
+        center(original, original.px)
+        original = undefined
+      }
+      publicLife.clear()
+      return
+    }
+    if (!w.flow) return
+    if (!civicMode) {
+      original={ x:cx/T-.5,y:cy/T-.5,px:zoomLevel()*T }
+      if (local) publish(null)
+      lockedScene=false
+      following=undefined
+      delete canvas.dataset.follow
+      delete canvas.dataset.location
+      delete canvas.dataset.clock
+      operation=null
+      replay=undefined
+      pinned=undefined
+      active=null
+    }
+    civicMode=choice
+    focusCivic()
+  }
+  function playCivic(fraction?:number) {
+    if (!civicMode) return
+    preview={start:performance.now(),local:fraction}
+    holdKey=''
+  }
+  function headline(t:World['towns'][number]) {
+    if (!w.flow || macroMode || civicMode || layer!=='terrain' || replay || operation || active!==null || following!==undefined) return
+    const e=publicLife.events(w).find(x=>concerns(x,t.id) && (x.state==='active' ||
+      (x.rank>=49 && (w.tick-x.tick)*24+frameU-x.phase<24)))
+    if (e) return { tag:localLabel(e,t.id), tint:topicColor[e.topic], event:e }
+  }
+  function publicAt(x:number,y:number) {
+    const hit=publicLife.hit(x,y)
+    if(hit) return hit
+    if (civicMode || !w.flow) return
+    const m=markerAt(markers,x,y)
+    if(m?.label && m.note && x>=m.label.x+20+m.t.name.length*13 && y>=m.label.y && y<=m.label.y+m.label.h)
+      return { town:m.t.id, item:m.note.event }
+  }
+  function seePublic(e:CivicEvent, town:number) {
+    feedback?.civic?.({topic:civicMode?.topic??'全部',key:e.key,town,
+      level:civicMode?.level==='全境'?'城内':'现场'})
   }
   function enter(id: number, f: Focus = null, parcel?: number, go = true) {
     const town = w.towns[id]
@@ -359,6 +536,20 @@ export function mount(
     selected = id
     onSelect(id)
     publish({ town: id, focus: f, parcel, driver })
+  }
+  function streets(id:number, atlas?:StreetState['atlas']) {
+    const t=w.towns[id]
+    if(!t || !w.industry.cities[id]?.urban) return
+    if(!atlas) {enter(id);return}
+    const already=local?.town===id && local.atlas
+    if(!already) {
+      enter(id,null,undefined,false)
+      const small=width<560
+      const scale=Math.min(190, (width-(small?12:237))/5.65, (height-(small?200:82))/4.4)
+      const px=Math.max(42,scale)
+      center({x:t.x-(small?0:111/px), y:t.y+(small?Math.min(1.5,88/px):0)},px)
+    }
+    publish({town:id,focus:null,atlas})
   }
   function look(f: Focus) {
     if (!local) return
@@ -493,6 +684,7 @@ export function mount(
     center(match.q, target.kind === 'construction' ? 145 : scale)
   }
   let land: HTMLCanvasElement | undefined, thumb: string | undefined
+  let mantle: SeasonArt | undefined
   function radar(px: number) {
     const root = feedback?.radar?.()
     if (!root || !land) return
@@ -557,7 +749,22 @@ export function mount(
     if (px !== sentPx || factor !== sentFactor) {
       sentPx = px
       sentFactor = factor
-      feedback?.zoom(Math.log(factor) / Math.log(limit()), factor, px)
+      feedback?.zoom(Math.log(Math.max(1, factor)) / Math.log(limit()), factor, px)
+    }
+    if (macroMode) {
+      if (macroMode.close && macroSpot.includes('/trip/') && !macroManual && !drag && !wheel && !pinch) {
+        const view=worldLife.camera(w,macroMode,width,height,frameU)
+        if (view.trip) {
+          factor=Math.max(1,view.px/fit())
+          cx=(view.p.x+.5+(width/2-view.safeX)/view.px)*T
+          cy=(view.p.y+.5+(height/2-view.safeY)/view.px)*T
+        }
+      }
+      return
+    }
+    if (civicMode) {
+      radar(px)
+      return
     }
     if (lockedScene && replay && !drag) {
       const match = destinationOf(replay)
@@ -636,6 +843,7 @@ export function mount(
     }
   }
   function update(world: World, id: number | null, tile: [number, number] | null = null) {
+    if (w !== world) preview = undefined
     stream.sync(world)
     if (world.flow && replay && world !== w) {
       replay = episodes(world).find((e) => e.key === replay?.key)
@@ -665,6 +873,17 @@ export function mount(
     }
     w = world
     cities.sync(w)
+    if (macroMode && !drag) focusMacro(false)
+    if (civicMode && !drag) {
+      const target = highlighted(inTopic(publicLife.events(w), civicMode.topic), civicMode)
+      if (civicMode.level === '城内' && target) {
+        if (publicSpot !== 'town/'+(civicMode.town ?? target.town)) focusCivic()
+      } else if (civicMode.level === '现场' && target) {
+        const town=civicMode.town!==undefined && concerns(target,civicMode.town) ? civicMode.town : target.town
+        const spot=publicSite(w.towns[town],target.site)
+        if (publicSpot !== target.key+'/'+town+'/'+spot.x+'/'+spot.y) focusCivic()
+      } else if (publicSpot !== 'all/'+w.towns.filter(t=>t.pop).length) focusCivic()
+    }
     if (local && !w.towns[local.town]) publish(null)
     const driver = local?.driver,
       watched = local?.focus && 'person' in local.focus ? local.focus.person : undefined
@@ -674,7 +893,7 @@ export function mount(
     }
     if (local?.driver !== undefined && !w.towns[local.town].people.alive.some((p) => p.id === local!.driver))
       publish({ ...local, driver: undefined, hint: '居民已离开，附身结束' })
-    if (id !== selected && id !== null) {
+    if (!civicMode && !macroMode && id !== selected && id !== null) {
       pinned = undefined
       const town = w.towns.find((t) => t.id === id)
       if (town) {
@@ -739,6 +958,7 @@ export function mount(
     holdWorld: World | undefined
   function paint() {
     if (stopped) return
+    const motion = preview ? preview.local ?? Math.min(1, (performance.now()-preview.start)/3800) : undefined
     const c = game.canvas.getContext('2d')!
     const pin =
       w.flow && stream.paused() && !wheel && !drag && !(replay?.kind === '地形' && frameU < 5)
@@ -760,6 +980,9 @@ export function mount(
             following,
             lockedScene,
             replay?.key,
+            civicMode,
+            macroMode,
+            motion,
             frameU,
             canvas.matches(':focus-visible'),
           ])
@@ -788,13 +1011,19 @@ export function mount(
       (height / 2 - cy * z) * density,
     )
     const px = z * T
+    const season = seasonFrame(w, frameU)
+    if (season && px < 35 && land) {
+      mantle ??= seasonArt(land, true, 768)
+      continentCover(c, mantle, season, w.map.width, w.map.height, T)
+    }
     if (px < 40) air(c, t)
     c.save()
     c.setTransform(density, 0, 0, density, 0, 0)
     const unpaved = replay?.kind === '地形'
     const natural = unpaved ? { ...w, towns: [] } : w
-    terrain.draw(c, natural, point, px, width, height, t)
-    deposits.draw(c, w, point, px, width, height)
+    terrain.draw(c, natural, point, px, width, height, t, season)
+    if (season) climate.surface(c, w, point, px, width, height, season)
+    deposits.draw(c, w, point, px, width, height, season)
     earth.draw(
       c,
       natural,
@@ -806,21 +1035,24 @@ export function mount(
       replay?.kind === '地形',
     )
     c.restore()
-    const eco = layer === 'ecology'
-    const areas = eco || layer === 'territory' ? regions(w, selected, eco) : undefined
+    const eco = !macroMode && !civicMode && layer === 'ecology'
+    const publicBorders = (civicMode?.topic === '城邦' || macroMode?.topic === '邦交') && px < 32
+    const areas = eco || publicBorders || !civicMode && layer === 'territory' ? regions(w, selected, eco) : undefined
     c.globalAlpha = Math.max(0, Math.min(1, (50 - px) / 22))
-    if (layer !== 'terrain' && c.globalAlpha > 0) {
+    if ((publicBorders || !civicMode && layer !== 'terrain') && c.globalAlpha > 0) {
       c.fillStyle = areas ? '#13213967' : '#14243b47'
       c.fillRect(cx - width / (2 * z), cy - height / (2 * z), width / z, height / z)
     }
     if (areas && c.globalAlpha > 0) c.drawImage(areas.map, 0, 0)
     c.globalAlpha = 1
     c.setTransform(density, 0, 0, density, 0, 0)
-    if (layer === 'diplomacy' && px < 32) relations(c, alliances, point, t)
+    const macroArt = w.macro && !civicMode && !replay && !operation && layer === 'terrain'
+    if (macroArt) worldLife.paths(c, w, point, px, width, height, macroMode, reduced.matches ? w.flow?.phase : frameU)
+    if (!civicMode && layer === 'diplomacy' && px < 32) relations(c, alliances, point, t)
     const saved = layer === 'migration' ? migration.find((s) => s.move.id === pinned) : undefined
     const engaged = journeys.find((t) => t.trip.id === active)?.trip
     markers =
-      px > 32
+      px > 32 || civicMode || macroMode
         ? []
         : layout(
             w,
@@ -832,12 +1064,13 @@ export function mount(
             selected,
             saved ? [saved.move.from, saved.move.to] : engaged ? [engaged.from, engaged.to] : [],
             (town) => cityRadius(town) * px,
+            headline,
           )
     const hover = pointer && !drag ? markerAt(markers, pointer.x, pointer.y) : undefined
     const tracing =
       pointer && !drag && !hover && !partyAt(pointer.x, pointer.y) ? lineAt(pointer.x, pointer.y) : undefined
     const detail = tracing ?? saved
-    if (px <= 30 && (layer === 'migration' || journeys.length)) {
+    if (!civicMode && !macroMode && px <= 30 && (layer === 'migration' || journeys.length)) {
       if (layer === 'migration') migrations(c, migration, point, t, detail, journeys.length ? 0.46 : 1)
       const obstacles = markers.flatMap((m) => (m.label ? [m.body, m.label] : [m.body]))
       pins = plot(c, clock(journeys, t, w), active, point, width, height, obstacles, layer === 'migration')
@@ -873,10 +1106,14 @@ export function mount(
       hidden,
       unpaved,
       frameU,
+      season,
+      local?.atlas==='货路',
     )
-    plants.draw(c,w,point,px,width,height,frameU,operation)
+    plants.draw(c,w,point,px,width,height,frameU,operation,unpaved ? undefined : reduced.matches ? 0 : t)
+    const detailedMine = w.macro && !unpaved ? worldLife.street(c, w, point, px, width, height,
+      reduced.matches ? 0 : t, reduced.matches ? w.flow?.phase : frameU,macroMode) : undefined
     travellers.draw(c, w, point, px, width, height, t, active, following)
-    if (selectedTile && !local) {
+    if (selectedTile && !local && !civicMode && !macroMode) {
       const { x, y } = point(...selectedTile)
       const d = Math.max(10, z * T)
       c.strokeStyle = '#17273d'
@@ -886,12 +1123,24 @@ export function mount(
       c.lineWidth = 2
       c.strokeRect(x - d / 2, y - d / 2, d, d)
     }
+    // The ordinary map shares its labels with deliveries and ongoing work.
+    // Draw the transfer beneath them. The dedicated atlas lays out its own
+    // labels around the route, and street props belong above the scenery.
+    const underLabels = !macroMode && !civicMode && px < 32
+    const drawPublic = (reserved: CivicBox[]) =>
+      publicLife.draw(
+        c, w, point, px, width, height, frameU, reduced.matches || stream.paused(),
+        civicMode, motion, reserved,
+        !!(lockedScene || operation || local?.focus || local?.atlas || local?.driver !== undefined ||
+          following !== undefined || layer !== 'terrain' || active !== null),
+      )
+    if (underLabels) drawPublic([])
     drawTowns(c, markers, t, true)
     showPins(c, pins, t)
     const reserved = w.progressive
       ? markers.flatMap((m) => (m.label ? [m.label] : [])).concat(pins.map((v) => v.box))
       : []
-    processes.draw(
+    if (!macroMode && !civicMode) processes.draw(
       c,
       w,
       point,
@@ -903,7 +1152,7 @@ export function mount(
       reserved,
       !lockedScene && !local?.focus && local?.driver === undefined,
     )
-    if (work)
+    if (work && ((!macroMode && !civicMode) || px>=32))
       nature.draw(
         c,
         w,
@@ -915,6 +1164,7 @@ export function mount(
         replay?.kind === '作业' ? replay.data.id : null,
         reserved,
         lock,
+        detailedMine,
       )
     const followed = residents.draw(
       c,
@@ -952,6 +1202,9 @@ export function mount(
       }
     }
     hearth.draw(c, w, point, px, width, height, frameU, livingFocus)
+    if (season) climate.sky(c, w, point, px, width, height, season, reduced.matches)
+    if (macroArt) worldLife.fronts(c,w,point,px,width,height,reduced.matches?0:t,macroMode,frameU)
+    if (!underLabels && !macroMode) drawPublic(reserved)
     if (keys && canvas.matches(':focus-visible') && !local) {
       const p = cursor()
       const { x, y } = point(p.x, p.y)
@@ -976,7 +1229,13 @@ export function mount(
     const live = pointer && !drag && liveHit(pointer.x, pointer.y)
     const ground = pointer && w.flow && !drag && deposits.hit(pointer.x, pointer.y)
     const walker = pointer && !drag && px >= 18 ? residents.near(pointer.x, pointer.y)[0] : undefined
-    if (pointer && walker) {
+    const publicHit = pointer && !drag && publicAt(pointer.x,pointer.y)
+    if (pointer && publicHit && !civicMode) {
+      tooltip(c,pointer,topicColor[publicHit.item.topic],w.towns[publicHit.town].name+' · '+publicHit.item.title,
+        publicHit.item.value,'点击近看城镇公事')
+    } else if (civicMode) {
+      // The selected event already has its own accessible readout.
+    } else if (pointer && walker) {
       tooltip(c, pointer, '#ffdf90', walker.p.name + ' #' + walker.p.id, describe(walker.a), '点击跟随')
     } else if (pointer && plants.hit(pointer.x,pointer.y)) {
       tooltip(c,pointer,'#e4ca92',plants.hit(pointer.x,pointer.y)!.label,'点击查看工艺')
@@ -999,12 +1258,19 @@ export function mount(
       const town = w.towns[target.town],
         f = target.focus
       const p = 'person' in f ? town.people.alive.find((r) => r.id === f.person) : undefined
+      const city = w.industry?.cities[town.id]
+      const tile = target.parcel
+      const type = tile === undefined || !city?.urban ? undefined :
+        (city.sites.find(s=>s.tile===tile) ?? city.project?.sites.find(s=>s.tile===tile))?.type
+      const point = tile !== undefined && type ? (type === '道路' ? streetName(city,tile) : type) : '主街'
       const label = p
         ? p.name + ' #' + p.id
         : target.parcel !== undefined
-          ? '主街 · 地块 #' + target.parcel
+          ? point + ' · 地块 #' + target.parcel
           : 'site' in f
-            ? f.court === undefined ? places(town)[f.site]?.[0] : (f.court + 1) + ' 号院 · ' + (town.housing?.lots.find((l) => l.plot === f.court)?.finished !== undefined ? '住宅' : '营帐与工地')
+            ? f.site===15 ? '码头' : f.site===9 && city?.urban ? '装卸场' :
+              f.court === undefined ? places(town)[f.site]?.[0] :
+              (f.court + 1) + ' 号院 · ' + (town.housing?.lots.find((l) => l.plot === f.court)?.finished !== undefined || (!town.housing && city?.urban) ? '住宅' : '营帐与工地')
             : null
       if (label) tooltip(c, pointer, '#ffe4a5', label)
     } else if (party && pointer) {
@@ -1078,6 +1344,8 @@ export function mount(
           this.textures.remove('land')
         }
         land = landscape(w)
+        releaseSeason(mantle)
+        mantle = undefined
         thumb = undefined
         this.textures.addCanvas('land', land)
         this.ground = this.add.image(0, 0, 'land').setOrigin(0)
@@ -1114,6 +1382,8 @@ export function mount(
     canvas.style.width = '100%'
     canvas.style.height = '100%'
     constrain()
+    if (civicMode) focusCivic()
+    if (macroMode) focusMacro()
   })
   resize.observe(host)
   const events = new AbortController(),
@@ -1146,6 +1416,10 @@ export function mount(
       }
       if (k === 'enter') {
         const at = point(p.x, p.y)
+        if(macroMode){selectMacro(at.x,at.y);return}
+        const site=publicAt(at.x,at.y)
+        if(site){seePublic(site.item,site.town);return}
+        if(civicMode)return
         const live = liveHit(at.x, at.y)
         if (live) {
           feedback?.episode?.(live.target)
@@ -1157,6 +1431,7 @@ export function mount(
       } else if (k === '+' || k === '=') zoom(1)
       else if (k === '-') zoom(-1)
       else if (['w', 'a', 's', 'd'].includes(k)) {
+        if (macroMode) macroManual = true
         lockedScene = false
         operation = null
         following = undefined
@@ -1215,6 +1490,7 @@ export function mount(
       if (fingers.has(e.pointerId)) {
         fingers.set(e.pointerId, { x: e.offsetX, y: e.offsetY })
         if (pinch && fingers.size >= 2) {
+          if(macroMode)macroManual=true
           const { x, y, d } = gesture()
           factor = Math.min(limit(), Math.max(1, (pinch.f * d) / pinch.d))
           cx = (pinch.q.x + 0.5) * T - (x - width / 2) / zoomLevel()
@@ -1228,6 +1504,7 @@ export function mount(
           dy = e.offsetY - drag.y
         if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true
         if (drag.moved) {
+          if(macroMode)macroManual=true
           lockedScene = false
           operation = null
           following = undefined
@@ -1238,7 +1515,9 @@ export function mount(
         }
       } else {
         pointer = e.pointerType === 'touch' ? null : { x: e.offsetX, y: e.offsetY }
-        canvas.style.cursor =
+        canvas.style.cursor = macroMode ? worldLife.hit(e.offsetX,e.offsetY)!==undefined ? 'pointer':'grab' :
+          civicMode ? publicAt(e.offsetX,e.offsetY) ? 'pointer':'grab' :
+          publicAt(e.offsetX,e.offsetY) ||
           (w.flow?.individual && residents.near(e.offsetX, e.offsetY).length) ||
           liveHit(e.offsetX, e.offsetY) ||
           processes.hit(e.offsetX, e.offsetY) ||
@@ -1278,6 +1557,10 @@ export function mount(
       pointer = null
       canvas.style.cursor = 'grab'
       if (click) {
+        if (macroMode) {selectMacro(e.offsetX,e.offsetY);return}
+        const site=publicAt(e.offsetX,e.offsetY)
+        if(site){seePublic(site.item,site.town);return}
+        if(civicMode) return
         if (w.flow?.individual && local?.driver !== undefined) {
           const other = residents.near(e.offsetX, e.offsetY)[0]
           if (other && w.towns[local.town].people.alive.some((p) => p.id === other.p.id)) {
@@ -1362,6 +1645,7 @@ export function mount(
   canvas.addEventListener(
     'dblclick',
     (e) => {
+      if (macroMode || civicMode) return
       if (local?.driver !== undefined) return
       if (liveHit(e.offsetX, e.offsetY) || processes.hit(e.offsetX, e.offsetY)) return
       const tr = travellers.hit(e.offsetX, e.offsetY)
@@ -1374,6 +1658,9 @@ export function mount(
   )
   return {
     replayEpisode,
+    civic,
+    macro,
+    playCivic,
     replayClock,
     phase(id: string, p: number, live = w) {
       return nature.phase(live, id, p)
@@ -1384,11 +1671,19 @@ export function mount(
       pace = ms
     },
     followProcess,
+    streets,
+    landing(id:number) {
+      const town=w.towns[id]
+      return town && w.industry?.cities[id]?.urban ? cities.plan(town).district?.quay : undefined
+    },
     enter,
     neighborhood() {
       const town = w.towns[0]
       enter(town.id)
-      center({ x: town.x, y: town.y + 0.22 }, Math.min(100, Math.max(49, Math.min(width, height) / 10.6)))
+      const opening = w.flow?.urban
+        ? Math.min(122, Math.max(56, Math.min(width / 8.75, height / 8.2)))
+        : Math.min(100, Math.max(49, Math.min(width, height) / 10.6))
+      center({ x: town.x, y: town.y + 0.22 }, opening)
     },
     look,
     possess,
@@ -1424,7 +1719,10 @@ export function mount(
     reset,
     destroy() {
       stopped = true
+      publicLife.clear()
       deposits.clear()
+      releaseSeason(mantle)
+      climate.clear()
       earth.clear()
       terrain.clear()
       cities.clear()

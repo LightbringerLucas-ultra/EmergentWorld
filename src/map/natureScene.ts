@@ -130,6 +130,7 @@ export function natureScene() {
     focus?: NatureTarget | null,
     obstacles: Box[] = [],
     lock?: Lock,
+    detailedMine?: number,
   ) {
     marks.length = 0
     const list = rows(w)
@@ -292,6 +293,9 @@ export function natureScene() {
             net(c, f.work)
           } else cargo(c, a.log.kind, a.hue, a.log.amount)
         })
+      } else if (a.log.kind==='采矿' && a.log.tile===detailedMine) {
+        // The ore lens has already drawn this site. Keep workers and loads.
+        continue
       } else if (
         !trade &&
         w.flow &&
@@ -305,7 +309,10 @@ export function natureScene() {
           marks.push({ box: at(q, 13), hit: info })
         }
       } else if (!trade) {
-        sprite(spot, w.flow ? 0.31 : 0.43, info, () => {
+        const town=w.towns[a.log.town]
+        const local=!!w.flow?.urban && Math.hypot(town.x-a.site.x,town.y-a.site.y)<5.4
+        sprite(spot, local ? .175 : w.flow ? 0.31 : 0.43, info, () => {
+          if(local) c.scale(.51,.51)
           if (a.log.kind === '捕鱼') {
             if (!w.flow) shoal(c, f.p)
           } else site(c, a, f.work)

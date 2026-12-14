@@ -12,6 +12,7 @@ export function findLine(w: World, key: ProcessTarget) {
 // Several different technologies may use the same natural tile. Give each
 // workshop its own footprint inside that tile, stable across reconstruction.
 export function sitePoint(line: ProductionLine, width: number) {
+  if (line.worklot) return line.worklot
   const i = designs.findIndex(d => d.kind === line.kind)
   const tile = location(line.tile, width)
   return { x: tile.x + ((i % 3) - 1) * 0.28, y: tile.y + (Math.floor(i / 3) - 1) * 0.25 }

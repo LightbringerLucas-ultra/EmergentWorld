@@ -1,6 +1,7 @@
 import type { World } from '../core/types'
 import type { XY } from './travel'
 import { peak, pen, rng, surface, type C, type Rand } from './draw'
+import { cover, releaseSeason, seasonArt, type SeasonArt, type SeasonFrame } from './seasonArt'
 
 // All positions use the same subcell lattice at every scale. Chunk ownership
 // is independent of the viewport, DPR and the simulation's random generator.
@@ -233,9 +234,9 @@ const tints = [
   ['#66422f', '#a25d32', '#d79738', '#efc451', '#fff194'],
   ['#283d4c', '#3f606a', '#578078', '#78a496', '#c5dfb5'],
 ]
-function canopy(c: C, tone: number, a: Rand) {
+function canopy(c: C, tone: number, a: Rand, dormant = false) {
   const { p, r, o } = pen(c),
-    pal = tints[tone]
+    pal = dormant ? ['#244355', '#376055', '#54868c', '#c1dbe0', '#f5fff8'] : tints[tone]
   const tall = tone === 1 || tone === 4 || a() < 0.25
   o('#25464645', 13, 0, 27, 6)
   o('#21364263', 2, -1, 15, 4)
@@ -256,6 +257,21 @@ function canopy(c: C, tone: number, a: Rand) {
         r(pal[j % 4 === 0 ? 4 : 2], -d * k * a(), y - l * (1 - k) - 2, 2 + a() * 3, 1)
       }
     }
+  } else if (dormant) {
+    p('#563f37', -2, -20, -3, -44, 0, -56, 1, -40, 3, -20)
+    for (let i = 0; i < 8; i++) {
+      const x = (i % 2 ? 1 : -1) * (14 + a() * 12 - i * 0.8)
+      const y = -14 - i * 4.6
+      const tip = y - (14 + a() * 9)
+      p('#563f37', 0, y, x * 0.73, y - 9, x, tip, x * 0.68, y - 13, 0, y - 6)
+      p('#614f45', x * 0.53, y - 8, x * 0.39, tip - 3, x * 0.68, y - 10)
+      p('#c2dbe6', 0, y - 5, x * 0.68, y - 10, x, tip, x * 0.62, y - 14, 0, y - 8)
+      const pad = 3 + 7 * a()
+      o('#b2cddf', x * 0.8, tip + 3, pad, 3)
+      o('#eefaf7', x * 0.8 - 1, tip + 1, pad * 0.96, 2.5)
+      r('#fbfff9', x * 0.8 - pad * 0.67, tip - 2, pad, 2)
+    }
+    r('#dfeee9', -4, -5, 4, 5)
   } else {
     for (const [x, y, u] of [
       [1, -25, 18],
@@ -282,7 +298,7 @@ function canopy(c: C, tone: number, a: Rand) {
   }
 }
 type Glyph = { img: HTMLCanvasElement; x: number; y: number }
-function sprite(kind: number, variant: number): Glyph {
+function sprite(kind: number, variant: number, dormant = false): Glyph {
   const a = rng(kind + ':' + variant),
     mountain = kind === 6 || kind === 7,
     grain = kind === 12
@@ -291,13 +307,13 @@ function sprite(kind: number, variant: number): Glyph {
   const c = surface(size, oY + (mountain ? 22 : 12))
   c.translate(size / 2, oY)
   const { r, p, o } = pen(c)
-  if (kind < 5) canopy(c, kind, a)
+  if (kind < 5) canopy(c, kind, a, dormant)
   else if (mountain) {
     c.scale(2.55, 2.7)
-    peak(c, 0, 0, kind === 7, a)
+    peak(c, 0, 0, kind === 7, a, false, dormant)
   } else if (kind === 5) {
     c.scale(1.25, 1.23)
-    peak(c, 0, 0, false, a)
+    peak(c, 0, 0, false, a, false, dormant)
   } else if (kind === 8 || kind === 9) {
     for (let k = 0; k < 5; k++) {
       const x = a() * 32 - 16,
@@ -383,6 +399,19 @@ function sprite(kind: number, variant: number): Glyph {
       p('#fa9356', 0, -8, 1, -3, 7, -5, 2, -1, 5, 2, 0, 1, -5, 4, -2, -1, -7, -4, -2, -3)
       r('#ffe4a2', -2, -3, 2, 2)
     }
+  } else if (kind === 12 && dormant) {
+    r('#927b6a', -75, -141, 150, 143)
+    for (let y = -138; y < 0; y += 10) {
+      r('#a5c0cf', -72, y, 144, 10)
+      r('#dce9ee', -72, y, 144, 8)
+      r('#f3faf3', -72, y, 144, 3)
+      for (let x = -68; x <= 67; x += 7)
+        if (a() < 0.64) r('#998870', x, y + 6, 2, 3)
+    }
+    for (let x = -74; x <= 74; x += 37) {
+      r('#734933', x, -5, 3, 8)
+      r('#fffefb', x - 1, -7, 5, 3)
+    }
   } else if (kind === 12) {
     // Small parcels, paths, sheaves and corner posts.
     const gold = variant % 3 !== 0
@@ -401,6 +430,13 @@ function sprite(kind: number, variant: number): Glyph {
     for (let x = -74; x <= 74; x += 37) {
       r('#734933', x, -5, 3, 8)
       r('#f5cf86', x - 1, -7, 4, 2)
+    }
+  } else if (dormant) {
+    for (let i = 0; i < 5; i++) {
+      const x = a() * 26 - 13, y = a() * 12 - 7
+      r('#a5bcc3', x, y, 5, 2)
+      r('#feffef', x - 1, y - 1, 5, 2)
+      if (a() < 0.39) r('#8c866f', x + 2, y - 3, 1, 3)
     }
   } else {
     for (let j = 0; j < (kind === 10 ? 11 : 8); j++) {
@@ -484,7 +520,7 @@ function scatter(f: Field, x: number, y: number, list: Stamp[], density: number)
   }
 }
 const side = 192
-type Chunk = { img: HTMLCanvasElement; size: number; x: number; y: number }
+type Chunk = { img: HTMLCanvasElement; size: number; x: number; y: number; season?: SeasonArt }
 type Projection = (x: number, y: number) => XY
 function animated(
   c: C,
@@ -496,6 +532,7 @@ function animated(
   y0: number,
   y1: number,
   time: number,
+  season?: SeasonFrame,
 ) {
   if (px < 42) return
   const s = px / 192,
@@ -526,6 +563,10 @@ function animated(
       const h = hash(x, y, f.key)
       if (g === 3 && h < 0.42) {
         // Meadow butterflies are scenic, not additional simulated individuals.
+        const growth = season ? season.at(x, y).growth : 1
+        if (growth < 0.005) continue
+        const strength = c.globalAlpha
+        c.globalAlpha *= growth
         const cloud = time * 0.65 + h * 212
         const p = point(x + Math.sin(cloud) * 0.21, y + Math.sin(cloud * 2) * 0.11)
         const wing = Math.abs(Math.cos(cloud * 8)) * 4 + 1
@@ -541,6 +582,7 @@ function animated(
         c.fillRect(p.x - wing * s, p.y - 2 * s, (wing * 2 + 1) * s, s)
         c.fillStyle = '#4e4053'
         c.fillRect(p.x, p.y - 2 * s, s, 5 * s)
+        c.globalAlpha = strength
       } else if ((g === 2 || g >= 5) && h < 0.095) {
         const q = time * 0.5 + h * 125
         const p = point(x + Math.cos(q) * 0.54, y + Math.sin(q) * 0.17 - 0.3)
@@ -591,7 +633,10 @@ export function detailTerrain() {
     img.width = img.height = 1
   }
   function flush() {
-    for (const entry of chunks.values()) release(entry.img)
+    for (const entry of chunks.values()) {
+      release(entry.img)
+      releaseSeason(entry.season)
+    }
     chunks.clear()
     reveal.clear()
   }
@@ -607,6 +652,7 @@ export function detailTerrain() {
     for (const [id, k] of chunks)
       if (k.x <= right && k.y <= bottom && k.x + k.size >= left && k.y + k.size >= top) {
         release(k.img)
+        releaseSeason(k.season)
         chunks.delete(id)
       }
   }
@@ -661,7 +707,7 @@ export function detailTerrain() {
     }
     return field
   }
-  function bake(f: Field, left: number, top: number, size: number) {
+  function bake(f: Field, left: number, top: number, size: number, seasonal: boolean): Chunk {
     const density = side / size,
       c = surface(side, side),
       mix = micro!
@@ -701,25 +747,30 @@ export function detailTerrain() {
       for (let x = Math.max(0, left - 2); x < Math.min(f.w, left + size + 2); x++)
         scatter(f, x, y, all, density)
     all.sort((a, b) => a.y - b.y || a.x - b.x)
-    c.imageSmoothingEnabled = density < 192
-    for (const a of all) {
-      const key = a.kind * 8 + a.variant
-      let glyph = brushes.get(key)
-      if (!glyph) {
-        glyph = sprite(a.kind, a.variant)
-        brushes.set(key, glyph)
+    function stamps(canvas: C, dormant: boolean) {
+      canvas.imageSmoothingEnabled = density < 192
+      for (const a of all) {
+        const key = a.kind * 8 + a.variant + (dormant ? 128 : 0)
+        let glyph = brushes.get(key)
+        if (!glyph) {
+          glyph = sprite(a.kind, a.variant, dormant)
+          brushes.set(key, glyph)
+        }
+        const scale = (density * a.s) / 192
+        const x = Math.round((a.x - x0) * density + glyph.x * scale),
+          y = Math.round((a.y - y0) * density + glyph.y * scale)
+        const w = Math.ceil(glyph.img.width * scale),
+          h = Math.ceil(glyph.img.height * scale)
+        if (x < side && y < side && x + w > 0 && y + h > 0) canvas.drawImage(glyph.img, x, y, w, h)
       }
-      const scale = (density * a.s) / 192
-      const x = Math.round((a.x - x0) * density + glyph.x * scale),
-        y = Math.round((a.y - y0) * density + glyph.y * scale)
-      const w = Math.ceil(glyph.img.width * scale),
-        h = Math.ceil(glyph.img.height * scale)
-      if (x < side && y < side && x + w > 0 && y + h > 0) c.drawImage(glyph.img, x, y, w, h)
     }
-    return c.canvas
+    stamps(c, false)
+    const season = seasonal ? seasonArt(c.canvas, true, side, data) : undefined
+    if (season) stamps(season.winter.getContext('2d')!, true)
+    return { img: c.canvas, size, x: left, y: top, season }
   }
   let settled = true
-  function draw(c: C, w: World, point: Projection, px: number, width: number, height: number, time: number) {
+  function draw(c: C, w: World, point: Projection, px: number, width: number, height: number, time: number, season?: SeasonFrame) {
     settled = true
     if (px <= 12 || width <= 0 || height <= 0) return
     const deadline = performance.now() + 7
@@ -760,7 +811,7 @@ export function detailTerrain() {
           const key = (y * f.w + x) * 32 + size
           const cell = { x, y, key, k: chunks.get(key) }
           cells.push(cell)
-          if (!cell.k) missing.push(cell)
+          if (!cell.k || (season && !cell.k.season)) missing.push(cell)
         }
       // Prioritise tiles near the zoom focus. Eviction and iteration order
       // cannot affect pixels or positions, only when the new detail fades in.
@@ -770,7 +821,8 @@ export function detailTerrain() {
       let unseen = missing.length
       for (const cell of missing) {
         if (baked && performance.now() > deadline) break
-        cell.k = { img: bake(f, cell.x, cell.y, size), size, x: cell.x, y: cell.y }
+        if (cell.k) release(cell.k.img)
+        cell.k = bake(f, cell.x, cell.y, size, !!season)
         baked = true
         unseen--
       }
@@ -796,17 +848,20 @@ export function detailTerrain() {
         const sw = snap(origin.x + (x + size - 0.5) * px) - sx,
           sh = snap(origin.y + (y + size - 0.5) * px) - sy
         c.drawImage(k.img, sx, sy, sw, sh)
+        if (season && k.season)
+          cover(c, k.season, season.land(y + (size - 1) / 2), sx, sy, sw, sh)
       }
     }
     layer(16, 12, 20)
     layer(4, 34, 29)
     layer(1, 136, 72)
     c.globalAlpha = base
-    animated(c, f, point, px, x0, x1, y0, y1, time)
+    animated(c, f, point, px, x0, x1, y0, y1, time, season)
     c.restore()
-    while (chunks.size > 384) {
+    while (chunks.size > (season ? 256 : 384)) {
       const [id, entry] = chunks.entries().next().value!
       release(entry.img)
+      releaseSeason(entry.season)
       chunks.delete(id)
     }
   }

@@ -51,7 +51,7 @@ export function pedestrianTraffic() {
     }
     // The ideal gap follows the physical sprite size in the settlement's
     // map coordinates; zooming can never change someone's walking position.
-    const diameter = Math.min(0.185, plan.d * 0.56)
+    const diameter = (plan.district ? Math.min(.133,plan.d*1.16) : Math.min(0.185, plan.d * 0.56))
     // Index the town once per lattice point. A close-up and a camera probe
     // then solve only the neighbours of each resident that is actually needed.
     let field: ReturnType<typeof neighbourField> | undefined
@@ -109,7 +109,7 @@ export function pedestrianTraffic() {
 
   function bounds(w: World, t: Town, plan: Plan, traffic: Traffic, beat: number) {
     if (traffic.bounds?.beat !== beat) {
-      const reach = Math.min(0.185, plan.d * 0.56) * 2.8
+      const reach = (plan.district ? Math.min(.133,plan.d*1.16) : Math.min(0.185, plan.d * 0.56)) * 2.8
       traffic.bounds = { beat, index: footpathIndex(w, t, plan, traffic.alive, beat, reach) }
     }
     return traffic.bounds.index

@@ -1,6 +1,8 @@
 import { legCursor } from './travelLeg'
+import { mirror } from './macro'
+import { canPack, carriedVessel, isWater, manifest, packVessel, planTravel } from './waterTravel'
 import type { World, Town, Emit } from './types'
-import { journey } from './migration'
+import { homeward, journey } from './migration'
 import { movementCost } from './territory'
 import { remember } from './people'
 import { checkMission, allied, representative, paired, opposed, type Mission } from './campaign'
@@ -58,15 +60,18 @@ export function sendMission(w: World, a: Town, b: Town, goal: Mission['goal'], e
     if (!emit) throw Error(block)
     return ''
   }
-  const path = journey(w, a, b)
+  const path = journey(w, a, b) ?? (w.flow?.seasons ? journey(w, a, b, true) : undefined)
   if (!path) {
     if (!emit) throw Error('暂时没有可通行的路线，请改从另一城出访')
     return ''
   }
   prepareDiplomacy(w)
   const p = representative(w, a)!
+  const boat = w.flow?.seasons && path.water && canPack(a, 1) ? packVessel(a, 1) : undefined
+  const waiting = w.flow?.seasons && path.water && !boat
   const text =
-    a.name + '派' + p.name + ' #' + p.id + '前往' + b.name + '，提议' + goal + '。使团带回答复后才变更盟约。'
+    a.name + '派' + p.name + ' #' + p.id + '前往' + b.name + '，提议' + goal + '。使团带回答复后才变更盟约。' +
+    (boat ? '携带' + manifest(boat) + '。' : waiting ? '公仓船料不足，先在家等候。' : '')
   const pact = w.society.allies!.find((x) => paired(x, a, b))
   const id = emit
     ? emit(a, '外交', text, reason, true, [
@@ -76,6 +81,7 @@ export function sendMission(w: World, a: Town, b: Town, goal: Mission['goal'], e
         a.polity.treaties[b.id] - 1,
       ])
     : w.nextId
+  if (w.macro && emit) mirror(w, id, '邦交', '使团出访', { other: b.id, subject: id })
   const ms = (w.society.missions ??= [])
   if (ms.length >= 24)
     ms.splice(
@@ -83,6 +89,8 @@ export function sendMission(w: World, a: Town, b: Town, goal: Mission['goal'], e
       1,
     )
   ms.push({
+    ...(boat ? { boat } : {}),
+    ...(waiting ? { waitingForBoat: w.tick } : {}),
     id,
     log: id,
     nations: [a.polity.nation, b.polity.nation],
@@ -91,7 +99,7 @@ export function sendMission(w: World, a: Town, b: Town, goal: Mission['goal'], e
     phase: '出访',
     goal,
     ...(w.flow?.individual
-      ? w.flow.phase < 22
+      ? w.flow.phase < 22 || waiting
         ? { gathering: true }
         : { leaving: (w.tick - 1) * 24 + w.flow.phase }
       : {}),
@@ -162,6 +170,17 @@ export function travelMission(w: World, m: Mission, emit: Emit) {
     else if (m.goal === '结盟' && a.polity.relations[b.id] < -50) recall('两城已互相禁运')
     else if (allied(w, a, b) === (m.goal === '结盟')) recall('原有盟约状态改变')
   }
+  if (p && m.waitingForBoat !== undefined && !m.cancelled) {
+    if (canPack(a, 1)) {
+      m.boat = packVessel(a, 1)
+      delete m.waitingForBoat
+      note('公仓交给代表' + manifest(m.boat) + '。')
+    } else if (w.tick - m.waitingForBoat >= 8) recall('两年仍未备齐船料')
+    else {
+      note(`等候造筏材料。公仓木材 ${a.eco.stock.木材}/4、纤维 ${a.eco.stock.纤维}/2。`)
+      return
+    }
+  }
   if (p && m.gathering && !m.cancelled) {
     delete m.gathering
     m.leaving = (w.tick - 1) * 24 + 22
@@ -172,6 +191,10 @@ export function travelMission(w: World, m: Mission, emit: Emit) {
   const speed = 50 + 4 * a.era
   if (m.phase === '出访') {
     const end = m.route.length - 1
+    if (m.leg?.obstructed) {
+      recall('前路中断')
+      return
+    }
     if (!timed && !march(w, m, m, end, speed)) {
       recall('前路中断')
       return
@@ -225,6 +248,7 @@ export function travelMission(w: World, m: Mission, emit: Emit) {
     true,
     [m.id, pact?.id ?? -1, a.polity.union, b.polity.union],
   )
+  if (w.macro) mirror(w, m.log, '邦交', m.accepted ? m.goal : '出访结束', { other: b.id, subject: m.id })
   if (m.accepted) {
     if (m.goal === '结盟') {
       w.society.allies!.push({ nations: m.nations, id: m.log, since: w.tick })
@@ -245,6 +269,22 @@ export function advanceEnvoys(w: World, phase: number) {
     if (phase === 2) {
       const back = m.phase === '返程'
       const dest = back ? 0 : m.route.length - 1
+      if (w.flow?.seasons) {
+        const town = w.towns[m.from]
+        if (!m.boat && (m.sea || isWater(w.map, m.route[m.cursor]))) m.boat = carriedVessel(1)
+        const plan = { pace: 30 + 3 * town.era, passengers: 1 }
+        m.leg = planTravel(w, m, dest, plan)
+        if (back && m.leg.obstructed) {
+          const detour = homeward(w, town, m.route[m.cursor], m.boat)
+          if (detour) {
+            m.route = detour.reverse()
+            m.cursor = m.route.length - 1
+            m.leg = planTravel(w, m, 0, plan)
+            m.notes.push({ tick: w.tick, text: '原路中断，带着答复沿新路线回家。' })
+          }
+        }
+        continue
+      }
       const route = { cursor: m.cursor }
       if (!march(w, m, route, dest, 50 + 4 * w.towns[m.from].era, back)) {
         m.accepted = false

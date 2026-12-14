@@ -5,7 +5,7 @@ import { location, atStep, type XY } from './travel'
 import { units } from './processData'
 import { colors } from './draw'
 import { freightActs, type FreightAct } from './freightActs'
-import { nextCursor } from '../core/freightProgress'
+import { freightCursor } from '../core/freightProgress'
 export type Activity = {
   log: LandUse
   representative?: Person
@@ -149,7 +149,7 @@ function realtime(a: Activity, progress: number) {
           ? 1
           : 0.67 * clamp((h - siteAt) / (pickup - siteAt))
   const step = shipment
-    ? shipment.cursor + (nextCursor(shipment) - shipment.cursor) * (delivered || now >= 24 ? 0 : h - now)
+    ? freightCursor(shipment, now, delivered ? now : h)
     : trip
       ? a.workIndex
       : delivered

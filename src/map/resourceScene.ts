@@ -3,6 +3,7 @@ import type { World } from '../core/types'
 import { type XY, location } from './travel'
 import { type C, surface, pen } from './draw'
 import { habitat, hue } from './resourceArt'
+import { cover, seasonArt, type SeasonArt, type SeasonFrame } from './seasonArt'
 
 type Plot = XY & { tile: number; stock: TileStock[]; color: string }
 type Mark = XY & { r: number; plot: Plot }
@@ -29,6 +30,7 @@ export function resourceScene() {
     actions = -1,
     data: Plot[] = []
   const pictures = new Map<number, { stamp: string; img: HTMLCanvasElement }>()
+  const covers = new WeakMap<HTMLCanvasElement, SeasonArt>()
   let marks: Mark[] = []
   function sync(w: World) {
     if (w !== last || w.tick !== tick || w.flow?.phase !== beat || w.actions.length !== actions) {
@@ -69,7 +71,7 @@ export function resourceScene() {
       info: (delta.length ? '本季 ' + delta.join(' · ') + '　' : '') + '点击查看地块',
     }
   }
-  function draw(c: C, w: World, point: (x: number, y: number) => XY, px: number, W: number, H: number) {
+  function draw(c: C, w: World, point: (x: number, y: number) => XY, px: number, W: number, H: number, season?: SeasonFrame) {
     marks = []
     if (!w.flow) return
     sync(w)
@@ -89,7 +91,16 @@ export function resourceScene() {
       }
       c.save()
       c.imageSmoothingEnabled = false
-      c.drawImage(picture(plot), x - 0.56 * px, y - 0.68 * px, 1.12 * px, 1.22 * px)
+      const image = picture(plot)
+      c.drawImage(image, x - 0.56 * px, y - 0.68 * px, 1.12 * px, 1.22 * px)
+      if (season && plot.stock.some(s => s.kind !== '鱼群')) {
+        let sheet = covers.get(image)
+        if (!sheet) {
+          sheet = seasonArt(image, true)
+          covers.set(image, sheet)
+        }
+        cover(c, sheet, season.at(plot.x, plot.y), x - 0.56 * px, y - 0.68 * px, 1.12 * px, 1.22 * px)
+      }
       if (px >= 110) {
         // A small survey tag sits below the crew and terrain decoration.
         const labels = plot.stock.map((s) => s.kind + ' ' + (s.after || '耗尽'))

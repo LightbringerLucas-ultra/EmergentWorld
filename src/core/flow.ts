@@ -4,6 +4,8 @@ import type { Shipment } from './freight'
 
 /** tick is the open season; phase 24 is its completed boundary. */
 export type FlowState = {
+  nextProvision?: boolean
+  nextMacro?: boolean
   individual?: boolean
   traffic?: boolean
   nextTraffic?: boolean
@@ -11,6 +13,10 @@ export type FlowState = {
   nextTransitions?: boolean
   community?: boolean
   nextCommunity?: boolean
+  seasons?: boolean
+  nextSeasons?: boolean
+  urban?: boolean
+  nextUrban?: boolean
   personal?: boolean
   nextPersonal?: boolean
   nextIndividual?: boolean

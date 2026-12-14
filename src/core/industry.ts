@@ -7,9 +7,12 @@ import { transfer } from './household'
 import { hash } from './random'
 import { disabledSite, type WarSite } from './warSites'
 import { assignedResidents } from './assignments'
+import { expansion, initialStreet, streetBook, type District, type StreetBook } from './streetPlan'
+import { cartStop, interrupted } from './urban'
 
-export type Building = '住宅' | '工坊' | '道路' | '仓库'
+export type Building = '住宅' | '工坊' | '道路' | '仓库' | '货栈' | '铺面'
 export type Site = {
+  era?: number
   tile: number
   type: Building
   cost: number
@@ -29,7 +32,7 @@ export type Shift = {
 }
 export type Project = {
   id: number
-  title: '主街' | '住宅'
+  title: '主街' | '住宅' | '翻修' | '联络巷' | District
   sites: Planned[]
   stage: '选址' | '备料' | '施工' | '启用'
   pause: string
@@ -83,6 +86,7 @@ export type Note = {
   end: number
 }
 export type City = {
+  urban?: StreetBook
   warSites?: WarSite[]
   shift?: Shift
   project?: Project
@@ -158,11 +162,12 @@ function local(w: World, t: Town): City {
     status: '等待议会勘选地块',
     defaulted: 0,
   }
+  if (w.flow?.urban) city.urban = streetBook(w, t, city)
   if (w.progressive === true && t.pop) plan(w, t, city)
   return city
 }
 export const initIndustry = (w: World): Industry => ({ next: 1, cities: w.towns.map((t) => local(w, t)) })
-export const closed = (w: World, t: Town) => (w.industry?.cities[t.id]?.block ?? -1) >= 0
+export const closed = (w: World, t: Town) => interrupted(w.industry?.cities[t.id])
 export function industryPower(w: World, t: Town, a: Action) {
   const city = w.industry.cities[t.id]
   if (!city || !city.road.includes(a.target ?? -1)) throw Error('请在街区选中已建成的道路')
@@ -170,8 +175,10 @@ export function industryPower(w: World, t: Town, a: Action) {
     if (city.block >= 0) throw Error('请先修复原先受损的道路')
     city.block = a.target!
     city.broken = w.tick
-    city.hiring = -6
-    city.status = '街道中断，暂停接单和城际贸易'
+    if (interrupted(city)) {
+      city.hiring = -6
+      city.status = '街道中断，暂停接单和城际贸易'
+    } else city.status = '局部封路，工坊至公仓仍通行'
   } else {
     if (a.power !== '修路' || a.target !== city.block) throw Error('请选择损坏的路段')
     city.block = -1
@@ -304,6 +311,7 @@ function trace(w: World, p: Project, text: string) {
 }
 function plan(w: World, t: Town, c: City) {
   const street = c.road.length === 0
+  let title: Project['title'] = street ? '主街' : '住宅'
   const sites: Planned[] = []
   function add(type: Building, tile: number) {
     const cost = c.value[tile]
@@ -312,12 +320,21 @@ function plan(w: World, t: Town, c: City) {
   }
   let note = ''
   if (street) {
-    let d = streetPlan(c, t.people.bank)
-    if (!d.road.length) d = streetPlan(c, Infinity)
+    const pick = (budget: number) => c.urban ? initialStreet(w,t,c,budget) : streetPlan(c,budget)
+    let d = pick(t.people.bank)
+    if (!d.road.length) d = pick(Infinity)
     for (const tile of d.road) add('道路', tile)
     add('工坊', d.workshop)
     add('仓库', d.warehouse)
-    note = '比较地价、路程及林河位置，选定方案 ' + d.best + ' 分。'
+    note = c.urban
+      ? '依地价、地形和林地择址，公仓朝向' + (c.urban.land.quay ? '岸线' : '农田') + '，留出街心和装卸场。'
+      : '比较地价、路程及林河位置，选定方案 ' + d.best + ' 分。'
+  } else if (c.urban) {
+    const next = expansion(w,t,c)
+    if (!next) return
+    title = next.title
+    for (const s of next.sites) add(s.type,s.tile)
+    note = next.note
   } else {
     if (w.tick % 4 || c.block >= 0 || c.houses >= 8 || t.pop <= c.houses * 20) return
     const { plot } = housePlan(c)
@@ -327,7 +344,7 @@ function plan(w: World, t: Town, c: City) {
   }
   const project: Project = {
     id: w.tick,
-    title: street ? '主街' : '住宅',
+    title,
     sites,
     stage: '选址',
     pause: '',
@@ -353,7 +370,12 @@ function plan(w: World, t: Town, c: City) {
       ' 铜。',
   )
 }
-export const materials = (p: Project) => (p.title === '主街' ? { wood: 3, stone: 3 } : { wood: 2, stone: 0 })
+export function materials(p: Project) {
+  if (p.title === '主街') return { wood: 3, stone: 3 }
+  if (p.title === '住宅') return { wood: 2, stone: 0 }
+  if (p.title === '联络巷') return { wood: 1, stone: 2 }
+  return { wood: p.title === '翻修' ? 1 : 2, stone: 1 }
+}
 function construct(w: World, t: Town, c: City, emit: Emit) {
   const p = c.project!
   if (w.tick === p.id) return
@@ -441,7 +463,11 @@ function completeSite(w: World, t: Town, c: City, p: Project, worker: Person) {
   const { tile, type, cost } = p.sites.shift()!
   transfer(w, t, null, worker, cost, 13)
   p.paid += cost
-  c.sites.push({ tile, type, cost, tick: w.tick, builder: worker.id, project: p.id })
+  if (p.title === '翻修') {
+    c.urban!.rebuilt.push({tile, tick:w.tick, era:t.era, project:p.id})
+    return
+  }
+  c.sites.push({ tile, type, cost, tick: w.tick, builder: worker.id, project: p.id, ...(c.urban ? {era:t.era} : {}) })
   if (type === '道路') c.road.push(tile)
   if (type === '住宅') c.houses++
   if (type === '仓库') c.warehouse = tile
@@ -837,21 +863,35 @@ function receive(w: World, t: Town, c: City, o: Order) {
     if (++o.wait >= 6) giveBack(w, t, c, o)
     return
   }
-  if (c.block >= o.cell && c.block <= o.cell + 2) {
+  if (c.urban) {
+    if (cartStop(c)) {
+      o.status = '滞留'
+      if (++o.wait >= 6) giveBack(w,t,c,o)
+      return
+    }
+    if (o.cell !== c.urban.trunk.at(-1)) return
+    if (t.eco.receivingPaused) {
+      o.status = '滞留'
+      c.status = '货车在公仓外候卸'
+      return
+    }
+  } else if (c.block >= o.cell && c.block <= o.cell + 2) {
     o.cell = Math.max(o.cell, c.block - 1)
     o.status = '滞留'
     if (++o.wait >= 6) giveBack(w, t, c, o)
     return
   }
-  if (t.eco.receivingPaused && o.cell + 2 >= c.road[c.road.length - 1]) {
+  if (!c.urban && t.eco.receivingPaused && o.cell + 2 >= c.road[c.road.length - 1]) {
     o.cell = c.road[c.road.length - 1]
     o.status = '滞留'
     c.status = '货车在公仓外候卸'
     return
   }
-  o.status = '在途'
-  o.cell += 2
-  if (o.cell < c.road[c.road.length - 1]) return
+  if (!c.urban) {
+    o.status = '在途'
+    o.cell += 2
+    if (o.cell < c.road[c.road.length - 1]) return
+  }
   o.cell = c.warehouse
   o.status = '入库'
   o.end = w.tick
@@ -869,12 +909,14 @@ function order(w: World, t: Town, c: City) {
     c.status = '战损停工，等待实际修复'
     return
   }
-  if (c.block >= 0) {
+  if (interrupted(c)) {
     c.status = '街道中断，新单暂停'
     return
   }
   if (latest(c)?.escrow) {
-    c.status = '等候议会验收'
+    c.status = c.urban
+      ? (c.urban.flow?.stop ?? (latest(c).status === '滞留' ? '货车候卸' : '工料运往公仓'))
+      : '等候议会验收'
     return
   }
   if (c.supplies >= 5) {
@@ -985,13 +1027,13 @@ function cityTurn(w: World, t: Town, c: City, emit: Emit) {
     if (c.shift && !c.project && c.projects?.at(-1)?.title === '主街') return
     if (street || !c.road.length) return
   }
-  if (c.block < 0 && t.pop) {
+  if (!interrupted(c) && t.pop) {
     if (!w.progressive) housing(w, t, c)
     if (!c.firm && !disabledSite(c, '工坊')) incorporate(w, t, c, emit)
   }
   const f = c.firm
   if (!f) {
-    c.hiring = c.block >= 0 || w.tick < c.freeze ? -6 : 0
+    c.hiring = interrupted(c) || w.tick < c.freeze ? -6 : 0
     return
   }
   const o = latest(c),
@@ -1019,7 +1061,7 @@ function cityTurn(w: World, t: Town, c: City, emit: Emit) {
   }
   order(w, t, c)
   c.hiring =
-    c.block >= 0 ? -6 : c.status.startsWith('招募') ? 8 : w.tick - (latest(c)?.tick ?? -100) <= 6 ? 5 : 0
+    interrupted(c) ? -6 : c.status.startsWith('招募') ? 8 : w.tick - (latest(c)?.tick ?? -100) <= 6 ? 5 : 0
 }
 export function industry(w: World, emit: Emit) {
   const state = w.industry

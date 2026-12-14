@@ -2,6 +2,8 @@ import { initOrbit, orbit, orbitPower, offworld } from './orbit'
 import { initWild, wild, wildPower, rezone } from './wild'
 import { initSociety, social, socialPower } from './social'
 import { initIndustry, industry, industryPower, planShifts, buildBeat } from './industry'
+import { openAddresses } from './address'
+import { adoptStreets, scheduleCarts, driveCarts } from './urban'
 import { housingBeat, planHousing } from './housing'
 import { replay as replay13 } from '../v13'
 import { encode as encode13 } from '../v13/rules'
@@ -24,6 +26,8 @@ import { hash } from './random'
 import { continent, siteAt } from './continent'
 import { planStreetExits } from './streetExits'
 import { newFlow } from './flow'
+import { beginMacro, newMacro, mirror, reviewTrade, finishIndustry } from './macro'
+import { newProvision, openProvision, planProvision, closeProvision, settleRations, manualProvision } from './provision'
 import { advanceCargo } from './freight'
 import { carryOverTraffic } from './traffic'
 import { advanceCarriers } from './extraction'
@@ -138,19 +142,34 @@ export function create(seed = 'AURORA-01', opts: Setup = defaults): World {
   if (opts.progressive || opts.living || opts.flow) w.setup.progressive = w.progressive = true
   if (opts.living || opts.flow) w.setup.living = w.living = true
   check(opts.individual === undefined || typeof opts.individual === 'boolean')
+  check(opts.macro === undefined || (typeof opts.macro === 'boolean' && (!opts.macro || opts.flow === true)), '全境演变需要连续世界')
+  check(opts.provision === undefined || (typeof opts.provision === 'boolean' && (!opts.provision || opts.macro === true)), '粮矿演变需要全境演变')
   check(opts.community === undefined || typeof opts.community === 'boolean')
+  check(opts.urban === undefined || (typeof opts.urban === 'boolean' && (!opts.urban || opts.flow === true)), '街巷生长需要连续世界')
+  check(opts.seasons === undefined || typeof opts.seasons === 'boolean')
   check(opts.transitions === undefined || typeof opts.transitions === 'boolean')
   check(opts.traffic === undefined || typeof opts.traffic === 'boolean')
   check(opts.personal === undefined || typeof opts.personal === 'boolean')
   if (opts.flow) {
     w.setup.flow = true
     w.flow = newFlow()
-    const transitions = opts.transitions || opts.community
+    const urban = opts.urban || opts.macro
+    const transitions = opts.transitions || opts.community || opts.seasons || urban
     if (opts.individual || opts.personal || opts.traffic || transitions) w.setup.individual = w.flow.individual = true
     if (opts.personal || opts.traffic || transitions) w.setup.personal = w.flow.personal = true
     if (opts.traffic || transitions) w.setup.traffic = w.flow.traffic = true
     if (transitions) w.setup.transitions = w.flow.transitions = true
-    if (opts.community) w.setup.community = w.flow.community = true
+    if (opts.community || opts.seasons || urban) w.setup.community = w.flow.community = true
+    if (opts.seasons || urban) w.setup.seasons = w.flow.seasons = true
+    if (urban) w.setup.urban = w.flow.urban = true
+    if (opts.macro) {
+      w.setup.macro = true
+      w.macro = newMacro(1)
+      if (opts.provision) {
+        w.setup.provision = true
+        w.macro.provision = newProvision(1)
+      }
+    }
   }
   if (opts.drive !== undefined) {
     check(opts.drive === '光帆' || (magic && opts.drive === '灵航'), '星港路线与魔法规则冲突')
@@ -220,16 +239,19 @@ function openSeason(w: World) {
   const begin = w.nextId,
     emit = recorder(w)
   w.tick++
+  if (w.macro) beginMacro(w)
   if (w.living) {
     beginLife(w)
     w.landUse = w.flow?.traffic ? carryOverTraffic(w) : []
     terraform(w, emit)
   }
   wild(w, emit)
+  if (w.macro?.provision) openProvision(w)
   if (w.flow?.personal) planHousing(w)
   if (w.flow?.transitions) planLines(w)
   const food = w.towns.map((t) => t.food)
   for (const t of w.towns) produce(w, t, labor(w, t), emit)
+  if (w.macro?.provision) planProvision(w, emit)
   return { begin, food }
 }
 // Towns settle in rotated order. The worker uses the same schedule when it
@@ -250,6 +272,7 @@ function settleTowns(w: World, begin: number, food: number[], emit: Emit, phase?
     const shortage = Math.max(0, -balance),
       waste = Math.max(0, balance - Math.max(pop, t.capacity) * 4)
     t.food = Math.max(0, balance - waste)
+    if (w.macro?.provision) settleRations(w, t, balance, waste, emit)
     if (shortage) t.polity.hungry++
     live(w, t, shortage, emit)
     t.delta = t.pop - pop
@@ -330,8 +353,8 @@ function toPhase(w: World, target: number) {
     }
     if (f.transitions) fieldBeat(w, p, emit)
     advanceCargo(w, emit)
-    if (f.personal) advanceCarriers(w, p)
-    if (p === 8) collect(w)
+    if (f.personal) advanceCarriers(w, p, emit)
+    if (p === 8) collect(w, emit)
     if (p === 12) {
       deliver(w, emit)
       trade(w, emit)
@@ -339,9 +362,15 @@ function toPhase(w: World, target: number) {
     if (f.individual) buildBeat(w, p, emit)
     if (f.personal) housingBeat(w, p, emit)
     if (f.transitions) advanceLines(w, p, emit)
+    if (f.urban && (p === 6 || p === 12 || p === 18)) driveCarts(w, p)
     if (p >= 16 && p <= 20) settleTowns(w, begin, food, emit, p)
     if (p === 22) institutions(w, emit)
     if (p === 24) {
+      if (w.macro) {
+        finishIndustry(w,emit)
+        reviewTrade(w, emit)
+        if (w.macro.provision) closeProvision(w, emit)
+      }
       if (w.tick % 20 === 0) sample(w)
       delete f.opening
       delete f.plan
@@ -388,6 +417,10 @@ export function advancePhase(w: World, target: number) {
   check(f && Number.isInteger(target) && target >= 0 && target <= 24, '无效的季内时刻')
   if (f.phase === 24) {
     check(w.tick < maxTick, '已到达推演上限')
+    if (f.nextSeasons) {
+      f.seasons = true
+      delete f.nextSeasons
+    }
     if (f.nextCommunity) {
       f.community = true
       delete f.nextCommunity
@@ -408,10 +441,25 @@ export function advancePhase(w: World, target: number) {
       f.individual = true
       delete f.nextIndividual
     }
+    if (f.nextUrban) {
+      f.urban = true
+      delete f.nextUrban
+      adoptStreets(w)
+    }
+    if (f.nextMacro) {
+      w.macro = newMacro(w.tick + 1)
+      delete f.nextMacro
+    }
+    if (f.nextProvision && w.macro) {
+      w.macro.provision = newProvision(w.tick + 1)
+      delete f.nextProvision
+    }
+    if (f.urban) openAddresses(w)
     f.phase = 0
     f.opening = openSeason(w)
     if (f.individual) planShifts(w)
     if (f.traffic) planStreetExits(w)
+    if (f.urban) scheduleCarts(w)
     if (target !== 24) planSeason(w)
   }
   check(target >= f.phase, '世界时间不能倒退')
@@ -433,11 +481,19 @@ export function intervene(w: World, action: Action) {
   const altered: [number, number][] = []
   let note = ''
   switch (power) {
+    case '启用粮矿演变':
+    case '启用全境演变':
+    case '启用街巷生长':
+    case '启用四季与舟运生产':
     case '启用城防与师徒采运':
     case '启用战役与工艺转型':
     case '启用排队与补运':
     case '启用个人交货与建村':
-      if (power === '启用城防与师徒采运') check(!w.flow?.community && !w.flow?.nextCommunity, '已启用城防与师徒采运')
+      if (power === '启用粮矿演变') check(!w.macro?.provision && !w.flow?.nextProvision, '已启用粮矿演变')
+      else if (power === '启用全境演变') check(!w.macro && !w.flow?.nextMacro, '已启用全境演变')
+      else if (power === '启用街巷生长') check(!w.flow?.urban && !w.flow?.nextUrban, '已启用街巷生长')
+      else if (power === '启用四季与舟运生产') check(!w.flow?.seasons && !w.flow?.nextSeasons, '已启用四季与舟运生产')
+      else if (power === '启用城防与师徒采运') check(!w.flow?.community && !w.flow?.nextCommunity, '已启用城防与师徒采运')
       else if (power === '启用战役与工艺转型') check(!w.flow?.transitions && !w.flow?.nextTransitions, '已启用战役与工艺转型')
       else if (power === '启用排队与补运') check(!w.flow?.traffic && !w.flow?.nextTraffic, '已启用排队与补运')
       else check(!w.flow?.personal && !w.flow?.nextPersonal, '已启用个人交货与建村')
@@ -447,9 +503,27 @@ export function intervene(w: World, action: Action) {
         beginLife(w)
       }
       w.flow.nextIndividual = w.flow.nextPersonal = true
-      if (power === '启用城防与师徒采运') {
+      if (power === '启用四季与舟运生产') w.flow.nextSeasons = true
+      if (power === '启用粮矿演变') {
         w.flow.nextTraffic = w.flow.nextTransitions = w.flow.nextCommunity = true
-        note = '下一季起，本地居民应对入城来军，家庭学习新工艺，采回的药草与纤维在卸货后入库。'
+        w.flow.nextSeasons = w.flow.nextProvision = true
+        if (!w.flow.urban) w.flow.nextUrban = true
+        if (!w.macro) w.flow.nextMacro = true
+        note = '下一季起启用粮矿演变与此前各项进程。保留现有公仓，从实际配给和交货开始记账。'
+      } else if (power === '启用全境演变') {
+        w.flow.nextTraffic = w.flow.nextTransitions = w.flow.nextCommunity = true
+        w.flow.nextSeasons = w.flow.nextMacro = true
+        if (!w.flow.urban) w.flow.nextUrban = true
+        note = '下一季起启用全境演变与此前各项进程，商路由新交割开始累计。'
+      } else if (power === '启用街巷生长') {
+        w.flow.nextTraffic = w.flow.nextTransitions = w.flow.nextCommunity = true
+        w.flow.nextSeasons = w.flow.nextUrban = true
+        note = '下一季起启用街巷生长及此前各项进程，保留已有街址与工程。'
+      } else if (power === '启用城防与师徒采运' || power === '启用四季与舟运生产') {
+        w.flow.nextTraffic = w.flow.nextTransitions = w.flow.nextCommunity = true
+        note = power === '启用四季与舟运生产'
+          ? '下一季起，草木随气候变化，队伍备船过水，梯田跨季生长，作坊逐步改装设备。'
+          : '下一季起，本地居民应对入城来军，家庭学习新工艺，采回的药草与纤维在卸货后入库。'
       } else if (power === '启用战役与工艺转型') {
         w.flow.nextTraffic = w.flow.nextTransitions = true
         note = '下一季起，新动员的队伍按世界刻行动，新工艺需经筹备、建设和实际生产。'
@@ -660,6 +734,11 @@ export function intervene(w: World, action: Action) {
     true,
     [w.catalysts[town], power === '援粮' ? a.target! : -1],
   )
+  if (w.macro?.provision) manualProvision(w, t, power, w.catalysts[town])
+  if(w.macro && ['争端','接济','断交','和谈','结盟','解盟'].includes(power)){
+    mirror(w,w.catalysts[town],'邦交',power==='争端'?'手动交涉':'手动'+power,
+      {other:a.target,subject:power==='争端'?w.catalysts[town]:undefined})
+  }
   if (altered.length) {
     w.history.at(-1)!.altered = altered
     rezone(w)

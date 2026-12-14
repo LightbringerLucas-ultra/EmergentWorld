@@ -1,10 +1,13 @@
 import { fund, paid } from './lifeEvents'
 import { dispatch } from './freight'
-import { freightLane, type Lane } from './freightRoute'
+import { reserveTargets, reliefOffer, urgentAmount, priorityScore, protectSeller, purposeOf, pendingOre, bidResult, prepareBids, type Offer } from './provisionOrders'
+import { freightLane } from './freightRoute'
 import { draw, hash } from './random'
 import { closed } from './industry'
 import { embargo } from './social'
 import { machineTask } from './orbit'
+import { dispatchGrid, supplyTarget } from './macro'
+import { fairOpen } from './competition'
 import { coastTrade, fieldwork } from './landUse'
 import { botanicalLabor, planGather, unload, backfill } from './extraction'
 export { collect } from './extraction'
@@ -440,6 +443,7 @@ export function produce(w: World, t: Town, labor: Labor, emit: Emit): void {
   if (w.flow && t.id !== 16 && e.ore > openingOre) backfill(w, t, e.ore - openingOre)
   const fuel = s.煤炭
   const units = dispatchMachines(w, t)
+  if (w.macro && t.id < 16) dispatchGrid(w, t, emit)
   const burned = fuel - s.煤炭
   const season = w.tick % 4
   const weather = draw(w, 100)
@@ -579,13 +583,17 @@ function transfer(t: Town, k: Good, n: number) {
 }
 function targets(w: World, t: Town) {
   const e = t.eco
-  const wanted: Partial<Record<Good, number>> = { 粮食: t.need }
+  const wanted: Partial<Record<Good, number>> = w.macro?.provision ? reserveTargets(w,t) : { 粮食: t.need }
+  // Real purchases only. Food has first claim, then a city in prolonged
+  // shortage can order enough energy for one limited restart.
+  const power = w.macro && supplyTarget(w, t)
+  if (power) wanted.能量 = power
   for (const d of discoveries) {
     if (!available(w, t, d) || t.pop < d.people) continue
     for (const k of goods) if (d.cost[k]) wanted[k] = Math.max(wanted[k] ?? 0, d.cost[k]!)
   }
   if (t.era >= 2 && e.ore === 0 && e.stock.金属 < 8 && t.machines < unitLimit)
-    wanted.矿石 = Math.max(8, wanted.矿石 ?? 0)
+    wanted.矿石 = Math.max(w.macro?.provision ? 8 - pendingOre(w,t) : 8, wanted.矿石 ?? 0)
   if (t.era >= 3 && e.stock.能量 < 10) {
     if (known(e, '蒸汽动力') && !e.coal) wanted.煤炭 = Math.max(4, wanted.煤炭 ?? 0)
     if (known(e, '灵能机') && !e.spring) wanted.灵晶 = Math.max(4, wanted.灵晶 ?? 0)
@@ -687,7 +695,18 @@ export function trade(w: World, emit: Emit): void {
     const buyer = active[(i + w.tick) % active.length]
     const be = buyer.eco
     const pending = w.flow?.shipments.filter((s) => s.to === buyer.id)
+    if (w.macro?.provision && pending) prepareBids(w,buyer,wanted[buyer.id],pending)
     if (pending && (pending.length >= 2 || pending.some((s) => s.start === (w.tick - 1) * 24 + 12))) continue
+    if (w.macro?.provision && !pending?.some(s => s.good === '粮食')) {
+      const aid = reliefOffer(w,buyer,active)
+      if (aid) {
+        dispatch(w,aid.seller,buyer,'粮食',aid.n,0,false,aid.lane!,emit,'济粮')
+        bidResult(w,buyer,'粮食',aid.seller.name+'无偿送出 '+aid.n+' 份')
+        if (be.stock.矿石<(wanted[buyer.id].矿石??0) && !pending?.some(s=>s.good==='矿石'))
+          bidResult(w,buyer,'矿石','优先接收济粮，本季未再下单')
+        continue
+      }
+    }
     const orders: { k: Good; woven: boolean }[] = []
     for (const k of Object.keys(wanted[buyer.id]) as Good[])
       if (wanted[buyer.id][k]! > quantity(buyer, k)) orders.push({ k, woven: false })
@@ -695,7 +714,11 @@ export function trade(w: World, emit: Emit): void {
       orders.push({ k: '纤维', woven: true })
     if (!orders.length) continue
     const bank = be.cash < 12 ? creditor(w, buyer, active) : undefined
-    if (!be.cash && !bank) continue
+    if (!be.cash && !bank) {
+      if (w.macro?.provision) for(const {k} of orders) if(!pending?.some(s=>s.good===k))
+        bidResult(w,buyer,k,'国库无现款，也无可用信贷')
+      continue
+    }
     const exports = bank
       ? be.deals.reduce(
           (n, d) => n + (w.tick - d.tick <= 16 && d.quantity < 0 ? -d.quantity * d.price : 0),
@@ -708,9 +731,16 @@ export function trade(w: World, emit: Emit): void {
       const short = woven ? 6 : target - quantity(buyer, k)
       if (short <= 0) continue
       const limit = Math.min(48, Math.max(!be.borrowed && k === '粮食' ? 24 : 0, Math.floor(exports / 2)))
-      const budget = be.cash + (bank ? Math.min(bank.eco.cash, limit) : 0)
-      if (!budget) continue
-      let best: { seller: Town; n: number; price: number; spare: number; lane?: Lane } | undefined
+      const stocking = w.macro?.provision && ((k === '粮食' && buyer.food >= buyer.need) ||
+        (k === '矿石' && buyer.eco.stock.矿石 >= 4 && !!purposeOf(w,buyer,k)))
+      const budget = stocking ? Math.max(0,be.cash-8) : be.cash + (bank ? Math.min(bank.eco.cash, limit) : 0)
+      if (!budget) {
+        if(w.macro?.provision) bidResult(w,buyer,k,stocking?'须留 8 金应急，暂停额外采购':'没有可用的采购预算')
+        continue
+      }
+      const urgency = urgentAmount(w,buyer,k)
+      let best: Offer | undefined
+      let partner=false, surplus=false, capacity=false, affordable=false
       for (const seller of active) {
         if (
           seller === buyer ||
@@ -720,36 +750,63 @@ export function trade(w: World, emit: Emit): void {
           seller.polity.relations[buyer.id] < -50
         )
           continue
+        partner=true
         const floor =
           k === '粮食'
             ? 2 * seller.need
             : Math.max(wanted[seller.id][k] ?? 0, k === '能量' ? seller.machines : 3)
-        const spare = quantity(seller, k) - floor
+        const spare = quantity(seller, k) - (w.macro?.provision ? protectSeller(w,seller,k,floor) : floor)
         if (spare <= 0) continue
+        surplus=true
+        if(be.shipping+seller.eco.shipping>0) capacity=true
         // Local textile guilds charge less when they have less currency in reserve.
         const price = woven
           ? 2 + Math.min(3, Math.floor(seller.eco.cash / 120))
           : Math.max(1, prices[k] + (short > spare ? 1 : spare > 2 * target ? -1 : 0))
         const n = Math.min(short, spare, be.shipping + seller.eco.shipping, Math.floor(budget / price))
+        if(n>0) affordable=true
         if (woven && n !== 6) continue
+        // An active fair wins a price tie. It cannot evade an embargo,
+        // underbid a cheaper seller, duplicate inventory or extend credit.
+        const priority = w.macro && best && price === best.price
+          ? Number(fairOpen(w, buyer, seller)) - Number(fairOpen(w, buyer, best.seller)) : 0
+        if (urgency && n > 0 && w.flow) {
+          const lane = freightLane(w,seller,buyer)
+          if (!lane) continue
+          const candidate = { seller,n,price,spare,lane }
+          const diff = best ? priorityScore(candidate,urgency) - priorityScore(best,urgency) : 1
+          if (diff) {
+            if (diff > 0) best = candidate
+            continue
+          }
+        }
         if (
           n > 0 &&
           (!best ||
             price < best.price ||
-            (price === best.price &&
-              (n > best.n || (n === best.n && seller.eco.cash < best.seller.eco.cash))))
+            (price === best.price && (priority > 0 || (priority === 0 &&
+              (n > best.n || (n === best.n && seller.eco.cash < best.seller.eco.cash))))))
         ) {
           const lane = w.flow ? freightLane(w, seller, buyer) : undefined
           if (w.flow && (!lane || (woven && !known(be, '文字') && !lane.sea))) continue
           best = { seller, n, price, spare, lane }
         }
       }
-      if (!best) continue
+      if (!best) {
+        if(w.macro?.provision) bidResult(w,buyer,k,!partner?'没有互通的贸易伙伴':!surplus?'贸易伙伴没有可出售的余量':
+          !capacity?'双方本季运力已用尽':!affordable?'可用预算不足以购买一份':'有货，但没有通行的运输路线')
+        continue
+      }
       const { seller, n, price, spare } = best
       const funded = bank && be.cash < price * n
       if (funded) borrow(w, buyer, bank, k, price * n - be.cash, emit)
       if (w.flow) {
-        dispatch(w, seller, buyer, k, n, price, woven, best.lane!, emit)
+        dispatch(w, seller, buyer, k, n, price, woven, best.lane!, emit, purposeOf(w,buyer,k))
+        if (w.macro?.provision) {
+          bidResult(w,buyer,k,'向'+seller.name+'订 '+n+' 份，托管 '+price*n+' 金')
+          if (k==='粮食' && be.stock.矿石<(wanted[buyer.id].矿石??0) && !pending?.some(s=>s.good==='矿石'))
+            bidResult(w,buyer,'矿石','本季先买粮，未再下单')
+        }
         break market
       }
       transfer(buyer, k, n)

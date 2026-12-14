@@ -1,0 +1,637 @@
+.streamMenu button.civicOpen {
+  color: #ffe4a0;
+  border-color: #ae905a;
+}
+@container (min-width:571px) and (max-width:1110px) {
+  .streamMenu {
+    left: auto;
+    right: 12px;
+    transform: none;
+  }
+}
+@container (max-width:760px) {
+  .streamMenu button.signal:not(.pending) {
+    display: none;
+  }
+  .streamMenu button.signal.pending {
+    position: absolute;
+    top: 43px;
+    right: 0;
+  }
+}
+@container (max-width:345px) {
+  .map .streamMenu button {
+    padding-inline: 4px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .map .streamMenu .lucide {
+    width: 14px;
+    height: 14px;
+  }
+}
+.map.panel.isCivic {
+  container-type: size;
+}
+.map.isCivic .tools.lens button:is(:first-child, [title='导航图']) {
+  display: none;
+}
+.map .civicTopics,
+.map .civicPanel {
+  position: absolute;
+  z-index: 16;
+  color: #f4f1df;
+  background: #112534f7;
+  border: 1px solid #688183;
+  box-shadow:
+    0 5px 22px #07182666,
+    inset 0 1px 0 #dfffff0d;
+  border-radius: 11px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.map .civicTopics {
+  top: 10px;
+  left: 10px;
+  padding: 4px;
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+.civicTopics b {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 11px 0 7px;
+  gap: 6px;
+  color: #ffe2a1;
+  letter-spacing: 0.05em;
+}
+.civicTopics button,
+.civicPanel button,
+.civicSelect select {
+  font-size: 13px;
+  padding: 6px 9px;
+  gap: 5px;
+  border: 1px solid transparent;
+  line-height: 1.45;
+  white-space: nowrap;
+  letter-spacing: 0;
+  border-radius: 6px;
+  min-height: 30px;
+  height: auto;
+  min-width: 0;
+  background: transparent;
+  color: #d0dfdf;
+  box-shadow: none;
+}
+.civicTopics button:hover,
+.civicPanel button:hover {
+  background: #375565;
+  border-color: #688183;
+}
+.civicTopics button[aria-pressed='true'],
+.civicPanel button[aria-pressed='true'] {
+  background: #225253;
+  border-color: #48867d;
+  color: #b5ffdd;
+}
+.civicTopics .civicExit {
+  color: #f0d4b6;
+  margin-left: 5px;
+  padding: 6px;
+}
+.map .civicPanel {
+  width: 288px;
+  max-height: calc(100% - 24px);
+  top: 12px;
+  right: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+.civicPanel .civicNav,
+.civicPanel .civicSelect,
+.civicPanel .civicActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.civicNav span,
+.civicBody .civicWhen,
+.civicBody small,
+.civicFoot {
+  font-size: 12px;
+  color: #a7bec8;
+}
+.civicNav span {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.civicNav button {
+  border-color: #3d5d6c;
+  padding: 6px;
+}
+.civicSelect select {
+  background: #1a3444;
+  border: 1px solid #496673;
+  color: #fffbef;
+  flex: 1;
+  padding: 6px;
+  text-overflow: ellipsis;
+  width: auto;
+}
+.civicSelect select:first-child {
+  flex: 0 1 85px;
+}
+.civicSelect .civicFold {
+  display: none;
+}
+.civicBody {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #516d79 #162733;
+  padding: 4px 3px 0;
+  border-top: 1px solid #3c5360;
+}
+.civicBody .civicWhen,
+.civicList > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 4px 0;
+}
+.civicWhen span:first-child {
+  color: var(--civic-ink);
+}
+.civicBody strong {
+  color: #fff9e7;
+  margin: 5px 0 2px;
+  font-size: 17px;
+  font-weight: 700;
+  display: block;
+}
+.civicTitle b {
+  color: var(--civic-ink);
+  font-size: 16px;
+  letter-spacing: 0.01em;
+  display: block;
+  white-space: pre-wrap;
+}
+.civicBody p {
+  color: #d1e0e1;
+  font-size: 13px;
+  line-height: 1.65;
+  margin: 6px 0 8px;
+}
+.civicStock,
+.civicRoute {
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: #0f202e;
+}
+.civicStock div,
+.civicRoute div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #d4e1e4;
+  font-size: 13px;
+}
+.civicStock div + div {
+  margin-top: 4px;
+}
+.civicStock span:last-child {
+  color: var(--civic-ink);
+  min-width: 58px;
+  text-align: right;
+}
+.civicRoute progress {
+  display: block;
+  width: 100%;
+  accent-color: var(--civic-ink);
+  height: 8px;
+  margin: 5px 0;
+}
+.civicPanel .civicOther {
+  color: var(--civic-ink);
+  padding: 4px 0;
+}
+.civicList {
+  margin: 10px 0 0;
+  border-top: 1px solid #39505d;
+  padding-top: 5px;
+}
+.civicList > div {
+  color: #c6d8df;
+  font-size: 12px;
+}
+.civicList button {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  justify-content: start;
+  gap: 10px;
+  padding: 6px 0;
+}
+.civicList button svg {
+  margin-left: auto;
+}
+.civicList small {
+  min-width: 42px;
+}
+.civicLinks {
+  border: 0;
+  border-left: 2px solid var(--civic-ink);
+  padding: 3px 7px;
+  background: #0f202e;
+}
+.civicLinks button {
+  padding: 4px 0;
+  color: var(--civic-ink);
+  white-space: normal;
+}
+.civicLinks button svg {
+  flex-shrink: 0;
+}
+.civicVotes > div {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 4.5em auto 3.5em;
+  font-size: 13px;
+  color: #c3d6db;
+  padding: 3px 0;
+}
+.civicVotes i,
+.civicSteps i {
+  display: block;
+  width: 100%;
+  margin: 0;
+  height: 6px;
+  border-radius: 2px;
+  background: #344959;
+}
+.civicVotes i > i {
+  background: #75919d;
+}
+.civicVotes .adopted {
+  color: var(--civic-ink);
+}
+.civicVotes .adopted i > i,
+.civicSteps .reached {
+  background: var(--civic-ink);
+}
+.civicVotes b {
+  text-align: right;
+  font-weight: 500;
+}
+.civicSteps {
+  display: flex;
+  gap: 5px;
+  margin: 9px 0;
+}
+.civicSteps i {
+  flex: 1;
+}
+.civicActions button {
+  flex: 1 0 auto;
+  padding: 7px 5px;
+  border: 1px solid #4d6f79;
+  color: #deebed;
+}
+.civicActions .civicJump {
+  border-color: #638478;
+  color: #abedd2;
+  background: #203e41;
+}
+.civicPanel .civicFoot {
+  text-align: center;
+  font-size: 11.5px;
+}
+@container (width >= 810px) and (height <= 485px) {
+  .map .civicPanel {
+    gap: 6px;
+    padding: 8px;
+  }
+  .civicPanel .civicFoot {
+    display: none;
+  }
+}
+@container (max-width:809px) {
+  .isCivic .tools.lens,
+  .civicTopics b {
+    display: none;
+  }
+  .map .civicTopics {
+    top: 6px;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .map .civicPanel {
+    top: auto;
+    bottom: 6px;
+    width: min(630px, calc(100% - 12px));
+    left: 50%;
+    transform: translateX(-50%);
+    gap: 5px;
+    padding: 7px;
+    height: 166px;
+    max-height: calc(100% - 65px);
+    right: auto;
+  }
+  .map .civicPanel.civicMore {
+    height: auto;
+  }
+  .civicSelect .civicFold {
+    display: inline-flex;
+    color: #a6e7d2;
+  }
+  .civicNav span,
+  .civicPanel .civicFoot {
+    display: none;
+  }
+  .civicNav {
+    order: 4;
+    max-width: 47%;
+  }
+  .civicPanel .civicNav,
+  .civicPanel .civicActions {
+    gap: 4px;
+  }
+  .civicActions {
+    position: absolute;
+    bottom: 7px;
+    right: 7px;
+    max-width: 53%;
+  }
+  .civicActions button,
+  .civicNav button,
+  .civicSelect select {
+    font-size: 12px;
+    padding: 4px 8px;
+    gap: 3px;
+  }
+  .civicBody {
+    flex: 1 1 auto;
+  }
+  .civicTitle b,
+  .civicBody strong {
+    font-size: 14px;
+    margin: 0;
+  }
+  .civicTitle {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex-wrap: wrap;
+  }
+  .civicBody p {
+    margin: 3px 0;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .civicPanel:not(.civicMore)
+    .civicBody
+    :is(.civicWhen, .civicList, .civicVotes, .civicSteps, .civicOther, .civicStock, .civicRoute) {
+    display: none;
+  }
+}
+@container (width < 810px) and (height < 350px) {
+  .map .civicPanel:not(.civicMore) {
+    height: 120px;
+  }
+  .civicPanel:not(.civicMore) .civicTitle {
+    flex-wrap: nowrap;
+  }
+  .civicPanel:not(.civicMore) .civicTitle :is(strong, b) {
+    font-size: 13px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  .civicPanel:not(.civicMore) .civicBody p {
+    display: none;
+  }
+}
+@container (max-width:530px) {
+  .civicActions svg,
+  .civicNav svg {
+    display: none;
+  }
+  .civicNav button,
+  .civicActions button {
+    padding: 4px;
+  }
+  .civicTopics button {
+    padding: 5px 7px;
+  }
+  .civicTopics .civicExit {
+    margin: 0;
+  }
+}
+@container (max-width:358px) {
+  .civicTopics button {
+    font-size: 12px;
+    padding: 5px;
+  }
+  .civicNav button,
+  .civicActions button {
+    padding: 4px 3px;
+    font-size: 11px;
+  }
+  .civicSelect select:first-child {
+    flex-basis: 72px;
+  }
+}
+main.stream:has(.isCivic) > [role='status'] {
+  top: 14px;
+  bottom: auto;
+  max-width: min(540px, 90vw);
+}
+@media (max-width: 850px) {
+  main.stream:has(.isCivic) > [role='status'] {
+    top: 29vh;
+  }
+}
+@media (max-width: 420px) {
+  main.stream footer.panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(4, auto);
+    gap: 3px;
+    padding: 4px;
+  }
+  main.stream footer.panel .spacer,
+  main.stream footer.panel .beatLine,
+  main.stream footer.panel .season {
+    display: none;
+  }
+  main.stream footer.panel button {
+    padding: 4px 6px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  main.stream footer.panel .time {
+    min-width: 0;
+    line-height: 1.25;
+  }
+  main.stream footer.panel .time small {
+    margin-top: 1px;
+    white-space: normal;
+  }
+  main.stream footer.panel .time i {
+    margin-right: 3px;
+  }
+  main.stream footer.panel .flowRate {
+    width: 54px;
+    padding: 3px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 355px) {
+  main.stream footer.panel .flowRate {
+    width: 49px;
+    padding: 2px;
+    font-size: 13px;
+  }
+  main.stream footer.panel button {
+    padding: 4px;
+  }
+  main.stream footer.panel .time small {
+    font-size: 10px;
+  }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  main.stream:has(.isCivic) {
+    height: 100dvh;
+    min-height: 0;
+  }
+  main.stream:has(.isCivic) > header {
+    display: none;
+  }
+  main.stream.quiet.cinema:has(.isCivic) .workspace {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    padding: 5px;
+    gap: 0;
+  }
+  main.stream.quiet.cinema:has(.isCivic) :is(.left, .stage, .map.isCivic) {
+    min-height: 0;
+    gap: 5px;
+  }
+  main.stream:has(.isCivic) footer.panel {
+    padding: 4px;
+    gap: 4px;
+  }
+}
+
+.civicTopics .civicSamples {
+  color: #ffe3a5;
+  border-color: #795f41;
+}
+.map .civicTotals {
+  position: absolute;
+  z-index: 15;
+  top: 13px;
+  right: 310px;
+  line-height: 35px;
+  background: #112534ec;
+  border: 1px solid #688183;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #f3edd6;
+  white-space: nowrap;
+  pointer-events: none;
+}
+@media (max-width: 350px) {
+  .civicTopics .civicSamples {
+    padding-inline: 3px;
+  }
+  .civicPanel .civicActions button {
+    padding-inline: 3px;
+  }
+}
+@container (width < 1140px) {
+  .map .civicTotals {
+    display: none;
+  }
+}
+.civicGalleryEntry {
+  margin-top: 12px;
+  color: #ffdf94;
+}
+.civicHelp {
+  padding: 10px 13px 12px;
+  border: 1px solid #3b5962;
+  border-radius: 9px;
+  background: #102830;
+  line-height: 1.65;
+}
+.civicHelp > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: #a3efd2;
+}
+.civicHelp button {
+  font-size: 13px;
+  color: #ffe2a5;
+}
+.civicHelp p {
+  margin: 6px 0;
+}
+.civicHelp small {
+  color: #acc5ce;
+}
+.civicGallery {
+  color: #cad9df;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.civicGallery h3 {
+  font-size: 14px;
+  color: #a3efd2;
+  margin: 14px 0 5px;
+}
+.civicGallery section > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  gap: 6px;
+}
+.civicGallery :is(.line, section > div) button {
+  font-size: 13px;
+  padding: 7px 9px;
+  height: auto;
+}
+.civicGallery section > div button {
+  display: block;
+  text-align: left;
+}
+.civicGallery section > div button b {
+  color: #f6f0d8;
+  display: block;
+}
+.civicGallery section > div button small {
+  color: #a7bdc7;
+  font-weight: 400;
+}
+.civicGallery .line {
+  flex-wrap: wrap;
+}
+@media (max-width: 480px) {
+  .civicGallery section > div {
+    grid-template-columns: 1fr;
+  }
+  .civicGallery section > div button {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+}

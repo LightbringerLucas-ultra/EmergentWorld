@@ -2,6 +2,7 @@ import type { Person } from './people'
 import type { Town, World } from './types'
 import { stride } from './types'
 import { homeNumber } from './housing'
+import { dwelling, stoop } from './address'
 export { homeNumber } from './housing'
 export type XY = { x: number; y: number }
 import { layoutRandom as rng } from './layoutRandom'
@@ -43,6 +44,11 @@ export function doorstep(homes: XY[], p: Pick<Person, 'clan' | 'id'>, scale = 1)
 
 const districts = new WeakMap<Town, { key: string; homes: XY[] }>()
 export function homeAt(w: World, t: Town, p: Pick<Person, 'clan' | 'id'>) {
+  const u=w.industry?.cities[t.id]?.urban
+  if (u) {
+    const room=dwelling(u.rooms,p.id)
+    return room ? stoop(room,p.id) : doorstep(u.courts,p,apronScale(w,t))
+  }
   const key = w.seed + t.name
   let d = districts.get(t)
   if (!d || d.key !== key) {

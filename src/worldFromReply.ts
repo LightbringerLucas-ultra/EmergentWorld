@@ -1,9 +1,15 @@
 import type { World } from './core/types'
+import { civicLog, withCivicLog } from './core/civic'
 import type { Reply } from './protocol'
 import { unpackResidentBeat } from './residentBeat'
 import { unpackSeason } from './delta'
 
 export function worldFromReply(latest: World, data: Reply) {
+  const notes = data.civic ?? (data.type === 'world' ? undefined : civicLog(latest))
+  return withCivicLog(unpack(latest, data), notes)
+}
+
+function unpack(latest: World, data: Reply) {
   switch (data.type) {
     case 'world': return data.world
     case 'beat':

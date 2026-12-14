@@ -169,7 +169,10 @@ export function HouseholdPanel({ w, t, inspect, follow }: { w: World; t: Town; i
               </small>
             ))}
           <p>
-            交付参考总额 {fmt(b.due)}，实际支付 {fmt(b.paid)}。居民购买 {b.bought / dose} 份草药。亲友支援{' '}
+            交付参考总额 {fmt(b.due)}，实际支付 {fmt(b.paid)}。
+            {w.macro?.grids[t.id]?.wages?.tick===b.tick && <>其中含为恢复本地供能补付的工钱 {w.macro.grids[t.id].wages!.amount} 铜。</>}
+            {w.macro?.grids[t.id]?.retained?.tick===b.tick && <>发放常规报酬时公账留存 {w.macro.grids[t.id].retained!.amount} 铜周转，仍可用于救济和工钱。</>}
+            居民购买 {b.bought / dose} 份草药。亲友支援{' '}
             {fmt(b.supported)}、学费 {fmt(b.tuition)} 在居民间转账。日常休整、迁徙和继承可能继续改变公账余额。
           </p>
         </>

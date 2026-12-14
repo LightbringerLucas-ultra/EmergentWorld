@@ -1,5 +1,7 @@
 import type { World } from '../core/types'
-import { fieldClock, fieldStep } from '../core/fieldCampaign'
+import { fieldClock, fieldCrossing, fieldStep } from '../core/fieldCampaign'
+import { isWater } from '../core/waterTravel'
+import { ferryPose } from './ferryArt'
 import { homeAt } from './homes'
 import { streetPosition } from '../core/streetSiege'
 import { parcelPos } from './cityPlan'
@@ -36,6 +38,29 @@ export function fieldPose(w: World, unit: Unit, i: number, time: number) {
   const reach = strike * footwork * (0.10 + (ordinal % 3) * 0.018)
   let at = { x: base.x - face.x * (depth - reach) - face.y * lateral,
              y: base.y - face.y * (depth - reach) + face.x * lateral }
+  if (field.transport) {
+    // Tighten ranks continuously along a bank. Otherwise a nominally dry
+    // formation can put its trailing members into the neighbouring river.
+    const compact = (j: number) => {
+      const tile = campaign.route[j], width = w.map.width
+      return [tile, tile - width, tile + width, tile - 1, tile + 1].some(k => isWater(w.map,k)) ? 0.33 : 1
+    }
+    const i = Math.floor(step), blend = step - i
+    const factor = compact(i) * (1 - blend) + compact(Math.min(campaign.route.length - 1, i + 1)) * blend
+    at = mix(base, at, factor)
+    const crossing = fieldCrossing(w, campaign, side, clock)
+    if (crossing) {
+      const bank = atStep(unit.points, crossing.bank ?? crossing.cursor)
+      const hull = atStep(unit.points, crossing.ship)
+      const ship = { x: (hull.x - bank.x) * 100, y: (hull.y - bank.y) * 100 }
+      const pos = ferryPose(crossing, { x: 0, y: 0 }, ship, {
+        x: (at.x - base.x) * 100, y: (at.y - base.y) * 100, size: 1.2,
+      }, ordinal, roster.length)
+      return { x: bank.x + pos.x / 100, y: bank.y + pos.y / 100 + (1.2 - pos.size) * 0.047,
+        member, step, face, hurt, strike: 0, moving: pos.approaching,
+        sailing: false, clock, ordinal, boatScale: pos.size / 1.2 }
+    }
+  }
   const street=field.street, combatant=street?.actors.find(a=>a.id===member.id)
   if(street && combatant && (field.stage==='城内争夺' || field.stage==='撤回' && elapsed<7)) {
     const town=w.towns[street.town], local=streetPosition(combatant,street.closed??clock)

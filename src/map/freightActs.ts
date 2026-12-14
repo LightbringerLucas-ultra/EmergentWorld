@@ -33,7 +33,7 @@ export function freightActs(w: World): FreightAct[] {
       tile: k,
       dock: s.boarding > 0 ? s.route[s.boarding - 1] : undefined,
       detail:
-        w.towns[s.from].name +
+        (s.purpose==='济粮' ? '无偿济粮 · ' : '') + w.towns[s.from].name +
         ' → ' +
         w.towns[s.to].name +
         ' · ' +

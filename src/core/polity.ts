@@ -1,4 +1,8 @@
 import { influence } from './people'
+import { startDrought } from './provision'
+import { cleanBorders, offerMediation, relationShift, reviewPair } from './competition'
+import { mirror } from './macro'
+import { observeCivic } from './civic'
 import { ongoing } from './plans'
 import { draw } from './random'
 import { maxTowns, type World, type Town, type Emit } from './types'
@@ -168,6 +172,8 @@ function govern(w: World, t: Town, emit: Emit) {
     p.system = system
     const old = p.name
     elect(w, t)
+    if (prev !== system || old !== p.name)
+      observeCivic(w, t, { kind: '推举', leader: p.name, system, prior: prev })
     if (prev !== system) {
       p.eraOfPeace = w.tick
       const tech = Object.values(t.eco.tech).filter((v): v is number => typeof v === 'number')
@@ -245,14 +251,17 @@ function meet(w: World, a: Town, b: Town, emit: Emit) {
         (a.pop > a.capacity / 2 || b.pop > b.capacity / 2 ? 3 : 0) +
         (a.eco.stock.木材 < 4 || b.eco.stock.木材 < 4 ? 3 : 0)
       : 0
-  const nearby = separation <= 48 || pressure > 0
+  const border = w.macro ? reviewPair(w, a, b, separation, contact, before, emit, allied(w, a, b)) : undefined
+  const friction = border && !pressure ? border.friction : 0
+  const commerce = border?.ties ?? 0
+  const nearby = separation <= 48 || pressure > 0 || friction > 0 || commerce > 0
   const review = (w.tick / 4 + a.id + b.id) % 8 === 0 && (before !== 0 || p.treaties[b.id] > 0)
   if (!contact && !nearby && !review && before > -78) return
   const capitals = w.towns[p.nation].polity.relations[q.nation]
   const influence = a.id === p.nation && b.id === q.nation ? 0 : capitals >= 60 ? 2 : capitals < -50 ? -2 : 0
   const stress = a.food < a.pop || b.food < b.pop || p.unity < 40 || q.unity < 40
   const delta =
-    influence -
+    influence + commerce - friction -
     pressure +
     (p.cult === q.cult ? 2 : -1) +
     Math.min(contact, 5) +
@@ -269,6 +278,8 @@ function meet(w: World, a: Town, b: Town, emit: Emit) {
     '，首都外交影响 ' +
     influence +
     (pressure ? '，资源争夺扣 ' + pressure : '') +
+    (friction ? '，' + border!.factors + '扣 ' + friction : '') +
+    (commerce ? '，持续通商加 ' + commerce : '') +
     '，关系从 ' +
     before +
     ' 变为 ' +
@@ -284,6 +295,9 @@ function meet(w: World, a: Town, b: Town, emit: Emit) {
     if (canDispute(w, a) && canDispute(w, b)) {
       treaty('发生边境争端', '四季交涉后仍未和解将进入战事。')
       dispute(w, a, b, p.treaties[b.id] - 1)
+      if (border) border.after = -78
+      if (w.macro) mirror(w, p.treaties[b.id] - 1, '邦交', '边境交涉', { other: b.id, subject: p.treaties[b.id] - 1 })
+      if (w.macro) offerMediation(w, a, b, w.society.cases.at(-1)!, emit)
       return
     }
     bond = -77
@@ -296,6 +310,7 @@ function meet(w: World, a: Town, b: Town, emit: Emit) {
     treaty('解除同盟', '知识交流停止，关系降至 45。')
     bond = 45
   }
+  if (w.macro) relationShift(w, a, b, border, bond, reason, emit)
   if (w.progressive) bond = considerMission(w, a, b, bond, emit, reason)
   if (bond >= 60 && (!w.progressive || allied(w, a, b))) {
     if (!w.progressive) {
@@ -438,6 +453,7 @@ function society(w: World, t: Town, emit: Emit) {
       true,
       [w.catalysts[t.id]],
     )
+    if (w.macro?.provision) startDrought(w,t,p.crisis)
     p.strain = 0
   }
 }
@@ -453,6 +469,7 @@ export function politics(w: World, emit: Emit) {
     assembly(w, t, emit)
   }
   nations(w, emit)
+  if (w.macro) cleanBorders(w)
   if (w.progressive) validateAllies(w, emit)
   for (const a of active) for (const b of active) if (b.id > a.id) meet(w, a, b, emit)
   for (const t of w.towns) institutions(w, t, emit)

@@ -414,6 +414,7 @@ export function EconomyPanel({ w, t, apply }: { w: World; t: Town; apply: (actio
               <p>
                 每季第 12 刻下单。卖方装货，买方托管货款。陆路每刻走 1 格，水路最多 4
                 格。货到才结算，路线中断或禁运时退回货款与物资。
+                {w.macro?.provision && '邻城济粮由赠方承担运力，无需付款。'}
               </p>
               {!w.flow.shipments.some((v) => v.to === t.id || v.from === t.id) && <p>本城尚无在途订单。</p>}
               {w.flow.shipments
@@ -424,8 +425,8 @@ export function EconomyPanel({ w, t, apply }: { w: World; t: Town; apply: (actio
                       #{v.id}　{w.towns[v.from].name} → {w.towns[v.to].name}　{v.good} {v.n} 份
                     </b>
                     <p>
-                      {v.sea ? '海运' : '陆运'} · 已走 {v.cursor}/{v.route.length - 1} 格 · 预计还有{' '}
-                      {duration(v) - ((w.tick - 1) * 24 + w.flow!.phase - v.start)} 刻 · 托管 {v.escrow} 金
+                      {v.sea ? '海运' : '陆运'} · 已走 {v.cursor}/{v.route.length - 1} 格 · {v.cursor===v.route.length-1 ?
+                        '抵城候收' : '预计还有 '+Math.max(0,duration(v) - ((w.tick - 1) * 24 + w.flow!.phase - v.start))+' 刻'} · {v.purpose==='济粮'?'无偿济粮':'托管 '+v.escrow+' 金'}
                       {v.woven ? '，买方另封存 6 份纤维' : ''}。
                     </p>
                   </div>

@@ -5,8 +5,11 @@ import { repay, reserve, type Good } from './economy'
 import { embargo } from './social'
 import { closed } from './industry'
 import { fund, paid } from './lifeEvents'
+import { receive } from './macro'
+import { followOrder, followReceipt, depotAccepted, orderWhy } from './provision'
 
 export type Shipment = Lane & {
+  purpose?: '备荒' | '济粮' | '接矿'
   id: number
   from: number
   to: number
@@ -56,6 +59,7 @@ export function dispatch(
   woven: boolean,
   lane: Lane,
   emit: Emit,
+  purpose?: Shipment['purpose'],
 ) {
   const a = seller.eco,
     b = buyer.eco
@@ -67,10 +71,12 @@ export function dispatch(
   // One consignment of six bundles and six reserved bundles at destination.
   if (woven) b.stock.纤维 -= 6
   b.cash -= total
-  const used = Math.min(b.shipping, n)
+  const used = purpose === '济粮' ? 0 : Math.min(b.shipping, n)
   b.shipping -= used
   a.shipping -= n - used
-  const detail =
+  const detail = purpose === '济粮'
+    ? seller.name + '给' + buyer.name + '送出 ' + n + ' 份粮食，保留三季口粮，自担运力，不收货款。预计 ' + duration(lane) + ' 刻后到达。'
+    :
     seller.name +
     '发往' +
     buyer.name +
@@ -89,8 +95,8 @@ export function dispatch(
   const id = emit(
     buyer,
     '货运',
-    (lane.sea ? '海运' : '陆运') + '发货 · ' + k,
-    detail,
+    (lane.sea ? '海运' : '陆运') + (purpose ? purpose : '发货') + ' · ' + k,
+    detail + (purpose ? orderWhy(w,buyer,purpose) : ''),
     false,
     [seller.polity.anchor, buyer.polity.anchor, b.loan?.id ?? -1].filter((v) => v >= 0),
   )
@@ -108,13 +114,23 @@ export function dispatch(
     cursor: 0,
     start: now(w),
     status: '在途',
+    ...(purpose ? { purpose } : {}),
   }
   w.flow!.shipments.push(order)
-  paid(w, fund(buyer, '国库'), escrow(buyer, order), total, '金', '货运托管 #' + id)
+  if (total) paid(w, fund(buyer, '国库'), escrow(buyer, order), total, '金', '货运托管 #' + id)
+  if (w.macro?.provision) followOrder(w,order)
 }
 function arrive(w: World, s: Shipment, seller: Town, buyer: Town, emit: Emit) {
   const { good, n, price, woven } = s
   const stored = woven ? 0 : addStock(w, buyer, good, n)
+  if (s.purpose === '济粮') {
+    buyer.eco.foodNote += '邻城济粮到仓 ' + n + '。'
+    s.status = '交货'
+    s.reason = seller.name + '无偿运来的 ' + n + ' 份救济粮已存入' + buyer.name + '公仓。'
+    const id = emit(buyer,'粮援','济粮 #' + s.id + ' 送达',s.reason,false,[s.id])
+    followReceipt(w,s,id,0)
+    return
+  }
   if (woven) buyer.eco.sails = 8
   if (good === '粮食') buyer.eco.foodNote += '购粮到货 ' + n + '。'
   seller.eco.cash += s.escrow
@@ -144,13 +160,15 @@ function arrive(w: World, s: Shipment, seller: Town, buyer: Town, emit: Emit) {
   }
   book(buyer, seller, n)
   book(seller, buyer, -n)
+  if (w.macro) receive(w, s, id)
+  if (w.macro?.provision) followReceipt(w,s,id,stored)
 }
 function refund(w: World, s: Shipment, seller: Town, buyer: Town, why: string, emit: Emit) {
   let held = addStock(w, seller, s.good, s.n)
   if (s.woven) held += addStock(w, buyer, '纤维', 6)
   if (s.good === '粮食') seller.eco.foodNote += '口粮退回 ' + s.n + '。'
   buyer.eco.cash += s.escrow
-  paid(w, escrow(buyer, s), fund(buyer, '国库'), s.escrow, '金', '货运退款 #' + s.id)
+  if (s.escrow) paid(w, escrow(buyer, s), fund(buyer, '国库'), s.escrow, '金', '货运退款 #' + s.id)
   s.status = '退还'
   s.reason =
     why +
@@ -167,7 +185,9 @@ function refund(w: World, s: Shipment, seller: Town, buyer: Town, why: string, e
     ' 金。' +
     (s.woven ? '本地纤维解除封存。' : '') +
     (held ? held + ' 份暂存栈房。' : '')
-  emit(buyer, '退货', '货运 #' + s.id + ' 取消', s.reason, false, [s.id])
+  if (s.purpose==='济粮') s.reason=why+'，'+seller.name+'收回 '+s.n+' 份救济粮。'
+  const id = emit(buyer, '退货', '货运 #' + s.id + ' 取消', s.reason, false, [s.id])
+  if (w.macro?.provision) followReceipt(w,s,id,held)
 }
 function interruption(w: World, s: Shipment, a: Town, b: Town, target: number) {
   if (!a.pop || !b.pop) return '城内无人办理交接'
@@ -188,7 +208,10 @@ export function advanceCargo(w: World, emit: Emit) {
   for (let i = f.depot.length - 1; i >= 0; i--) {
     const d = f.depot[i]
     if (w.towns[d.town].eco.receivingPaused) continue
+    const before = d.quantity
     d.quantity = store(w.towns[d.town], d.good, d.quantity)
+    if (w.macro?.provision && d.good === '矿石' && before > d.quantity)
+      depotAccepted(w,w.towns[d.town],before-d.quantity,emit)
     if (!d.quantity) f.depot.splice(i, 1)
   }
   const at = now(w)
@@ -210,7 +233,8 @@ export function advanceCargo(w: World, emit: Emit) {
         continue
       }
       if (buyer.eco.receivingPaused) {
-        s.reason = '抵达目的地，公仓暂缓收货。货物及托管款保留。'
+        s.reason = s.purpose==='济粮' ? '已抵达，暂缓收货，救济粮仍由运粮队保管。' :
+          '抵达目的地，公仓暂缓收货。货物及托管款保留。'
         i++
         continue
       }

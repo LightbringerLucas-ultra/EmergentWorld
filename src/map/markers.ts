@@ -3,6 +3,7 @@ import type { C } from './draw'
 import { colors, pen } from './draw'
 import { flag, village } from './sprites'
 import { conditions } from './environment'
+import type { CivicEvent } from '../civicEvents'
 
 type Box = { x: number; y: number; w: number; h: number }
 export type Layer = 'terrain' | 'territory' | 'diplomacy' | 'migration' | 'ecology'
@@ -18,6 +19,7 @@ type Marker = {
   nation: number
   hue: string
   tag: string
+  note?: { tag: string; tint: string; event: CivicEvent }
 }
 function collides(a: Box, b: Box) {
   return a.x < b.x + b.w + 2 && a.y < b.y + b.h + 2 && b.x < a.x + a.w + 2 && b.y < a.y + a.h + 2
@@ -32,6 +34,7 @@ export function layout(
   selected: number | null,
   highlight?: number[],
   extent?: (t: Town) => number,
+  headline?: (t: Town) => Marker['note'],
 ): Marker[] {
   const positions = w.towns.map((t) => point(t.x, t.y))
   const scale = layer === 'terrain' ? 1 : layer === 'migration' ? 0.61 : 0.78
@@ -58,14 +61,15 @@ export function layout(
     const rank = t.id === selected ? 4 : highlight?.includes(t.id) ? 3 : capital ? 2 : t.pop ? 1 : 0
     const env = layer === 'ecology' && t.pop ? conditions(t) : undefined
     const hue = t.pop ? (env?.color ?? colors[nation]) : '#bfc8ce'
-    markers.push({ t, x, y, size, body, rank, capital, nation, hue, tag: env?.label ?? '' })
+    const note = !env && t.pop ? headline?.(t) : undefined
+    markers.push({ t, x, y, size, body, rank, capital, nation, hue, note, tag: env?.label ?? note?.tag ?? '' })
   }
   markers.sort((a, b) => b.rank - a.rank || a.t.id - b.t.id)
   const occupied = [...markers.map((m) => m.body)]
   for (const m of markers) {
     const { x, y, body } = m
     const h = 22,
-      w = m.t.name.length * 13 + 27 + (m.tag ? 31 : 0)
+      w = m.t.name.length * 13 + 27 + (m.note ? 7+13*m.tag.length : m.tag ? 31 : 0)
     const down = body.y + body.h + 3,
       up = body.y - h - 3,
       right = x + body.w / 2 + 4,
@@ -141,7 +145,7 @@ export function atlasTowns() {
     c.font = 'bold 13px "Microsoft YaHei",sans-serif'
     c.textAlign = 'left'
     c.textBaseline = 'middle'
-    for (const { t, label, rank, hue, capital, tag } of ordered) {
+    for (const { t, label, rank, hue, capital, tag, note } of ordered) {
       if (!label) continue
       const { x, y, w, h } = label
       c.fillStyle = '#182637f5'
@@ -160,8 +164,8 @@ export function atlasTowns() {
       c.fillStyle = t.pop ? '#fffaed' : '#b7bace'
       c.fillText(t.name, x + 20, y + 11)
       if (tag) {
-        c.fillStyle = hue
-        c.fillText(tag, x + w - 33, y + 11)
+        c.fillStyle = note?.tint ?? hue
+        c.fillText(tag, note ? x+26+13*t.name.length : x+w-33, y+11)
       }
     }
     c.restore()

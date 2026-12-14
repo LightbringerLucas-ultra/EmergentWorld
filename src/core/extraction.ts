@@ -1,4 +1,5 @@
-import type { World, Town } from './types'
+import type { World, Town, Emit } from './types'
+import { current, mined } from './provision'
 import { effort, type Person } from './people'
 import { orderTime, planHaulTraffic, trafficDue, unloadGates } from './traffic'
 import { grounds, workers, trace, type LandUse, type Carrier, type CarrierTime } from './landUse'
@@ -286,7 +287,7 @@ export function hasCarrierWork(w: World, phase: number) {
   )
 }
 
-function harvestLoad(w: World, t: Town, task: LandUse, member: Carrier) {
+function harvestLoad(w: World, t: Town, task: LandUse, member: Carrier, emit?: Emit) {
   const e = t.eco,
     nature = e.nature.flow
   const cargo: Cargo = []
@@ -309,6 +310,7 @@ function harvestLoad(w: World, t: Town, task: LandUse, member: Carrier) {
       if (good === '矿石') {
         e.ore -= n
         nature.extraction += n
+        if (w.macro?.provision) mined(w,t,task.tile,n,emit)
       }
       if (good === '煤炭') {
         e.coal -= n
@@ -349,7 +351,7 @@ function describeCrew(task: LandUse) {
     (stopped ? '缺席 ' + stopped + ' 人。' : '')
 }
 
-export function advanceCarriers(w: World, phase: number) {
+export function advanceCarriers(w: World, phase: number, emit?: Emit) {
   if (!w.flow?.personal) return
   const changed = new Set<LandUse>()
   for (const task of w.landUse ?? []) {
@@ -365,7 +367,7 @@ export function advanceCarriers(w: World, phase: number) {
       if (m.status === '待采' && m.schedule.pickup === time) {
         alive ??= new Set(t.people.alive.map((p) => p.id))
         if (alive.has(m.person)) {
-          harvestLoad(w, t, task, m)
+          harvestLoad(w, t, task, m, emit)
           if (m.traffic && !m.cargo.length) {
             m.traffic.empty = true
             m.schedule.home = m.traffic.gate + m.traffic.walkHome
@@ -390,7 +392,11 @@ export function advanceCarriers(w: World, phase: number) {
 function deliverCarrier(w:World, task:LandUse, m:Carrier){
   const t=w.towns[task.town]
   for(const c of m.cargo){
-    addStock(w,t,c.good,c.amount)
+    const held = addStock(w,t,c.good,c.amount)
+    if (w.macro?.provision && c.good === '矿石') {
+      const row = current(w,t)
+      if (row) row.local += c.amount - held
+    }
     if(c.good==='粮食') t.harvest+=c.amount
   }
   if (w.flow?.community && (task.kind === '采药' || task.kind === '割麻')) {
@@ -402,7 +408,7 @@ function deliverCarrier(w:World, task:LandUse, m:Carrier){
   m.status='已交'
 }
 
-export function collect(w: World) {
+export function collect(w: World, emit?: Emit) {
   if (w.flow?.phase !== 8) return
   for (const x of w.landUse ?? []) {
     if (x.phase !== '出发' || !x.cargo || x.tick !== w.tick || (w.flow?.personal && x.crew)) continue
@@ -440,6 +446,7 @@ export function collect(w: World) {
       }
       if (c.good === '矿石') {
         e.ore -= n
+        if (w.macro?.provision) mined(w,t,x.tile,n,emit)
         f.extraction += n
       }
       if (c.good === '煤炭') {
@@ -463,7 +470,14 @@ export function unload(w: World, t: Town) {
     x.phase = '入库'
     let extra = 0
     for (const c of x.cargo) {
-      if (c.good !== '粮食') extra += addStock(w, t, c.good, c.amount)
+      if (c.good !== '粮食') {
+        const held = addStock(w, t, c.good, c.amount)
+        extra += held
+        if (w.macro?.provision && c.good === '矿石') {
+          const row = current(w,t)
+          if (row) row.local += c.amount - held
+        }
+      }
       if (x.kind === '捕鱼') fish += c.amount
     }
     x.detail += x.amount ? '第 12 刻已入库。' : '第 12 刻返回。'

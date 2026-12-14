@@ -4,8 +4,11 @@ import { personSprite } from './resident'
 import type { FieldPose } from './fieldPose'
 import { flag } from './sprites'
 
+export function fieldScale(q: FieldPose, px: number) {
+  return Math.max(0.085, Math.min(5.2, px * 0.012 * (q.boatScale ?? 1)))
+}
 export function fieldActor(c: C, q: FieldPose, x: number, y: number, px: number, hue: string) {
-  const size = Math.max(0.085, Math.min(5.2, px * 0.012))
+  const size = fieldScale(q, px)
   if (size < 0.42) {
     const dot = Math.max(1, Math.round(size * 9))
     c.fillStyle = '#20303b'

@@ -44,6 +44,7 @@ type Props = {
   town: Town | null
   busy: boolean
   choose: (f?: Flow) => void
+  supply?: (topic:'粮情'|'矿源',town:number) => void
   seek: () => void
   enter: () => void
   clear: () => void
@@ -55,6 +56,8 @@ type Props = {
   flowMode?: boolean
   family?: (id: number) => void
   communityMode?: boolean
+  seasonsMode?: boolean
+  urbanMode?: boolean
   transitionsMode?: boolean
   trafficMode?: boolean
   personalMode?: boolean
@@ -233,7 +236,7 @@ function Detail(props: Props & { item: Flow }) {
           </div>
         )}
       </div>
-      {f.kind === '工艺' && f.map && <LineDetails world={w} target={f.map} follow={props.follow} family={props.family} />}
+      {f.kind === '工艺' && f.map && <LineDetails world={w} target={f.map} follow={props.follow} family={props.family} supply={props.supply} />}
       {f.kind === '战事' && <Fight {...props} />}
       {f.trip != null &&
         w.trips
@@ -349,14 +352,14 @@ export function ProcessPanel(props: Props) {
               </button>
             </div>
           )}
-          {((props.communityMode && !w.flow?.community && !w.flow?.nextCommunity) || (props.transitionsMode && !w.flow?.transitions && !w.flow?.nextTransitions) || (props.trafficMode && !w.flow?.traffic && !w.flow?.nextTraffic) || (props.personalMode && !w.flow?.personal && !w.flow?.nextPersonal) || (props.flowMode && !w.flow?.individual && !w.flow?.nextIndividual) ||
+          {((props.urbanMode && !w.flow?.urban && !w.flow?.nextUrban) || (props.seasonsMode && !w.flow?.seasons && !w.flow?.nextSeasons) || (props.communityMode && !w.flow?.community && !w.flow?.nextCommunity) || (props.transitionsMode && !w.flow?.transitions && !w.flow?.nextTransitions) || (props.trafficMode && !w.flow?.traffic && !w.flow?.nextTraffic) || (props.personalMode && !w.flow?.personal && !w.flow?.nextPersonal) || (props.flowMode && !w.flow?.individual && !w.flow?.nextIndividual) ||
             !w.progressive ||
             (props.liveMode && !w.living)) && (
             <details>
               <summary>此世界沿用旧规则</summary>
               <p>启用前会自动保存，旧进度可在存档中读取。</p>
               <button disabled={busy} onClick={props.enable}>
-                {props.communityMode ? '保存并启用城防与师徒采运' : props.transitionsMode ? '保存并启用战役与工艺转型' : props.trafficMode ? '保存并启用排队与补运' : props.personalMode && w.flow?.individual ? '保存并启用个人交货与建村' : props.flowMode
+                {props.urbanMode ? '保存并启用街巷生长' : props.seasonsMode ? '保存并启用四季与舟运生产' : props.communityMode ? '保存并启用城防与师徒采运' : props.transitionsMode ? '保存并启用战役与工艺转型' : props.trafficMode ? '保存并启用排队与补运' : props.personalMode && w.flow?.individual ? '保存并启用个人交货与建村' : props.flowMode
                   ? w.flow
                     ? '保存并启用居民行动'
                     : '保存并启用连续世界'

@@ -2,8 +2,12 @@ import { hash } from './random'
 import type { Setup, Power, Action, World } from './types'
 export const defaults: Setup = { limit: 1000, start: 100, climate: '温和', magic: true, faith: false }
 export const costs: Record<Power, number> = {
+  启用粮矿演变: 0,
+  启用全境演变: 0,
   启用进程: 0,
   启用城防与师徒采运: 0,
+  启用街巷生长: 0,
+  启用四季与舟运生产: 0,
   启用战役与工艺转型: 0,
   启用排队与补运: 0,
   启用个人交货与建村: 0,

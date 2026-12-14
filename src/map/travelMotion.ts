@@ -6,6 +6,7 @@ import type { Person } from '../core/people'
 import type { Trip, XY } from './travel'
 import { homeAt } from './homes'
 import { spacing } from './cityPlan'
+import { departureGate, meetup } from './muster'
 
 // time is in game seconds, driven by the shared map clock, never wall time.
 export function travelPhase(w: World, time: number) {
@@ -15,7 +16,12 @@ export function travelPhase(w: World, time: number) {
 
 export function walkingCursor(w: World, party: Trip | Mission, phase: number) {
   const { leg, cursor } = party
-  return w.flow?.individual && leg?.tick === w.tick ? legCursor(leg, phase) : cursor
+  const step = w.flow?.individual && leg?.tick === w.tick ? legCursor(leg, phase) : cursor
+  if (step < 8 && 'tag' in party && !party.musterThrough) {
+    const gate = departureGate(w, party)
+    if (gate && step < gate.end) return gate.start + step * (gate.end - gate.start) / gate.end
+  }
+  return step
 }
 
 function smooth(t: number) {
@@ -46,11 +52,34 @@ export function envoyPosition(w: World, m: Mission, p: Person, base: XY, phase: 
   return { x: base.x + h.x * near, y: base.y + h.y * near }
 }
 
+// The packed cart is part of the camp until the group steps out.
+// From then on it follows the same walk to the gate as the roster.
+export function cartOffset(w: World, r: Trip, phase: number) {
+  if (!w.macro || !r.kit || r.departed < w.macro.start || r.tag !== '开拓') return
+  if (!r.musterThrough) return { x: .49, y: 0 }
+  const age = (w.tick - r.departed) * 24 + phase - 22
+  if (age <= 19) return
+  const zero = {x:0, y:0}
+  const a = meetup(w, w.towns[r.from], zero, zero, age, 0, departureGate(w, r)?.point)
+  return { x: a.x + .49, y: a.y - .127 * Math.max(0,(28-age)/9) }
+}
+
 // Walk to the rendezvous and disperse from the destination square one by
 // one. The exact same doorway is used by town residents before and after.
 export function tripOffset(w: World, t: Trip, p: Person, seat: XY & { size: number }, phase: number) {
   const elapsed = (w.tick - t.departed) * 24 + phase - 22
   const delay = (p.id % 9) * 0.09
+  if (t.musterThrough && elapsed >= 0 && !t.returning) {
+    const town = w.towns[t.from]
+    const pos = meetup(w, town, homeAt(w, town, p), seat, elapsed, delay, departureGate(w, t)?.point)
+    const size = Math.min(1.42, spacing(town) * 5.5) * (p.age < 64 ? .78 : 1)
+    // Ease a large party into a tighter walking scale as the lines fill.
+    // Keep the doorway scale while the household is still near home.
+    const fill = Math.max(0, Math.min(1, (elapsed-7)/8))
+    const formation = size * (1 - fill * (1 - Math.min(1, Math.sqrt(12 / t.people.length))))
+    const blending = Math.max(0, Math.min(1, (28-elapsed)/7))
+    return { ...pos, size: seat.size+(formation-seat.size)*blending, waiting: elapsed >= 15 && elapsed <= 19 }
+  }
   const leaving = elapsed >= 0 && elapsed < 4
   const arriving =
     t.cursor === t.route.length - 1 &&

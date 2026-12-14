@@ -13,6 +13,7 @@ type Sample = { tile: number; asset?: Deposit; taken: number; left?: number; at:
 export type SchoolStage = '待人' | '领样' | '运样' | '对照试制' | '师傅示范' | '独立复做' | '返家' | '已归'
 export type School = {
   stage: SchoolStage
+  handover?: '子女' | '同族' | '同乡'
   shiftTick?: number
   since: number
   result: string
@@ -66,7 +67,8 @@ export function schoolWorker(t: Town, p: number) {
   return t.eco.lines?.find(l => activeSchool(l.school) && (l.school!.teacher === p || l.school!.student === p))
 }
 export const trainedShift = (l: ProductionLine) =>
-  l.school?.qualified !== undefined && l.school.graduate === l.person && l.person !== undefined
+  l.person !== undefined && ((l.school?.qualified !== undefined && l.school.graduate === l.person) ||
+    !!l.alumni?.some(s => s.graduate === l.person))
 
 function note(s: School, now: number, text: string) {
   if(s.notes.at(-1)?.text !== text) {
@@ -79,22 +81,60 @@ const dwell = (node: Place, now: number) => leg(node,node,now,0)
 const travel = (line: ProductionLine) => Math.max(3, Math.ceil((line.route.length-1)/2)+1)
 const timeAt = (w: World, p: number) => (w.tick-1)*24+p
 
-export function prepareSchool(w: World, t: Town, l: ProductionLine, job: Job, busy: Set<number>) {
+// An experienced operator may take a successor in the fallow season.
+// Candidates must be present and free, and consume the same physical samples
+// as their predecessor. Skill never passes by kinship alone.
+export function handDown(w: World, t: Town, l: ProductionLine, occupied: () => Set<number>) {
+  const prior = l.school
+  if (w.tick % 4 !== 3 || !l.built || l.crop || l.person !== undefined || l.stage !== '待工' ||
+      prior?.stage !== '已归' || !prior.firstReceipt || timeAt(w,0) - prior.firstReceipt.at < 96) return
+  const teacher = t.people.alive.find(p => p.id === prior.graduate)
+  if (!teacher || teacher.age < 200 || teacher.order > w.tick) return
+  const busy = occupied()
+  if (busy.has(teacher.id) || disabledSite(w.industry.cities[t.id],'仓库')) return
+  const free = t.people.alive.filter(p => p.age >= 64 && p.age <= 160 && p.order <= w.tick &&
+    !busy.has(p.id) && !l.alumni?.some(s => s.graduate === p.id))
+  const offspring = free.find(p => p.mother === teacher.id || p.father === teacher.id)
+  const learner = offspring ?? free.find(p => p.clan === teacher.clan) ?? free[0]
+  if (!learner) return
+  const asset = trials[l.kind]
+  if (asset) {
+    const amount = stockAt(w,l.tile,asset)?.after ?? 0
+    if (asset==='地力' && amount<3) return
+    if (asset==='矿石' && Math.min(t.eco.ore,amount)<3 && t.eco.stock.矿石<3) return
+    if (asset==='煤炭' && Math.min(t.eco.coal,amount)<3 && t.eco.stock.煤炭<3) return
+  }
+  for (const [g,n] of Object.entries(samples[l.kind]) as [Good,number][])
+    if ((g==='粮食' ? t.food : t.eco.stock[g]) < n) return
+  const graduates = l.alumni ??= []
+  if (graduates.length >= 3) graduates.shift()
+  graduates.push(prior)
+  delete l.school
+  prepareSchool(w,t,l,prior.job,busy,{teacher,learner})
+}
+
+export function prepareSchool(w: World, t: Town, l: ProductionLine, job: Job, busy: Set<number>,
+  pair?: { teacher: Person; learner: Person }) {
   const now=timeAt(w,0)
   const s=l.school ??= { stage:'待人', since:now, job, result:'等候试制班组', sample:{}, contact:0, practice:0, failures:0, notes:[] }
   if(activeSchool(s)) s.shiftTick=w.tick
   if(s.stage!=='待人') return
   // Protect explicit player job assignments. Prefer a learner adopting a different trade.
   const free=t.people.alive.filter(p=>p.age>=64 && p.order<=w.tick && !busy.has(p.id))
-  const teacher=free.find(p=>p.job===job) ?? free.find(p=>p.job==='研究') ?? free[0]
+  const teacher=pair?.teacher ?? free.find(p=>p.job===job) ?? free.find(p=>p.job==='研究') ?? free[0]
   const candidates=free.filter(p=>p!==teacher)
-  const learner=candidates.find(p=>p.job!==job && (p.grownChild>=0 || p.coParent>=0 || p.mother>=0))
+  const learner=pair?.learner ?? candidates.find(p=>p.job!==job && (p.grownChild>=0 || p.coParent>=0 || p.mother>=0))
     ?? candidates.find(p=>p.job!==job) ?? candidates[0]
   if(!teacher || !learner) { s.result='需要两名能离岗的成年人';return }
   s.stage='领样';s.shiftTick=w.tick;s.since=now;s.student=learner.id;s.teacher=teacher.id
   s.studentName=learner.name;s.teacherName=teacher.name;s.family=learner.clan;s.fromJob=learner.job
   s.studentLeg=leg('家','公仓',now,2);s.teacherLeg=leg('家','现场',now,travel(l)+2)
   s.result='学徒去仓库领试样，师傅先到地块布置试台'
+  if (pair) {
+    s.handover = learner.mother === teacher.id || learner.father === teacher.id ? '子女' :
+      learner.clan === teacher.clan ? '同族' : '同乡'
+    note(s,now,teacher.name+'亲授'+s.handover+learner.name+'，先领样，再复做')
+  }
   note(s,now,learner.name+'（'+learner.job+'）跟随'+teacher.name+'试制'+methodName(l))
 }
 
@@ -154,11 +194,21 @@ export function teachBeat(w:World,t:Town,l:ProductionLine,phase:number,emit:Emit
     if(now>=Math.max(sl.end,tl.end)) {
       s.stage=s.qualified===undefined?'待人':'已归';s.since=now
       s.studentLeg=dwell('家',now);s.teacherLeg=dwell('家',now)
+      if(s.handover && s.stage==='待人' && l.alumni?.length) {
+        l.school=l.alumni.pop()!
+        note(l.school,now,'接班试制中断，保留上届资格')
+      }
     }
     return
   }
   // Resolve missing partners at a leg endpoint so a surviving resident can walk home.
   if(now<sl.end || (s.stage!=='领样' && now<tl.end))return
+  if(s.handover && now>=tl.end && now-s.since>12) {
+    s.result='本次接班缺料或工坊停用，师徒先回家'
+    s.sample={}
+    returnPair(s,l,now)
+    return
+  }
   const student=t.people.alive.find(p=>p.id===s.student),teacher=t.people.alive.find(p=>p.id===s.teacher)
   if(!student || !teacher || student.order>w.tick || teacher.order>w.tick) {
     if(now<tl.end)return

@@ -4,9 +4,13 @@ import type { XY } from './travel'
 import { type C, pen } from './draw'
 import { crest, formation, memberSpot } from './unitArt'
 import { travelPhase, envoySize } from './travelMotion'
+import { crossingAt } from '../core/waterTravel'
+import { ferries } from './ferryArt'
+import { atStep } from './travel'
 import { roundClock, scoreLine, sparks } from './roundArt'
 import { fieldPose, type FieldPose } from './fieldPose'
-import { fieldActor, fieldStandard } from './fieldArt'
+import { fieldActor, fieldScale, fieldStandard } from './fieldArt'
+import { fieldClock, fieldCrossing } from '../core/fieldCampaign'
 import { parcelPos } from './cityPlan'
 import { colors } from './draw'
 
@@ -216,9 +220,23 @@ export function processScene() {
       const bld = u.target.kind === 'construction',
         near = px >= 40
       const linked = follow?.kind === 'army' && u.target.kind === 'army' && u.target.id === follow.id
-      const margin = near ? px : 6
+      const margin = near ? w.flow?.seasons && u.target.kind === 'envoy' ? px * 1.6 : px : 6
       if (!bld && (active || linked || (near && !u.campaign))) drawPath(c, u, project, step, site, active || linked)
       if (pos.people) {
+        if (u.campaign?.field?.transport && near) {
+          const clock = fieldClock(w, travelPhase(w, time))
+          const crossing = fieldCrossing(w, u.campaign, u.side as 0 | 1, clock)
+          if (crossing) {
+            const ship = atStep(u.points, crossing.ship), anchor = project(ship.x, ship.y)
+            const bank = atStep(u.points, crossing.bank ?? crossing.ship)
+            c.save()
+            c.translate(anchor.x, anchor.y)
+            c.scale(px / 100, px / 100)
+            ferries(c, crossing, { x: (bank.x - ship.x) * 100, y: (bank.y - ship.y) * 100 },
+              { x: 0, y: 0 }, time, u.hue, !!u.side)
+            c.restore()
+          }
+        }
         for (const pose of pos.people) {
           const screen = project(pose.x, pose.y)
           if (screen.x >= -px && screen.x <= W+px && screen.y >= -px && screen.y <= H+px) fighters.push({u,pose,screen})
@@ -258,7 +276,21 @@ export function processScene() {
             m?.phase === '磋商'
               ? Math.min(1, (24 * (w.tick - m.since) + travelPhase(w, time) - 22) / 24)
               : undefined
-          formation(c, u, time, moving, v.sailing, stride, talks)
+          const crossing = m && crossingAt(w, m, travelPhase(w, time))
+          if (crossing) {
+            const origin = atStep(u.points, crossing.cursor)
+            const relative = (step: number) => {
+              const p = atStep(u.points, step)
+              return { x: (p.x - origin.x) * 100, y: (p.y - origin.y) * 100 }
+            }
+            c.save()
+            c.scale(px / size, px / size)
+            ferries(c, crossing, relative(crossing.bank ?? crossing.cursor), relative(crossing.ship),
+              time, u.hue, m?.phase === '返程')
+            c.restore()
+          }
+          const walking = crossing ? crossing.stage === '登船' || crossing.stage === '下船' : moving
+          formation(c, u, time, walking, !crossing && v.sailing, stride, talks)
           if (w.flow?.individual)
             u.members.forEach((person, i) => {
               const spot = memberSpot(u, i, v.sailing, stride),
@@ -313,7 +345,7 @@ export function processScene() {
     fighters.sort((a,b) => a.screen.y - b.screen.y || a.pose.member.id - b.pose.member.id)
     for (const { u, pose, screen } of fighters) {
       fieldActor(c, pose, screen.x, screen.y, px, u.hue)
-      const s = Math.max(0.085, Math.min(5.2, px * 0.012))
+      const s = fieldScale(pose, px)
       const target = { x:screen.x, y:screen.y-7*s, rx:Math.max(3,7*s), ry:Math.max(4,10*s) }
       actors.push({ id:pose.member.id, ...target })
       marks.push({ u, box:{ x:target.x-target.rx, y:target.y-target.ry, w:target.rx*2, h:target.ry*2 } })

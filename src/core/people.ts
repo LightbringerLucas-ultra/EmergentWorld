@@ -1,4 +1,6 @@
 import { newborn, deceased } from './lifeEvents'
+import { starvation } from './provision'
+import { observeMeal } from './civic'
 import type { Trip } from './migration'
 import { offworld } from './orbit'
 import { assignedResidents } from './assignments'
@@ -655,6 +657,7 @@ export function live(w: World, t: Town, shortage: number, emit: Emit): void {
   const missed = Math.min(n, Math.ceil(shortage))
   if (w.tick % 4 === 1) for (const p of a) p.earned = p.spent = 0
   const offset = missed ? draw(w, Math.max(1, n)) : 0
+  if (n) observeMeal(w,t,missed,offset)
   let keep = 0,
     starved = 0,
     humans = 0
@@ -694,7 +697,7 @@ export function live(w: World, t: Town, shortage: number, emit: Emit): void {
   }
   a.length = keep
   if (w.tick % 4 === 0) {
-    annualBudget(w, t, kin)
+    annualBudget(w, t, kin, emit)
     vows(w, t, kin)
   }
   const s = staffing(t, pool)
@@ -718,8 +721,10 @@ export function live(w: World, t: Town, shortage: number, emit: Emit): void {
   if (w.tick % 16 === 0) befriend(w, pool)
   refresh(pool)
   t.pop = a.length
-  if (starved)
-    emit(t, 'loss', starved + '人死于饥饿', '本季短缺 ' + shortage + ' 份口粮，连续或反复挨饿使健康降至零。')
+  if (starved) {
+    const id = emit(t, 'loss', starved + '人死于饥饿', '本季短缺 ' + shortage + ' 份口粮，连续或反复挨饿使健康降至零。')
+    if (w.macro?.provision) starvation(w,t,id,starved)
+  }
 }
 
 // The following intervention or disaster log owns the ID. The starting

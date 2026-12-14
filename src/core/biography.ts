@@ -3,6 +3,7 @@ import type { recipe } from './rules'
 import { stride, maxTowns, type World, type Town } from './types'
 import type { Person, Kin, Ancestor } from './people'
 import { watchPolls } from './referendum'
+import { crossingAt } from './waterTravel'
 
 export type LifeEntry = { tick: number; age: number; kind: string; text: string; event?: number }
 export type Biography = Kin & {
@@ -48,6 +49,7 @@ export function traceLife(
   let flight = -1
   let lastTrip = -1,
     boarded = false,
+    ferried = false,
     returning = false,
     ruler = false,
     done = 0
@@ -74,7 +76,7 @@ export function traceLife(
   function add(tick: number, age: number, kind: string, text: string, event?: number) {
     if (
       entries.length >= 180 &&
-      !['迁徙', '渡海', '公投', '家庭', '离世', '星际', '战事', '立愿', '践约', '结社'].includes(kind)
+      !['迁徙', '渡海', '渡河', '公投', '家庭', '离世', '星际', '战事', '立愿', '践约', '结社'].includes(kind)
     ) {
       omitted++
       return
@@ -253,7 +255,7 @@ export function traceLife(
     if (trip) {
       const goal = trip.to < 0 ? '新址' : w.towns[trip.to].name
       if (lastTrip !== trip.id) {
-        boarded = returning = short = blocked = false
+        boarded = ferried = returning = short = blocked = false
         add(
           w.tick,
           p.age,
@@ -265,7 +267,11 @@ export function traceLife(
       }
       if (!boarded && trip.seaSteps) {
         boarded = true
-        add(w.tick, p.age, '渡海', '随队登船渡海。', trip.anchor)
+        add(w.tick, p.age, '渡海', trip.boat ? '随队乘' + trip.boat.kind + '渡海。' : '随队登船渡海。', trip.seaAnchor ?? trip.anchor)
+      }
+      if (!ferried && trip.riverSteps && trip.boat) {
+        ferried = true
+        add(w.tick, p.age, '渡河', '随队乘' + trip.boat.kind + '渡河。', trip.riverAnchor)
       }
       if (!returning && trip.returning) {
         returning = true
@@ -286,7 +292,8 @@ export function traceLife(
         add(w.tick, p.age, '生计', '旅团获赠两季口粮。', lastAid)
       }
       b.status = '在途'
-      b.place = home!.name + ' → ' + goal + '（' + trip.mode + '）'
+      const crossing = crossingAt(w, trip)
+      b.place = home!.name + ' → ' + goal + '（' + trip.mode + (crossing ? ' · ' + crossing.stage : '') + '）'
       return
     }
     if (lastTrip >= 0) {

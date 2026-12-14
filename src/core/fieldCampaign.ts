@@ -8,11 +8,17 @@ import { chooseSite, repairSites, strikeSite, type WarSite } from './warSites'
 import type { Emit, World } from './types'
 
 import { beginStreet, closeStreet, streetTurn, type StreetSiege } from './streetSiege'
+import { isWater, passage, planTravel, spanAt, spanStep, type TravelSpan } from './waterTravel'
 
 type Side = 0 | 1
 const sides = [0, 1] as const
-type Leg = { from: number; to: number; start: number; end: number; origins?: Record<number, number> }
+type Leg = {
+  from: number; to: number; start: number; end: number; origins?: Record<number, number>
+  spans?: TravelSpan[]
+  obstructed?: boolean
+}
 export type FieldCampaign = {
+  transport?: boolean
   stage: '整队' | '出征' | '野外交锋' | '向城行进' | '城内争夺' | '撤回' | '解散' | '已归'
   since: number
   battle: number
@@ -34,29 +40,75 @@ const bounded = (n: number) => Math.max(0, Math.min(1, n))
 // camera, loading a save and pausing all select exactly the same coordinate.
 export function fieldStep(cm: Campaign, side: Side, clock: number, person?: number) {
   const leg = cm.field!.legs[side]
+  if (leg.spans?.length) {
+    const span = spanAt(leg.spans, clock)
+    if (!span) return clock < leg.start ? leg.from : leg.to
+    if (span.stage !== '陆行' || person === undefined) return spanStep(span, clock)
+    // Distinct footfalls on land, but all seats share the actual boat clock.
+    const progress = bounded((clock - span.start) / (span.end - span.start))
+    const delay = ((Math.imul(person, 1597334677) >>> 0) / 4294967296) * 0.6
+    return span.from + (span.to - span.from) * progress * (1 - delay * (1 - progress))
+  }
   const origin = person === undefined ? leg.from : leg.origins?.[person] ?? leg.from
   if (leg.end <= leg.start) return leg.to
   const delay = person === undefined ? 0 : ((Math.imul(person, 1597334677) >>> 0) / 4294967296) * 0.85
   return origin + (leg.to - origin) * bounded((clock - leg.start - delay) / (leg.end - leg.start - delay))
+}
+export function fieldCrossing(w: World, cm: Campaign, side: Side, clock: number) {
+  const leg = cm.field!.legs[side], boat = cm.sides[side].boat
+  if (!boat || !leg.spans) return
+  return passage(w, cm.route, boat, spanAt(leg.spans, clock), clock, fieldStep(cm, side, clock))
 }
 
 export function beginField(w: World, dispute: Dispute) {
   const cm = dispute.campaign!, last = cm.route.length - 1, now = fieldClock(w, w.flow!.phase)
   const options: number[] = [], land: number[] = []
   for (let i = 1; i < last; i++) {
-    if (!movementCost(w.map.tiles[cm.route[i]])) continue
+    if (!movementCost(w.map.tiles[cm.route[i]]) || (w.flow?.seasons && isWater(w.map, cm.route[i]))) continue
     land.push(i)
     if (i >= last * 0.18 && i <= last * 0.82) options.push(i)
   }
   const candidates = options.length ? options : land
   const pick = hash(w.seed + '/field/' + dispute.id + '/' + w.tick)
-  const meet = candidates.length ? candidates[pick % candidates.length] : Math.min(last, Math.max(1, Math.floor(last / 2)))
+  const meet = candidates.length ? candidates[pick % candidates.length]
+    : w.flow?.seasons ? last : Math.min(last, Math.max(1, Math.floor(last / 2)))
   cm.field = { stage: '整队', since: now, battle: meet, lead: -1, legs: [hold(0, now), hold(last, now)] }
+  if (w.flow?.seasons) cm.field.transport = true
+}
+
+function transit(cm: Campaign, w: World, i: Side, now: number, to: number, delay: number): Leg {
+  const old = cm.field!.legs[i]
+  const from = fieldStep(cm, i, now)
+  const spans: TravelSpan[] = []
+  // An interrupted march cannot drop a traveller mid-plank. Complete the
+  // current cell safely, then reverse course. Copy its exact original span,
+  // including the start time, to preserve the sub-tick pose of every seat.
+  if (old.spans) {
+    const current = spanAt(old.spans, now)
+    if (current) {
+      for (let j = old.spans.indexOf(current); j < old.spans.length; j++) {
+        const span = old.spans[j]
+        spans.push(span)
+        if (!['备船', '登船', '靠岸', '下船'].includes(span.stage)) break
+      }
+    }
+  }
+  const cursor = spans.at(-1)?.to ?? from
+  const begin = spans.at(-1)?.end ?? now + delay
+  const unit = cm.sides[i]
+  const next = planTravel(w, { cursor, route: cm.route, boat: unit.boat }, to, {
+    pace: 42, passengers: unit.ids.length || 1, start: begin, end: Infinity,
+  })
+  spans.push(...next.spans!)
+  const leg: Leg = { from, to: next.to, start: now + delay, end: spans.at(-1)?.end ?? begin, spans }
+  if (next.obstructed) leg.obstructed = true
+  return leg
 }
 
 function route(cm: Campaign, w: World, now: number, targets: [number,number], delay = 0) {
   const field = cm.field!
   const legs = sides.map(i => {
+    if (field.transport) return transit(cm, w, i, now, targets[i], delay)
     const from = fieldStep(cm, i, now), to = targets[i]
     const leg: Leg = { from, to, start: now + delay, end: now + delay }
     const first = Math.round(from), direction = Math.sign(to - first)
@@ -110,6 +162,7 @@ function objective(w: World, c: Dispute, now: number, emit: Emit, why: string, s
 }
 
 function blocked(w: World, cm: Campaign, i: Side, now: number) {
+  if (cm.field!.legs[i].obstructed) return true
   const old = cm.sides[i].cursor, next = Math.round(fieldStep(cm,i,now))
   const dir = Math.sign(next - old)
   if (dir) for (let j = old + dir; j !== next + dir; j += dir) {
@@ -189,6 +242,12 @@ function advanceField(w: World, c: Dispute, now: number, emit: Emit) {
       withdraw(w,c,now,emit,(f.reason ?? '') + '胜方已进入城门并驻留 16 刻，议会交接归属。',true)
     }
   } else if (f.stage === '撤回' && arrived) {
+    if (f.legs.some(l => l.obstructed)) {
+      // A removed return road is not a reason to reappear at the doorstep.
+      // Keep the real roster outside town and retry on the next season.
+      if (now % 24 === 2) route(cm, w, now, [0, cm.route.length - 1])
+      return
+    }
     f.stage = '解散'
     f.since = now
   } else if (f.stage === '解散' && elapsed >= 6) {

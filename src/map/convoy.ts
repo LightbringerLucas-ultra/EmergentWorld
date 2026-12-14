@@ -112,7 +112,7 @@ let boat: HTMLCanvasElement | undefined
 export function emblem(c: C, t: Trip, now: number, walking: boolean) {
   const { r, p } = pen(c),
     f = Math.floor(now * 10)
-  if (t.mode === '渡海') {
+  if (t.mode === '渡海' || t.mode === '渡河') {
     boat ??= ship()
     r('#37aebc', -21, -3, 42, 2)
     r('#78e7d5', -19, 0, 10, 1)

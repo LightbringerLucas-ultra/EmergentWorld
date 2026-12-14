@@ -1,6 +1,9 @@
 import type { World, Town, Emit } from './types'
+import { mirror } from './macro'
+import { assessMediation } from './competition'
 import { allied, deployed, type Army, type Campaign } from './campaign'
-import { journey } from './migration'
+import { jointJourney, journey } from './migration'
+import { manifest, packVessel } from './waterTravel'
 import { march } from './diplomacy'
 import { beginField } from './fieldCampaign'
 import { busyCarriers } from './traffic'
@@ -49,18 +52,25 @@ export function negotiate(w: World, c: Dispute, emit: Emit) {
     elapsed = w.tick - c.since
   const faith = a.polity.cult === b.polity.cult
   if (!c.cut && faith && a.food >= a.pop && b.food >= b.pop) cm.concord++
+  const mediated = assessMediation(w, c, a, b)
   const reasons = c.cut
     ? '两国断交，自行和解暂停。'
     : `信仰${faith ? '相同' : '不同'}。储粮 / 人口为${a.name} ${a.food} / ${a.pop}，${b.name} ${b.food} / ${b.pop}。同信仰且两城储粮够一季的共 ${cm.concord} 季，需 3 季。`
-  noteCampaign(w, c, '交涉第 ' + elapsed + ' 季。' + reasons)
+  noteCampaign(w, c, '交涉第 ' + elapsed + ' 季。' + reasons + mediated)
   if (elapsed < 4) return
   if (!c.cut && cm.concord >= 3) {
     c.peace = true
     cease(w, c, emit, '四季交涉中有 ' + cm.concord + ' 季信仰相同且两城储粮充足，议会自行和解。', false)
     return
   }
-  const path = journey(w, a, b)
-  const people = [muster(w, a), muster(w, b)]
+  if (!c.cut && c.mediation && c.mediation.count >= 3) {
+    c.peace = true
+    cease(w, c, emit, mediated + '两城接受调停，自行和解。', false)
+    return
+  }
+  const path = w.flow?.seasons ? jointJourney(w, a, b) : journey(w, a, b)
+  const seats = path && 'seats' in path ? Number(path.seats) : 24
+  const people = [muster(w, a).slice(0, seats), muster(w, b).slice(0, seats)]
   if (!path || people.some((ps) => !ps.length)) {
     cease(w, c, emit, path ? '一方已无可集结的成年人，争端中止。' : '两城间没有可用路线，争端中止。', false)
     return
@@ -69,16 +79,19 @@ export function negotiate(w: World, c: Dispute, emit: Emit) {
   cm.route = path.route
   cm.sea = !!path.water
   cm.sides.forEach((side, i) => {
+    if (w.flow?.seasons && path.water) side.boat = packVessel(i ? b : a, people[i].length)
     side.ids = people[i].map((p) => p.id)
     side.enlisted = [...side.ids]
     side.cursor = i ? cm.route.length - 1 : 0
     for (const p of people[i]) remember(w, p, '战事 #' + c.id + ' · 集结出发，暂停本城工作')
   })
   if (w.flow?.transitions) beginField(w, c)
-  const text = `四季交涉无果，两国禁运。${a.name}集结 ${people[0].length} 人，${b.name}集结 ${people[1].length} 人。两城相距 ${path.route.length - 1} 格，接近后交锋。`
+  const text = `四季交涉无果，两国禁运。${a.name}集结 ${people[0].length} 人，${b.name}集结 ${people[1].length} 人。两城相距 ${path.route.length - 1} 格，接近后交锋。` +
+    cm.sides.map((s, i) => s.boat ? (i ? b : a).name + '携带' + manifest(s.boat) + '。' : '').join('')
   c.since = w.tick
   c.stage = '战事'
   cm.last = c.log = emit(a, '战事', a.name + '与' + b.name + '开始动员', text + reasons, true, [c.id, c.log])
+  if (w.macro) mirror(w, c.log, '邦交', '交涉破裂', { other: b.id, subject: c.id })
   noteCampaign(w, c, text)
 }
 

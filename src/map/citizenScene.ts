@@ -1,9 +1,11 @@
 import type { Town, World } from '../core/types'
 import type { Person } from '../core/people'
+import { mealOf, received } from '../core/civic'
 import type { Body } from './cityPeople'
 import { actor } from './cityArt'
 import { citizenMotion, homeNumber } from './citizenMotion'
 import { pedestrianTraffic } from './pedestrians'
+import { dwelling } from '../core/address'
 import type { Plan } from './cityPlan'
 import { units } from './processData'
 import { pigment } from './resident'
@@ -12,7 +14,7 @@ import { type C, pen } from './draw'
 import type { XY } from './travel'
 
 type Pose = ReturnType<typeof citizenMotion>
-type Seen = XY & { size: number; p: Person; a: Pose }
+type Seen = XY & { size: number; p: Person; a: Pose; meal?: { served:boolean; progress:number } }
 export function describe(a: Pose) {
   const load = a.cargo?.map((g) => g.good + ' ×' + g.amount).join('、') || a.material
   return a.label + (load ? ' · ' + load : '') + (a.yielding ? ' · 让行' : '')
@@ -27,6 +29,23 @@ function appearance(p: Person) {
   return s
 }
 // Coordinates below use the same small pixel grid as the resident sprite.
+function oreLoad(c:C) {
+  const {r,p}=pen(c)
+  p('#202c3c',-9,2,-6,-5,0,-8,5,-6,9,0,7,6,-5,6)
+  p('#527390',-7,2,-5,-4,1,-6,4,-5,7,0,6,5,-4,5)
+  p('#9baeb8',-6,-2,-5,-4,1,-6,5,-3,0,0,-6,1)
+  p('#60d3eb',-5,-4,1,-5,4,-4,1,-2,2,0,-3,4,-1,0)
+  r('#deffff',-3,-4,4,2)
+  r('#93efff',3,1,2,2)
+}
+function coalLoad(c:C) {
+  const {r,p}=pen(c)
+  for(const [x,y] of [[0,-4],[-4,1],[4,1]]) {
+    p('#131a27',x-5,y-1,x-2,y-5,x+3,y-4,x+5,y+1,x+3,y+5,x-3,y+5)
+    p('#384154',x-4,y-1,x-2,y-4,x+2,y-3,x+3,y,x-1,y+2)
+    r('#788398',x-2,y-3,3,1)
+  }
+}
 function props(c: C, a: Pose, id: number, t: number) {
   const { r, p } = pen(c),
     beat = (t * 1.9 + id * 0.13) % 1
@@ -38,6 +57,17 @@ function props(c: C, a: Pose, id: number, t: number) {
     p('#553c53',-8,0,-7,-4,-3,-5,0,-2,-1,3,-6,4)
     r('#eab16d',-7,-3,5,5)
     r('#8c5f4d',-5,-4,1,6)
+  } else if (a.handover) {
+    // Existing trade workers hand a package over the counter. This gesture
+    // does not create a freight order or assign anything to their inventory.
+    const lift=Math.round(2*Math.cos(beat*Math.PI*2))
+    c.save()
+    c.translate(4,3+lift)
+    c.scale(.33,.33)
+    box(c,0,0,'#ffe59b')
+    c.restore()
+    r('#facb8a', 0, 4+lift, 2, 2)
+    r('#facb8a', 7, 4+lift, 2, 2)
   } else if (a.cargo?.length || a.material) {
     c.save()
     const down = a.unload ?? 0
@@ -49,13 +79,44 @@ function props(c: C, a: Pose, id: number, t: number) {
     c.translate(5 + Math.round(ease * 7), 4 + Math.round(ease * 4) - Math.round(2 * Math.sin(Math.PI * down)))
     c.scale(0.6, 0.6)
     const cargo = a.cargo?.[0]?.good ?? a.material?.slice(0, 2)
-    if (cargo === '木材') {
+    if (a.material?.includes('矿石 ×') && a.material.includes('木材 ×')) {
+      timber(c,0,2)
+      c.save()
+      c.translate(2,-5)
+      c.scale(.79,.79)
+      oreLoad(c)
+      c.restore()
+      if(a.material.includes('能量 ×')) {
+        r('#193849',-9,-7,7,8)
+        p('#8bf7ff',-6,-6,-3,-6,-6,-3,-3,-3,-7,0,-6,-2,-8,-2)
+      }
+    } else if (cargo === '木材') {
       timber(c, 0, 1)
       timber(c, 2, -4)
     } else if (cargo === '待验') {
       r('#304452',-5,-7,9,11); r('#9cbbba',-4,-6,7,6); r('#baf0ce',-2,-5,3,2)
       r('#bb935a',-5,2,3,3); r('#bb935a',1,2,3,3)
-    } else if (cargo === '煤炭' || cargo === '矿石' || cargo === '石料') stone(c, 0, 0)
+    } else if (cargo === '矿石' || cargo === '煤炭') {
+      // A miner can deliver the town's last ore while other workers still
+      // carry coal. Show both goods on a mixed trip, never after handoff.
+      const mixed = a.cargo?.some(g=>g.good==='矿石') && a.cargo.some(g=>g.good==='煤炭')
+      if (mixed) {
+        c.scale(.8,.8)
+        c.translate(-4,-3)
+        coalLoad(c)
+        c.translate(8,5)
+        oreLoad(c)
+      } else if(cargo==='煤炭') coalLoad(c)
+      else oreLoad(c)
+    }
+    else if (cargo === '石料') stone(c, 0, 0)
+    else if (cargo === '金属') {
+      for(const k of [-4,0]) {
+        r('#243549',-6,k,13,5)
+        r('#92b6c9',-5,k+1,11,3)
+        r('#ecffff',-5,k+1,9,1)
+      }
+    }
     else if (cargo === '草药' || cargo === '纤维') plantBundle(c, 0, 1, cargo === '草药')
     else if (a.task?.kind === '捕鱼') fish(c, 0, 0)
     else box(c, 0, 0, '#79e4bd')
@@ -125,7 +186,32 @@ function drawResident(c: C, v: Seen, time: number, note: string | undefined) {
     y,
   }
   actor(c, b, time, s, a.work && !a.task && !a.building, 1)
-  if (s >= 0.6 && (a.task || a.building || a.emergency)) {
+  if (v.meal) {
+    const {served,progress}=v.meal
+    const k=Math.max(1,s*.86)
+    const bite=served?Math.sin(progress*Math.PI):0
+    c.save()
+    c.translate(Math.round(x),Math.round(y+s*4-bite*s*3))
+    c.scale(k,k)
+    const {r}=pen(c)
+    r('#302738',-5,-2,11,3)
+    r('#372f3d',-4,1,9,2)
+    r('#372f3d',-2,3,5,1)
+    r(served?'#83d3cf':'#cc7654',-4,-1,9,1)
+    r(served?'#418798':'#915242',-3,0,7,2)
+    r('#f1b583',-6,0,2,2)
+    r('#f1b583',5,0,2,2)
+    if(served) {
+      r('#fff2c4',-4,-3,9,1)
+      r('#fffbea',-2,-4,5,1)
+      r('#ebc276',1,-3,2,1)
+      if(progress<.85)r('#fffdf0b5',-1,-6-Math.round(progress*3),1,2)
+    } else {
+      r('#fa9973',-1,-7,2,3);r('#fa9973',-1,-3,2,1)
+    }
+    c.restore()
+  }
+  if (s >= 0.6 && (a.task || a.building || a.emergency || a.handover)) {
     c.save()
     c.translate(x, y)
     c.scale(s, s)
@@ -264,6 +350,9 @@ export function citizenScene(plan: (t: Town) => Plan) {
         }
       }
       const close = !!w.flow.personal && t.people.alive.length > 500 && (W/px < 2*pl.R || H/px < 2*pl.R)
+      const ration=px>=46?mealOf(w,t.id):undefined
+      const dining:XY[]=[]
+      let fullBowls=0
       if(close && list===t.people.alive && u>0 && u<22){
         const margin = pad/px + .32
         list=traffic.visible(w,t,pl,remote,u,-o.x/px-margin,-o.y/px-margin,(W-o.x)/px+margin,(H-o.y)/px+margin)
@@ -271,11 +360,33 @@ export function citizenScene(plan: (t: Town) => Plan) {
       for (const p of list) {
         if (p.id === driver || hidden.has(p.id) || remote.has(p.id)) continue
         const a = citizenMotion(w, t, pl, p, u)
+        if (pl.district && px>25 && p.id!==pinned && !notes.has(p.id) && !a.moving &&
+            !a.building && !a.emergency && !a.task && a.x===a.home.x && a.y===a.home.y) {
+          // Residents at rest are behind the facade. A street house has a
+          // single porch. Following a resident always reveals their position.
+          const room=dwelling(pl.district.rooms,p.id)
+          if(room && room.occupants[(w.tick+room.tile)%room.occupants.length]!==p.id) continue
+        }
         if (!inside(o.x+px*a.x, o.y+px*a.y, pad+.32*px)) continue
         traffic.correct(w,t,pl,p,u,a,remote,!close)
         const x = o.x + px * a.x, y = o.y + px * a.y
-        const k = Math.min(0.018, pl.d * 0.055) * (p.age < 64 ? 0.78 : 1)
-        marks.push({ x, y, size: k * px, p, a })
+        const k = (pl.district ? Math.min(.013,pl.d*.115) : Math.min(0.018, pl.d * 0.055)) * (p.age < 64 ? 0.78 : 1)
+        const v:Seen={ x, y, size: k * px, p, a }
+        // Show a small sample at home. No street, carrier, job or family
+        // animation may be interrupted by a bowl. Followed residents have
+        // priority, but their location is always the simulation's pose.
+        if (ration && u>=ration.phase && !notes.has(p.id) &&
+          !a.moving && !a.work && !a.task && !a.building && !a.emergency && !a.boat &&
+          Math.hypot(a.x-a.home.x,a.y-a.home.y)<.18 &&
+          (p.id===pinned || dining.length<4 && dining.every(d=>Math.hypot(x-d.x,y-d.y)>Math.max(24,.3*px)))) {
+          const served=received(ration,p.id)
+          if(served!==undefined && (p.id===pinned || !served || fullBowls<(ration.missed?2:4))){
+            v.meal={served,progress:Math.min(1,(u-ration.phase)/Math.max(1,24-ration.phase))}
+            if(served)fullBowls++
+            dining.push(v)
+          }
+        }
+        marks.push(v)
       }
     }
     if (px > 28) marks.sort((a, b) => (a.p.id === pinned ? 1 : b.p.id === pinned ? -1 : a.y - b.y))
@@ -310,7 +421,9 @@ export function citizenScene(plan: (t: Town) => Plan) {
       }
       const home = homeNumber(p), housing = row.t.housing
       const camping = !!housing && housing.lots.find((l) => l.plot === home)?.finished === undefined
-      sign(pl.homes[home], (camping ? '营帐' : '家') + ' · ' + (home + 1) + ' 号院', '#ffd89d')
+      const room=dwelling(pl.district?.rooms,p.id)
+      if(room) sign(room.gate, '家 · 街宅 #'+room.tile, '#ffd89d')
+      else sign(pl.homes[home], (camping ? '营帐' : '家') + ' · ' + (home + 1) + ' 号院', '#ffd89d')
       const job = housing?.shift
       if (job && job.plot !== home && job.workers.some((worker) => worker.person === p.id))
         sign(pl.homes[job.plot], (job.plot + 1) + ' 号院工地', '#eed097')

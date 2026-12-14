@@ -3,6 +3,9 @@ import type { XY } from './travel'
 import { rng } from './draw'
 import type { Building } from '../core/industry'
 import { apronScale, courtyards } from './homes'
+import { urbanStreets, type Neighbourhood } from './urbanPlan'
+import { parcel } from '../core/streetPlan'
+import { costField, walkingCost } from './lanes'
 
 // Geometry is in continent tiles relative to the town, centered at (0,0).
 export const cityRadius = (t: Town) => (t.pop < 140 ? 5.5 : t.pop < 360 ? 6.25 : t.pop < 1100 ? 7.4 : 8.85)
@@ -20,7 +23,7 @@ export const spacing = (t: Town) =>
             ? 0.16
             : 0.105
 const pos = (x: number, y: number) => ({ x, y })
-export const parcelPos = (id: number) => pos(((id % 9) - 4) * 0.5, (Math.floor(id / 9) - 3) * 0.5)
+export const parcelPos = parcel
 export const squared = (a: XY, b: XY) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2
 export type Lot = XY & {
   site: number
@@ -32,8 +35,25 @@ export type Lot = XY & {
   kind?: Building
   tree?: boolean
   field?: boolean
+  use?: '院落' | '集市' | '装卸' | '广场' | '菜圃' | '生产' | '码头' | '果园'
+  entry?: XY
+  builtEra?: number
+  pioneer?: boolean
 }
-export type Path = { a: XY; b: XY; wide: number; control: XY }
+export type Path = {
+  a: XY; b: XY; wide: number; control: XY
+  kind?: '主街' | '支路' | '小径' | '门前' | '院前' | '码头' | '放线'
+}
+export type Streets = {
+  R: number
+  terrain: (x:number,y:number)=>number
+  paved: (x:number,y:number)=>boolean
+  hubs: XY[]
+  paths: Path[]
+  lots: Lot[]
+  homes: XY[]
+  district?: Neighbourhood
+}
 
 function touches(a: XY, { a: u, b: v, wide }: Path, pad: number) {
   const dx = v.x - u.x,
@@ -42,7 +62,8 @@ function touches(a: XY, { a: u, b: v, wide }: Path, pad: number) {
   return (a.x - u.x - dx * f) ** 2 + (a.y - u.y - dy * f) ** 2 < (wide / 2 + pad) ** 2
 }
 export const water = (tile: number) => tile < 2 || tile === 8
-function streets(w: World, t: Town) {
+function streets(w: World, t: Town): Streets {
+  if (w.industry?.cities[t.id]?.urban) return urbanStreets(w,t,cityRadius(t))
   const R = cityRadius(t),
     b = w.industry?.cities[t.id],
     rand = rng(w.seed + t.name)
@@ -108,7 +129,7 @@ function streets(w: World, t: Town) {
       kind = entry.type
     lots.push({
       ...parcelPos(parcel),
-      site: { 仓库: 10, 道路: 5, 工坊: 1, 住宅: 6 }[kind],
+      site: { 仓库: 10, 道路: 5, 工坊: 1, 住宅: 6, 铺面: 3, 货栈: 9 }[kind],
       parcel,
       pending: construction.some((v) => v.tile === parcel),
       kind,
@@ -225,6 +246,7 @@ function grid(plan: ReturnType<typeof streets>, d: number, block: number) {
   const pts = Array.from({ length }, (_, i) => {
     const x = (i % cols) - h,
       y = Math.floor(i / cols) - h
+    if (plan.district) return pos(x*d,y*d)
     return pos(
       (x + 0.43 * Math.sin(y * 0.42) + 0.44 * q() - 0.22) * d,
       (y + 0.43 * Math.sin(x * 0.39) + 0.36 * q() - 0.18) * d,
@@ -236,6 +258,7 @@ function grid(plan: ReturnType<typeof streets>, d: number, block: number) {
   for (const lot of lots) {
     // A surveyed road retains a pedestrian lane while being paved. Opening
     // it to freight must not reroute all pedestrians partway through a walk.
+    if (lot.use === '装卸' || lot.use === '码头') continue
     if (lot.kind === '道路' && lot.parcel !== block && (!lot.pending || plan.homes.length)) continue
     const v = near(pos(lot.x - lot.hx - 1.1 * d, lot.y - lot.hy - 1.1 * d))
     const u = near(pos(lot.x + lot.hx + 1.1 * d, lot.y + lot.hy + 1.1 * d))
@@ -304,7 +327,9 @@ function grid(plan: ReturnType<typeof streets>, d: number, block: number) {
     return best
   }
   const queue = new Int32Array(length)
+  const lanes = plan.district ? walkingCost(plan.paths,cols,d,allowed,pts) : undefined
   function field(goal: number) {
+    if (lanes) return costField(cols,lanes,[goal])
     const vals = new Uint16Array(length).fill(65535)
     queue[0] = goal
     vals[goal] = 0
@@ -320,13 +345,13 @@ function grid(plan: ReturnType<typeof streets>, d: number, block: number) {
     }
     return vals
   }
-  return { nearest, open, dirs, allowed, pts, d, field, cols }
+  return { nearest, open, dirs, allowed, pts, d, field, cols, lanes }
 }
 
 export function cityPlan(w: World, t: Town) {
   const plan = streets(w, t),
     block = w.industry?.cities[t.id]?.block ?? -1
-  let g = grid(plan, spacing(t), block)
+  let g = grid(plan, plan.district ? Math.min(.125,spacing(t)) : spacing(t), block)
   // Floods shrink traversable space. Subdivide as needed; never discard a resident.
   while (g.open.length < t.people.alive.length * 1.15 + 4) g = grid(plan, g.d * 0.83, block)
   return { ...plan, ...g, apronScale: apronScale(w,t) }

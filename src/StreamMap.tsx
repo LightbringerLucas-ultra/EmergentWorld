@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from 'react'
-import { Crosshair, Eye, X } from 'lucide-react'
+import { Crosshair, Eye, Landmark, Globe2, X } from 'lucide-react'
+import { atNote, allWorld, colors, headline, recentChange, type MacroChoice } from './macroView'
 import type { World, Action } from './core'
 import { SupplyGate } from './SupplyGate'
 import type { Flow } from './flows'
@@ -32,6 +33,9 @@ type Props = {
   watching: (s: string) => void
   playing: boolean
   decelerate: () => void
+  civic: () => void
+  macro: (choice:MacroChoice) => void
+  returnMacro?: MacroChoice
 }
 function gateRecord(m: import('./core/landUse').Carrier, origin:number, tick:number, phase:number) {
   const f=m.traffic!, time=(tick-origin)*24+phase
@@ -89,10 +93,11 @@ export function StreamMap(p: Props) {
     list.find((x) => (x.kind === '出生' || x.kind === '离世') && phase < (due(x) ?? 0)) ??
     list.find((x) => category(x) === '海贸' && x.kind === '作业' && x.data.tick === w.tick)
   const tile = p.tile ? p.tile[0] + w.map.width * p.tile[1] : undefined
+  const signal=!p.currentProcess&&!p.subject&&!e&&!p.tile&&!open&&recentChange(w)
   const close = () => box.current?.hidePopover()
   return (
     <>
-      <div className="streamMenu">
+      <div className={'streamMenu' + (w.macro ? ' withMacro' : '')}>
         <button
           aria-expanded={open}
           onClick={() => {
@@ -105,8 +110,16 @@ export function StreamMap(p: Props) {
           <Eye size={16} />
           正在发生
         </button>
+        <button className="civicOpen" onClick={p.civic} title="查看各城的议政、民生、城邦与星际活动">
+          <Landmark size={16} />
+          城镇公事
+        </button>
+        {w.macro && <button className="macroOpen" onClick={()=>p.macro(p.returnMacro??allWorld)} title={p.returnMacro?'返回上次的全境演变视角':w.macro.provision?'查看粮情、矿源、工业、拓殖、贸易与邦交':'查看工业、拓殖、贸易与邦交的演变'}>
+          <Globe2 size={16} />
+          {p.returnMacro?'返回'+p.returnMacro.topic:'全境演变'}
+        </button>}
         {p.subject && (
-          <button className="signal" title="取消自动跟看" onClick={() => p.watching('')}>
+          <button className="signal pending" title="取消自动跟看" onClick={() => p.watching('')}>
             等{p.subject} ×
           </button>
         )}
@@ -117,6 +130,16 @@ export function StreamMap(p: Props) {
           </button>
         )}
       </div>
+      {signal && <button className="macroSignal" title={signal.cause}
+        style={{borderColor:colors[signal.topic]}}
+        onClick={()=>{
+          p.decelerate()
+          p.macro(atNote({...allWorld,close:true},signal))
+        }}>
+        <b style={{color:colors[signal.topic]}}>{signal.topic}</b>
+        <span>{headline(w,signal)}</span>
+        <small>查看 ›</small>
+      </button>}
       <div
         popover="auto"
         className="livePopup streamPopup"
@@ -347,7 +370,11 @@ function Scene({ p, e }: { p: Props; e: Episode }) {
               )}
             </>
           )}
-          {shipping && (
+          {shipping?.purpose==='济粮' ? (
+            <p>无偿济粮 · {t.name}自担运力<br />
+              {w.towns[shipping.to].name}公仓实存粮食 {w.towns[shipping.to].food} 份
+            </p>
+          ) : shipping && (
             <p>
               货价 {shipping.price} 金 · 托管 {shipping.escrow} 金<br />
               卖方国库 {t.eco.cash} 金 · 买方国库 {w.towns[shipping.to].eco.cash} 金

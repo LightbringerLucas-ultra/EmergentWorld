@@ -1,0 +1,177 @@
+.spDesk { font-size:13px; font-variant-numeric:tabular-nums }
+.macroLens .spChain { display:none }
+@container (width >= 1140px) and (height >= 435px) {
+  .macroLens .spChain {
+    display:flex; justify-content:stretch; gap:4px; bottom:10px; left:360px;
+    right:calc(clamp(292px,25cqw,342px) + 24px); max-width:670px; padding:4px;
+  }
+  .macroLens:has(.spChain) .mxKey { display:none }
+  .macroLens:has(.spChain) .mxLive { max-width:336px }
+  .macroLens:has(.spChain) .mxLive button { min-width:0 }
+  .macroLens .spChain button {
+    flex:1; display:flex; height:41px; position:relative; padding:1px 4px 4px;
+    text-align:left; background:transparent; border:1px solid #ffffff17; border-radius:4px; overflow:hidden;
+  }
+  .macroLens .spChain button[data-active=true] { background:#254553; border-color:#729699 }
+  .macroLens .spChain button:hover { border-color:currentColor }
+  .spChain :is(span,small,strong) { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .spChain span { font-size:12px; line-height:1.35 }
+  .macroLens .spChain small { color:#c1d3da; font-size:11px; font-weight:400 }
+  .spChain b { position:absolute; left:0; bottom:0; height:2px; background:currentColor }
+  .spChain svg { flex:none }
+}
+@container (1140px <= width < 1290px) {
+  .macroLens .spChain:has(button:nth-child(5)) svg { display:none }
+}
+.macroLens .spScenes button.spRoll { color:var(--mx); border:1px solid #ffffff35; gap:2px }
+.macroLens .spScenes button.spRoll[aria-pressed=true] { background:#2d4c57 }
+.macroLens .spRoll .lucide { height:13px; width:13px }
+.macroLens .spScenes button.spRoll span { padding:0 }
+@container (width < 375px) {
+  .macroLens .spScenes { gap:1px; padding-inline:2px; left:5px }
+  .macroLens .spScenes span { padding-inline:1px }
+  .macroLens .spScenes button { padding-inline:3px }
+  .macroLens .spScenes button.spRoll { padding-inline:6px }
+  .macroLens .spScenes button.spRoll .lucide { display:none }
+}
+.spDesk .spRed { color:#ff927b }
+.spDesk .mxHead { flex-wrap:wrap }
+.spDesk .mxHead small { font-size:12px }
+.spViews { display:flex; gap:4px; margin:6px 0 10px }
+.macroLens .spViews button { padding-inline:3px; flex:1; height:29px; font-size:12px; white-space:nowrap }
+.macroLens .spViews button[aria-pressed=true] { color:var(--mx); border-color:var(--mx); background:#284451 }
+.macroLens .spViews button:first-child { color:#81e3bb; border-style:dashed }
+.macroLens .spViews button:first-child[aria-pressed=true] { background:#166455; color:#e2fff3; border-color:#81e3bb; border-style:solid }
+.macroLens .spViews button[aria-pressed=true][data-pinned=false] { border-style:dotted }
+.spPits { padding-block:4px; margin-top:4px; border-top:1px solid var(--border) }
+.spPits small { font-weight:400; line-height:1.5 }
+.spPits>small { display:block; margin-top:5px; font-size:11px }
+.macroLens .spPits button { display:grid; grid-template-columns:1.3fr 1fr auto 16px; gap:4px; margin-top:4px; width:100%; padding-inline:6px; text-align:left; font-size:12px }
+.macroLens .spPits button[aria-pressed=true] { border-color:var(--mx); color:var(--mx) }
+.spStatus { display:grid; gap:7px; margin-bottom:9px }
+.spMeter { display:flex; gap:7px; align-items:center }
+.spMeter small { width:38px }
+.spMeter strong { min-width:65px; text-align:right; font-size:12px }
+.spMeter div,.spSources i { flex:1; height:7px; background:#ffffff17; border-radius:2px; overflow:hidden }
+.macroLens .spMeter i,.macroLens .spSources b { display:block; height:100%; border-radius:2px; margin:0 }
+.macroLens .spSources i { min-width:0; border-radius:2px; margin:0 }
+.spAlert,.spCustoms,.spDeposit,.spPeek { background:#253f48; border-radius:6px; padding:7px 9px; margin:7px 0; line-height:1.55 }
+.spAlert { background:#563634; color:#ffc8a1 }
+.spAlert small { display:block; color:#ffe2cf; margin-top:2px }
+.spDeposit { color:#a7eace; font-size:12px }
+.spSequence { border-block:1px solid #8badba32; margin:7px 0; padding:5px 0 }
+.spSequence .mxLine { flex-wrap:wrap; gap:2px; font-size:12px }
+.spSequence .mxLine small { font-size:11px; color:#b8d4de }
+.spSequence ol { margin:3px 0 0; padding:0; display:flex; list-style:none }
+.spSequence li { position:relative; flex:1; min-width:0; --pin:#87e3be }
+.spSequence li[data-tone=gap] { --pin:#ffa185 }
+.spSequence li[data-tone=issue] { --pin:#ffe399 }
+.spSequence li[data-tone=fire] { --pin:#ffc274 }
+.spSequence li[data-tone=star] { --pin:#d1baff }
+.macroLens .spSequence li>:is(div,button) {
+  display:flex; flex-direction:column; align-items:center; justify-content:start; gap:2px;
+  width:100%; height:auto; min-height:0; text-align:center; padding:2px 0; border:0;
+  color:var(--pin); font-size:12px; font-weight:600; line-height:1.35; background:transparent;
+}
+.macroLens .spSequence li small { font-size:11px; font-weight:400; color:#d3e4ea; white-space:nowrap }
+.macroLens .spSequence li i { position:relative; width:100%; height:8px; margin:0; background:transparent }
+.spSequence li i::before { content:''; position:absolute; inset:3px 0; background:#415f70 }
+.spSequence li:first-child i::before { left:50% }
+.spSequence li:last-child i::before { right:50% }
+.spSequence li i::after { content:''; position:absolute; inset:0 calc(50% - 4px); background:var(--pin); border-radius:50%; box-shadow:0 0 0 2px #142631 }
+.spSequence li button span { text-decoration:underline; text-decoration-color:#8ec4ce7d; text-underline-offset:3px }
+.macroLens .spSequence li button:hover { background:#345462 }
+.spSequence li span { white-space:normal; overflow-wrap:anywhere }
+.spPeek .spSequence { border-color:#b4dfdd35 }
+.spSequence li:only-child i { display:none }
+.spSequence li:only-child>div,.macroLens .spSequence li:only-child>button { flex-direction:row; gap:6px }
+.spMarket { background:#253f48; color:#e4f3f2; line-height:1.55 }
+.spTradeBar { display:flex; height:6px; gap:0; border-radius:2px; background:#8095aa; margin:5px 0 3px; overflow:hidden }
+.spTradeBar i:first-child { background:#74d6c0 }
+.spTradeBar i:nth-child(2) { background:#ffa275 }
+.spTradeKey,.spReceipt { display:flex; align-items:center; justify-content:space-between; gap:3px; flex-wrap:wrap }
+.spTradeKey span:first-child { color:#87f2d6 }
+.spTradeKey span:nth-child(2) { color:#ffb286 }
+.spMarket details { margin:4px 0; padding-top:3px; border-top:1px solid #9bc2c840 }
+.spMarket summary { color:#ffdc8c; cursor:pointer }
+.spMarket .spReceipt { padding-block:2px }
+.spMarket small { color:#b1c6cc }
+.spCustoms { background:#373757; color:#e5dbff }
+.spCustoms>div { display:flex; flex-wrap:wrap; justify-content:space-between; margin:1px 0 3px }
+.spCustoms small { color:#d7d4fb }
+.spStats { display:flex; gap:1px; margin:8px 0 6px; overflow:hidden; border-radius:6px }
+.spStats>div { background:#263d4b; padding:6px 1px; flex:1; text-align:center }
+.spStats b { font-size:20px; display:block; line-height:1.3 }
+.spStats>div:nth-child(2) b { color:var(--mx) }
+.macroLens .spDelivery { width:100%; height:auto; display:flex; justify-content:space-between; gap:7px; padding:6px 8px; margin:5px 0 }
+.spDelivery span { flex:1; display:grid; text-align:left; gap:1px }
+.spDelivery small { font-weight:400 }
+.spDelivery svg { color:var(--mx) }
+.spSources,.spHistory { border-top:1px solid var(--border); padding-top:5px; margin-top:9px }
+.macroLens .spSources button { width:100%; height:27px; display:flex; background:transparent; border:1px solid transparent; padding:0; gap:4px }
+.spSources span { width:68px; font-size:12px; text-align:left }
+.spSources small { min-width:44px; font-weight:400; text-align:right }
+.spSources>small { display:block; margin-top:3px; color:#a8bfc7 }
+.spHistory .mxLine strong { font-size:12px }
+.spHistory .mxLine small { font-size:11px }
+.spBars { display:flex; gap:1px; height:51px; padding-top:3px }
+.macroLens .spBars button { background:#152c39; height:100%; flex:1; padding:0; position:relative; border:0; border-radius:2px; max-width:40px }
+.macroLens .spBars button:is(:hover,[aria-pressed=true]) { outline:1px solid white; background:#3e5863; z-index:1 }
+.spBars i,.spBars b,.spBars span { position:absolute }
+.macroLens .spBars i { left:1px; right:1px; bottom:8px; height:calc(var(--h) * .8); width:auto; background:var(--mx); opacity:.83; border-radius:1px; margin:0 }
+.spBars b { bottom:calc(8px + var(--q) * .8); height:2px; left:0; right:0; background:#83adc6 }
+.spBars span { width:5px; height:5px; border-radius:50%; background:var(--flag); left:50%; bottom:1px; transform:translateX(-50%) }
+.spPeek button { font-size:12px; height:26px }
+.spReplayButtons { display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-top:5px }
+.macroLens .spReplayButtons button { font-size:12px; padding:3px 6px; height:auto; min-height:28px }
+.spReview { margin:8px 0 5px; border-block-start:1px solid #a0cbd338; padding-top:7px }
+.spReview summary { cursor:pointer; color:var(--mx); font-weight:600; line-height:26px }
+.spReview summary small { float:right; font-weight:400 }
+.spReview .spReplayButtons small { width:100% }
+.spReview>small { display:block; line-height:1.5; margin:2px 0 }
+.spReview form { display:grid; gap:5px; grid-template-columns:minmax(0,1fr) minmax(0,1.13fr) auto; margin:5px 0 }
+.spReview label { display:flex; gap:3px; align-items:center; font-size:12px }
+.macroLens .spReview form :is(input,select,button) { min-width:0; width:100%; font-size:12px; padding:3px; height:31px }
+.macroLens .spReview form button { background:var(--mx); color:#132732; padding-inline:6px }
+.macroLens .spReview form button:disabled { opacity:.43 }
+.macroLens .spReview form button:enabled:hover { filter:brightness(1.14) }
+.spReview.spVacant { border:0; margin-top:0; padding-top:1px }
+.spVacant>strong { font-size:13px; color:var(--mx) }
+.spCensus { padding-block:4px; margin-bottom:8px }
+.macroLens .spCensus button { width:100%; margin-top:3px; display:grid; grid-template-columns:1fr .85fr 1.3fr 14px;
+  gap:3px; font-size:12px; padding:2px 5px; text-align:left; height:auto; min-height:30px; font-weight:400 }
+.spCensus b { color:var(--mx) }
+.macroLens .spReview :is(input,select) { border:1px solid #496876; background:#112731; color:#eef8fc; border-radius:4px }
+.spFine { margin:8px 0 }
+.spFine summary { font-size:12px; color:var(--dim); cursor:pointer }
+.spFine summary:hover { color:var(--mx) }
+.withSupply .mxTown select { min-width:0; text-overflow:ellipsis }
+@container (width < 780px) {
+  .withSupply .mxNav button { padding-inline:7px }
+  .withSupply .mxTools span { display:none }
+}
+@container (width < 650px) {
+  .withSupply .mxNav button { padding-inline:clamp(3px,1cqw,6px) }
+  .withSupply .mxPanel .mxTown { padding-block:5px }
+  .withSupply .mxTown button { padding-inline:5px; font-size:12px }
+  .withSupply .mxTown small { flex:none }
+  .spDesk .mxHead { margin-bottom:3px }
+  .spDesk .mxHead b { font-size:16px }
+  .spViews { margin:3px 0 5px }
+  .spStatus { gap:3px }
+  .withSupply .mxPanel:has(.spDesk) .mxSelected small { display:none }
+  .withSupply .mxPanel:has(.spDesk) .mxSelected:has(button) { display:none }
+  .withSupply .mxPanel:has(.spDesk) .mxSelected { margin-bottom:3px; padding-block:2px }
+  .withSupply .mxPanel:has(.spDesk) .mxScroll { padding-block:4px }
+}
+@container (width < 390px) {
+  .macroLens.withSupply .mxNav { gap:1px; right:92px; justify-content:space-between }
+  .macroLens.withSupply .mxNav button { font-size:12px; padding-inline:0; letter-spacing:0; flex:1 }
+  .macroLens.withSupply .mxNav button[aria-pressed=false]:is(:first-child,:last-child) span { display:none }
+  .macroLens.withSupply .mxNav button[aria-pressed=false]:is(:first-child,:last-child) .lucide { display:block }
+  .macroLens.withSupply .mxNav button[aria-pressed=true] { flex:1.3 }
+  .macroLens.withSupply .mxTools button { padding-inline:4px }
+  .withSupply .mxPanel .mxTown { gap:4px }
+  .withSupply .mxPanel .mxTown select { width:100px; font-size:12px }
+  .withSupply .mxPanel .mxTown svg { display:none }
+}

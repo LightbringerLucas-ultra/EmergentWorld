@@ -1,6 +1,6 @@
 import { assignedResidents } from './assignments'
 import { busyCarriers } from './traffic'
-import { homeNumber } from './housing'
+import { doorIndex } from './address'
 import { intention } from './intention'
 import { stride, type Town, type World } from './types'
 
@@ -24,11 +24,12 @@ export function planStreetExits(w: World) {
     for (const person of w.industry.cities[town.id]?.shift?.people ?? []) busy.add(person)
     for (const worker of town.housing?.shift?.workers ?? []) busy.add(worker.person)
     const lanes = Math.min(16, Math.max(1, Math.round(Math.sqrt(town.pop / 18))))
-    const exits: number[][] = Array.from({ length: 8 * lanes }, () => [])
+    const rooms=w.industry.cities[town.id]?.urban?.rooms
+    const exits: number[][] = Array.from({ length: (8+(rooms?.length??0)) * lanes }, () => [])
     for (const p of town.people.alive) {
       if (p.age < 16 || busy.has(p.id) || intention(p, town).site === 6) continue
       const spot = ((p.id / (stride * 8)) * 0.754877666) % 1
-      exits[homeNumber(p) * lanes + Math.floor(spot * lanes)].push(p.id)
+      exits[doorIndex(rooms,p) * lanes + Math.floor(spot * lanes)].push(p.id)
     }
     for (const line of exits) line.sort((a,b) => streetArrival(a, w.tick) - streetArrival(b,w.tick) || a-b)
     town.streetExits = exits

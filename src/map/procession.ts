@@ -1,4 +1,7 @@
-import { walkingCursor, tripOffset, travelPhase } from './travelMotion'
+import { walkingCursor, tripOffset, travelPhase, cartOffset } from './travelMotion'
+import { kitCart } from './macroArt'
+import { crossingAt } from '../core/waterTravel'
+import { ferries, ferryPose } from './ferryArt'
 import type { World } from '../core/types'
 import { location, tripColor, type Trip, type XY } from './travel'
 import { type C, pen } from './draw'
@@ -22,6 +25,8 @@ function berth(w: World, t: Trip) {
     // Stable lanes by origin (at most one trip per origin). Another party
     // passing through the same tile should never relocate the first one.
     const lane = t.from ?? t.id
+    if (w.flow.seasons)
+      return { x: (((lane * 7) % 17) - 8) * 0.003, y: (((lane * 13) % 17) - 8) * 0.004, unit: 0.01 }
     return { x: (((lane * 7) % 17) - 8) * 0.01513, y: (((lane * 13) % 17) - 8) * 0.01661, unit: 0.01 }
   }
   const here = tile(t)
@@ -36,7 +41,18 @@ function berth(w: World, t: Trip) {
   const rows = Math.ceil(count / n)
   return { x: ((rank % n) - (n - 1) / 2) / n, y: (Math.floor(rank / n) - (rows - 1) / 2) / n, unit: 0.01 / n }
 }
-function seats(t: Trip, w: World, time: number) {
+function crossing(t: Trip, w: World, time: number) {
+  if (!w.flow?.seasons) return
+  const v = crossingAt(w, t, travelPhase(w, time))
+  if (!v) return
+  const base = at(w, t, v.cursor)
+  function offset(step: number) {
+    const p = at(w, t, step)
+    return { x: (p.x - base.x) * 100, y: (p.y - base.y) * 100 }
+  }
+  return { v, bank: offset(v.bank ?? v.cursor), ship: offset(v.ship) }
+}
+function seats(t: Trip, w: World, time: number, ferry = crossing(t, w, time)) {
   const b = berth(w, t)
   const n = t.seats?.length ?? t.people.length
   const cols = Math.ceil(Math.sqrt(1.5 * n)),
@@ -54,12 +70,16 @@ function seats(t: Trip, w: World, time: number) {
     const x = ((j % cols) - (width - 1) / 2) * dx
     const y = (row - (rows - 1) / 2) * dy + 5
     const size = Math.min(dx / 12, dy / 17) * (t.people[i].age < 64 ? 0.79 : 1)
+    if (ferry) {
+      const q = ferryPose(ferry.v, ferry.bank, ferry.ship, { x, y, size }, j, n)
+      return { ...q, lead: i === leader }
+    }
     const seat = { x: x / 100 + b.x, y: y / 100 + b.y, size }
     const p = w.flow?.individual ? tripOffset(w, t, t.people[i], seat, travelPhase(w, time)) : seat
     return {
       x: p === seat ? x : (p.x - b.x) * 100,
       y: p === seat ? y : (p.y - b.y) * 100,
-      approaching: p !== seat,
+      approaching: p !== seat && !('waiting' in p && p.waiting),
       size: p.size,
       lead: i === leader,
     }
@@ -73,7 +93,8 @@ function position(w: World, id: number, getAt?: (t: Trip) => XY, time = 0): XY |
     if (k < 0) continue
     const p = seats(t, w, time)(k),
       u = berth(w, t),
-      cell = getAt ? getAt(t) : location(tile(t), w.map.width)
+      cell = getAt ? getAt(t) : w.flow?.seasons
+        ? at(w, t, walkingCursor(w, t, travelPhase(w, time))) : location(tile(t), w.map.width)
     return { x: cell.x + u.x + p.x * u.unit, y: cell.y + u.y + p.y * u.unit }
   }
 }
@@ -232,7 +253,7 @@ export function procession() {
     marks = []
     for (const id of clocks.keys()) if (!w.trips.some((r) => r.id === id)) clocks.delete(id)
     const paths = w.trips.filter((r) => r.people.length).map((t) => ({ t, k: progress(w, t, time) }))
-    if (px > 30) for (const { t, k } of paths) line(c, w, t, k, point, px, time, t.id === active)
+    if (px > 30) for (const { t, k } of paths) if (!t.musterThrough) line(c, w, t, k, point, px, time, t.id === active)
     for (const { t, k } of paths) {
       const base = at(w, t, k),
         b = berth(w, t)
@@ -240,11 +261,12 @@ export function procession() {
       const size = px * b.unit,
         extent = Math.max(12, size * 52)
       const { x, y } = anchor
-      const margin = w.flow?.individual && (k === 0 || k === t.route.length - 1) ? px * 12 : extent
+      const ferry = crossing(t, w, time)
+      const margin = w.flow?.individual && (k === 0 || k === t.route.length - 1) ? px * 12 : ferry ? px * 1.55 : extent
       if (x + margin < 0 || y + margin < 0 || x - margin > width || y - margin > height) continue
-      const member = seats(t, w, time),
+      const member = seats(t, w, time, ferry),
         color = tripColor(t),
-        sea = w.flow?.individual ? w.map.tiles[t.route[Math.round(k)]] < 2 : sailing(w, t)
+        sea = w.flow?.seasons ? !!ferry : w.flow?.individual ? w.map.tiles[t.route[Math.round(k)]] < 2 : sailing(w, t)
       const ahead = location(t.route[Math.min(t.route.length - 1, Math.floor(k) + 1)], w.map.width)
       const tilt = ahead.x < base.x,
         selected = active === t.id
@@ -271,10 +293,16 @@ export function procession() {
       if (far && sea) shipIcon(c, x, y, Math.min(1.2, 0.7 + size * 2), color)
       c.translate(x, y)
       c.scale(size, size)
-      if (!far) {
-        if (sea) vessel(c, t, time, tilt)
+      if (!far && !t.musterThrough) {
+        if (ferry) ferries(c, ferry.v, ferry.bank, ferry.ship, time, color, tilt)
+        else if (sea) vessel(c, t, time, tilt)
         else if (stopped(t)) station(c, t, time)
         else flag(c, -8, -19, color, time)
+      }
+      if (!far && !sea && !ferry && w.flow && t.kit) {
+        const cart = cartOffset(w, t, travelPhase(w, time))
+        if (cart) kitCart(c, (cart.x-b.x)*100, (cart.y-b.y)*100, t.kit.wood, t.kit.stone, time,
+          !stopped(t) || !!t.musterThrough)
       }
       for (let i = 0; i < t.people.length; i++) {
         const p = t.people[i],
@@ -301,6 +329,13 @@ export function procession() {
           const stride =
             m.approaching || (marching && !sea && !stopped(t)) ? 1 + (Math.floor(time * 10 + i) % 2) : 0
           personSprite(c, p, stride, false, false)
+          if ('timber' in m && m.timber) {
+            const { r } = pen(c)
+            r('#663529', -11, -7, 21, 4)
+            r('#dda058', -10, -7, 19, 3)
+            r('#ffe7ac', -9, -7, 16, 1)
+            r('#ffe3a7', 8, -6, 2, 2)
+          }
           c.restore()
         }
         if (p.id === focus && zoom >= 0.54) {

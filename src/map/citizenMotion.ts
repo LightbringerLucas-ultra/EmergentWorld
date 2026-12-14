@@ -1,6 +1,7 @@
 import { activeSchool, schoolWorker, type SchoolLeg } from '../core/apprenticeship'
 import { lineTravel, type ProductionLine } from '../core/productionLines'
 import { sitePoint } from './lineSite'
+import { operatorAt } from './lineWork'
 import type { Town, World } from '../core/types'
 import type { Person } from '../core/people'
 import { carrierBusy, narrowEdge, orderTime, type HaulTraffic } from '../core/traffic'
@@ -14,14 +15,17 @@ import type { WarSite } from '../core/warSites'
 import { localActor, streetPosition } from '../core/streetSiege'
 import type { XY } from './travel'
 import { intention } from './activity'
+import { districtPosts } from './districtPosts'
 import { crossingTime, exitTurns, lastDeparture, walkRhythm, outboundArrival, leaveWork, type ExitTurn, type Passage } from '../core/streetExits'
 import { alleyMouth } from './alley'
 import { doorstep, homeNumber } from './homes'
+import { doorIndex, dwelling, stoop } from '../core/address'
 import { buildRoute } from './buildRoute'
 
 export { homeAt, homeNumber } from './homes'
 export function citizenHome(plan: Plan, p: Person) {
-  return doorstep(plan.homes, p, plan.apronScale)
+  const room=dwelling(plan.district?.rooms,p.id)
+  return room ? stoop(room,p.id) : doorstep(plan.homes, p, plan.apronScale)
 }
 
 type Cargo = NonNullable<LandUse['cargo']>
@@ -32,6 +36,7 @@ export type CitizenPose = XY & {
   headingX?: number
   headingY?: number
   travelRadius?: number
+  handover?: boolean
   unload?: number
   clearance?: number
   yielding?: boolean
@@ -147,7 +152,11 @@ function lanes(plan: Plan) {
   const spots = new Map<number, number[]>()
   const days = new Map<number, Day>()
   const trafficDays = new Map<number, {day:Day; order:string; gate:number; out:number; back:number; depart:number; site:number; home:number; moved?:number; start?:number; rank?:number; empty?:boolean}>()
-  const homes = plan.homes.map((pt) => plan.nearest({ x: pt.x, y: pt.y + 0.48 }))
+  const homes = plan.homes.map((pt) => plan.nearest({ x: pt.x, y: pt.y + (plan.district?.55:.48) }))
+  for (const room of plan.district?.rooms??[]) {
+    const a=parcelPos(room.tile)
+    homes.push(plan.nearest({x:room.gate.x+(room.gate.x-a.x)*.45,y:room.gate.y+(room.gate.y-a.y)*.45}))
+  }
   // A shared distance field for each doorway. Walk backwards when leaving
   // home, so 2,500 residents don't need 2,500 searches.
   function path(from: number, to: number, salt: number): XY[] {
@@ -165,7 +174,7 @@ function lanes(plan: Plan) {
       for (const step of plan.dirs) {
         const j = k + step
         if (distances[j] >= distances[k] || !plan.allowed[j]) continue
-        const score = squared(plan.pts[j], plan.pts[to]) + (((j ^ salt) & 15) - 8) * plan.d * 0.095
+        const score = (plan.lanes ? distances[j] * 1024 : 0) + squared(plan.pts[j], plan.pts[to]) + (((j ^ salt) & 15) - 8) * plan.d * 0.095
         if (score < cost) {
           cost = score
           best = j
@@ -180,9 +189,23 @@ function lanes(plan: Plan) {
   function seat(site: number, id: number, sequential = false) {
     let options = spots.get(site)
     if (!options) {
-      const target = plan.hubs[site]
+      const target = plan.district?.doors[site] ?? plan.hubs[site]
       const radius = site === 10 ? 1.02 : Math.max(1.14, Math.min(2.1, plan.R - 4.8))
       options = plan.open.filter((k) => squared(plan.pts[k], target) < radius * radius)
+      if (plan.lanes) {
+        const {doors,quay}=plan.district!
+        const centres=site===5?[target,doors[3],doors[2],doors[14]]:[target]
+        if (site===3 || site===0) {
+          for(const l of plan.lots) {
+            if (!l.entry || l.pending || (site===3 ? l.kind!=='铺面' : !l.field)) continue
+            centres.push(l.entry)
+          }
+          if(site===3 && quay) centres.push(quay)
+        }
+        const street = (centres.length>1?plan.open:options).filter(k=>plan.lanes![k] <= 3 &&
+          centres.some(point=>squared(plan.pts[k],point)<(site===5?.76:site===3?.36:site===0?.22:.4)))
+        if (street.length) options = street
+      }
       if (site === 10) options.sort((a, b) => squared(plan.pts[a], target) - squared(plan.pts[b], target))
       if (!options.length) options = [plan.nearest(target)]
       spots.set(site, options)
@@ -193,8 +216,12 @@ function lanes(plan: Plan) {
   function queueSeat(rank:number) {
     if (!yardMarks) {
       const shelf=seat(10,0,true)
-      const far=plan.open.reduce((best,k)=>squared(plan.pts[k],plan.pts[shelf])>squared(plan.pts[best],plan.pts[shelf]) ? k : best,shelf)
+      const far=plan.district ? plan.nearest(plan.district.yard) : plan.open.reduce((best,k)=>squared(plan.pts[k],plan.pts[shelf])>squared(plan.pts[best],plan.pts[shelf]) ? k : best,shelf)
       const lane=path(shelf,far,0)
+      if (plan.district) {
+        const end=plan.open.reduce((best,k)=>squared(plan.pts[k],plan.pts[far])>squared(plan.pts[best],plan.pts[far]) ? k : best,far)
+        lane.push(...path(far,end,0).slice(1))
+      }
       const length=track(lane).length
       // The town issues at most 24 new unloading orders per season.
       // Cache all positions along the walkable approach, including its bends.
@@ -202,7 +229,7 @@ function lanes(plan: Plan) {
     }
     return yardMarks[Math.min(rank,yardMarks.length-1)]
   }
-  return { homes, path, seat, queueSeat, days, trafficDays, exits: undefined as Map<number, ExitTurn> | undefined, tick: -1, actions: -1 }
+  return { homes, path, seat, queueSeat, days, trafficDays, posts: undefined as ReturnType<typeof districtPosts> | undefined, exits: undefined as Map<number, ExitTurn> | undefined, tick: -1, actions: -1 }
 }
 type Lanes = ReturnType<typeof lanes>
 const streets = new WeakMap<Plan, Lanes>()
@@ -216,16 +243,31 @@ const go = (end: number, points: XY[], label: string): Leg => ({ end, label, pat
 const jitter = (id: number) => (Math.imul(id, 1597334677) >>> 0) / 4294967296
 
 function alleyDay(t: Town, plan: Plan, p: Person, home: XY, turn: ExitTurn, back: XY[], job: ReturnType<typeof intention>, tick: number): Day {
-  const gate = alleyMouth(plan, turn.lane, t.streetExits!.length / 8)
+  const gate = alleyMouth(plan, turn.lane, t.streetExits!.length / (8+(plan.district?.rooms.length??0)))
+  const room=dwelling(plan.district?.rooms,p.id)
+  const base=room?parcelPos(room.tile):undefined
+  const vertical=!base||base.x===gate.x
   const rhythm = walkRhythm(p.id, tick)
   const { arrival, enter } = turn
-  const outside = { x: gate.x, y: gate.y - 0.13 }
+  const outside = base
+    ? {x:gate.x+(gate.x-base.x)*.45,y:gate.y+(gate.y-base.y)*.45}
+    : { x: gate.x, y: gate.y - 0.13 }
   const legs = [stay(arrival - 0.55, home, '准备出门')]
   function pass(passage: Passage, direction: number, approach: XY[], label: string) {
     const { arrival, enter, ahead } = passage
     const steps = Math.min(5, ahead, Math.ceil((enter - arrival) / crossingTime))
-    const slot = (i: number) => ({ x: gate.x, y: gate.y + direction * i * 0.115 })
-    const tail = steps === 5 && ahead > 5
+    const slot = (i: number) => {
+      if (!plan.district) return {x:gate.x,y:gate.y+direction*i*.115}
+      if (i<=0) return gate
+      if (base) {
+        const d=Math.min(3,i)*.058*direction
+        return {x:gate.x+(vertical?d:0), y:gate.y+(vertical?0:d)}
+      }
+      // Keep queues inside the apron, including at a riverfront courtyard.
+      const dx=i>2 ? ((i%2)*2-1)*.062 : 0
+      return {x:gate.x+dx, y:gate.y+direction*Math.min(i,3)*.054}
+    }
+    const tail = !plan.district && steps === 5 && ahead > 5
       ? { x: gate.x + (rhythm - 0.5) * 0.46, y: slot(5).y + direction * (0.1 + rhythm * 0.24) }
       : slot(steps)
     legs.push(go(arrival, [...approach, tail], label))
@@ -250,11 +292,11 @@ function alleyDay(t: Town, plan: Plan, p: Person, home: XY, turn: ExitTurn, back
   legs.push(go(outboundArrival(enter, rhythm), [outside, ...back.slice(0, -1).reverse()], '出门 · ' + job.label))
   legs.push(stay(leaveWork(enter, rhythm), back[0], job.label, job.work))
   pass(turn.inbound, -1, back.slice(0, -1), '回家')
-  legs.push(go(turn.inbound.enter + crossingTime + 0.55, [{ x: gate.x, y: gate.y + 0.115 }, home], '回家'))
+  legs.push(go(turn.inbound.enter + crossingTime + 0.55, [plan.district ? gate : { x: gate.x, y: gate.y + 0.115 }, home], '回家'))
   return { home, site: job.site, legs }
 }
 
-function ordinary(t: Town, plan: Plan, g: Lanes, p: Person, home: XY, tick: number): Day {
+function ordinary(w: World, t: Town, plan: Plan, g: Lanes, p: Person, home: XY, tick: number): Day {
   const job = intention(p, t)
   if (p.age < 16 || job.site === 6)
     return { home, site: 6, legs: [stay(16, home, p.age < 16 ? '在家成长' : job.label)] }
@@ -266,13 +308,28 @@ function ordinary(t: Town, plan: Plan, g: Lanes, p: Person, home: XY, tick: numb
     // After returning home, only a new assignment can send them out again.
     if (!turn) return { home, site: 6, legs: [] }
   }
-  const station = g.seat(job.site, p.id),
+  const post = w.macro && turn && g.exits && (p.job==='贸易' || p.job==='生产')
+    ? (g.posts ??= districtPosts(w,t,plan,g.exits)).get(p.id) : undefined
+  if (post) {
+    job.site=post.site
+    job.label=(post.site===3?'市集 · ':'工业区 · ')+job.label
+  }
+  const station = post?.station ?? g.seat(job.site, p.id),
     spread = jitter(p.id)
   const at = plan.pts[station]
   // Residents at a large shared facility use different places, even if
   // their nearest walkable grid cell is the same.
   const end = { x: at.x + (spread - 0.5) * plan.d * 0.6, y: at.y + (jitter(p.id * 7) - 0.5) * plan.d * 0.56 }
-  const back = [end, ...g.path(station, g.homes[homeNumber(p)], p.id), home]
+  // Spread a crowd within its reserved lane, never beyond the edge of a
+  // riverbank. A cell centre can lie exactly on the dry side of the bank.
+  if (plan.district) {
+    const k=plan.terrain(end.x,end.y)
+    if ((k<2 || k===8) && !plan.paved(end.x,end.y)) {
+      end.x=at.x
+      end.y=at.y
+    }
+  }
+  const back = [end, ...g.path(station, g.homes[doorIndex(plan.district?.rooms,p)], p.id), home]
   if (turn) return alleyDay(t, plan, p, home, turn, back, job, tick)
   return {
     home,
@@ -355,7 +412,7 @@ function outing(w: World, t: Town, plan: Plan, g: Lanes, p: Person, home: XY, a:
     route = task.route,
     width = w.map.width,
     spread = jitter(p.id)
-  const door = g.homes[homeNumber(p)],
+  const door = g.homes[doorIndex(plan.district?.rooms,p)],
     shelf = g.seat(10, a.member.traffic ? 0 : a.place, true)
   const pt = (k: number): XY => ({ x: (k % width) - t.x, y: Math.floor(k / width) - t.y })
   // The town's connected street grid leads to the last interior tile of
@@ -411,7 +468,7 @@ function siteMotion(plan: Plan, g: Lanes, p: Person, pose: CitizenPose, lot: Hom
   const store = g.seat(10, p.id)
   const yard = plan.homes[lot.plot]
   const bench = { x: yard.x + (Math.floor(p.id / 32) % 2 ? -0.19 : 0.19), y: yard.y + 0.16 }
-  const cells = { 家: g.homes[homeNumber(p)], 公仓: store, 工地: g.homes[lot.plot] }
+  const cells = { 家: g.homes[doorIndex(plan.district?.rooms,p)], 公仓: store, 工地: g.homes[lot.plot] }
   const ends = { 家: pose.home, 公仓: plan.pts[store], 工地: bench }
   const address = (lot.plot + 1) + ' 号院'
   let paths = constructionPaths.get(plan)
@@ -463,7 +520,7 @@ function siteMotion(plan: Plan, g: Lanes, p: Person, pose: CitizenPose, lot: Hom
 }
 
 function houseDay(plan: Plan, g: Lanes, p: Person, home: XY, lot: HomePlot, worker: HomeWorker): Day {
-  const door = g.homes[homeNumber(p)]
+  const door = g.homes[doorIndex(plan.district?.rooms,p)]
   const depot = g.seat(10, p.id)
   const shelf = plan.pts[depot]
   const yard = plan.homes[lot.plot]
@@ -531,13 +588,15 @@ function repairMotion(w: World, plan: Plan, g: Lanes, p: Person, pose: CitizenPo
 function builder(city: City, plan: Plan, g: Lanes, p: Person, home: XY): Day | undefined {
   const points = buildRoute(city, p.id)
   if (!points.length) return
-  const door = g.homes[homeNumber(p)]
+  const door = g.homes[doorIndex(plan.district?.rooms,p)]
   const entry = (pt: XY) => [pt, ...g.path(plan.nearest(pt), door, p.id), home]
   const legs = [go(points[0].phase, entry(points[0]).reverse(), '前往工地')]
   for (let i = 0; i + 1 < points.length; i++) {
     const a = points[i],
       b = points[i + 1]
-    legs.push({ ...go(b.phase, [a, b], a.label), hammer: a.hammer, work: a.hammer, material: a.cargo })
+    const walk = plan.district && squared(a,b)>.1
+      ? [a,...g.path(plan.nearest(a),plan.nearest(b),p.id),b] : [a,b]
+    legs.push({ ...go(b.phase, walk, a.label), hammer: a.hammer, work: a.hammer, material: a.cargo })
   }
   legs.push(go(20.5, entry(points[points.length - 1]), '收工回家'))
   return { home, site: 1, legs }
@@ -553,16 +612,25 @@ function pupilMotion(w: World, t: Town, plan: Plan, g: Lanes, p: Person, pose: C
   const progress=Math.max(0,Math.min(1,(now-trip.start)/Math.max(1,trip.end-trip.start)))
   const site=sitePoint(line,w.map.width)
   const desk={x:site.x-t.x+(mentor?-.13:.13),y:site.y-t.y+.15}
-  const door=g.homes[homeNumber(p)],store=g.seat(10,0,true)
+  const door=g.homes[doorIndex(plan.district?.rooms,p)],store=g.seat(10,0,true)
   const ends={家:pose.home,公仓:plan.pts[store],现场:desk}
   const carrying=!mentor && school.stage==='运样'
   pose.label=(mentor?'师傅':'学徒')+' · '+(school.stage==='返家'?'试制收班回家':school.stage==='领样'&&mentor?'布置试验台':school.stage)
   pose.building=true;pose.site=1
-  pose.work=trip.to==='现场' && progress===1 && ['对照试制','师傅示范','独立复做'].includes(school.stage)
+  pose.work=trip.to==='现场' && (progress===1 || (!!w.flow?.seasons && trip.from===trip.to)) &&
+    ['对照试制','师傅示范','独立复做'].includes(school.stage)
   pose.hammer=pose.work && (mentor ? school.stage==='师傅示范' : school.stage!=='师傅示范')
   if(carrying) pose.material=Object.entries(school.sample).sort().map(([good,n])=>good+' ×'+n).join('、')
   if(trip.from===trip.to || progress===1) {
     Object.assign(pose,ends[trip.to]);pose.clearance=0
+    if(w.flow?.seasons && pose.work) {
+      const step=Math.sin(Math.PI*(now-school.since)) ** 2
+      const reach=pose.hammer ? .066 : .021
+      pose.x += (mentor?1:-1)*reach*step
+      pose.y -= .022*step
+      pose.left = !mentor
+      if(until!==undefined)pose.travelRadius=Math.min(reach, .22*(until-phase))
+    }
     return pose
   }
   const street={家:door,公仓:store}
@@ -575,7 +643,9 @@ function pupilMotion(w: World, t: Town, plan: Plan, g: Lanes, p: Person, pose: C
     const road=line.route.map(k=>({x:k%w.map.width-t.x,y:Math.floor(k/w.map.width)-t.y}))
     let i=0
     while(i+1<road.length && Math.hypot(road[i+1].x,road[i+1].y)<plan.R-.46)i++
-    pts=[ends[origin],...g.path(street[origin],plan.nearest(road[i]),p.id),...road.slice(i),desk]
+    pts=plan.district && Math.hypot(desk.x,desk.y)<plan.R-.23
+      ? [ends[origin],...g.path(street[origin],plan.nearest(desk),p.id),desk]
+      : [ends[origin],...g.path(street[origin],plan.nearest(road[i]),p.id),...road.slice(i),desk]
     if(trip.from==='现场')pts.reverse()
   }
   const path=track(pts)
@@ -591,7 +661,7 @@ function lineMotion(
 ) {
   const time = (w.tick-1)*24 + phase
   const motion = lineTravel(line,time)
-  const depot = g.seat(10,0,true), door = g.homes[homeNumber(p)]
+  const depot = g.seat(10,0,true), door = g.homes[doorIndex(plan.district?.rooms,p)]
   const location = sitePoint(line,w.map.width)
   const work = {x:location.x-t.x,y:location.y-t.y+0.13}
   const reception = line.stage === '送仓' || line.stage === '候卸' || line.stage === '卸货'
@@ -620,6 +690,16 @@ function lineMotion(
   if(motion.from === motion.to) {
     Object.assign(pose,ends[motion.from])
     pose.clearance = 0
+    if(w.flow?.seasons && motion.to === '现场') {
+      const pt = operatorAt(line,time), next = operatorAt(line,time+.01)
+      pose.x = location.x - t.x + pt.x/49
+      pose.y = location.y - t.y + pt.y/49
+      pose.left = next.x < pt.x
+      pose.back = next.y < pt.y
+      pose.moving = Math.hypot(next.x-pt.x,next.y-pt.y) > .01
+      if(until!==undefined && (line.fieldJob || line.fitting || line.stage==='搭建'))
+        pose.travelRadius = Math.max(0, until-phase) * .65
+    }
     return pose
   }
   const nodes = {家:door,公仓:depot}
@@ -632,7 +712,9 @@ function lineMotion(
     const road = line.route.map(k=>({x:k%w.map.width-t.x,y:Math.floor(k/w.map.width)-t.y}))
     let i=0
     while(i+1<road.length && Math.hypot(road[i+1].x,road[i+1].y)<plan.R-0.46) i++
-    points=[ends[origin],...g.path(inside,plan.nearest(road[i]),p.id),...road.slice(i),work]
+    points=plan.district && Math.hypot(work.x,work.y)<plan.R-.23
+      ? [ends[origin],...g.path(inside,plan.nearest(work),p.id),work]
+      : [ends[origin],...g.path(inside,plan.nearest(road[i]),p.id),...road.slice(i),work]
     if(motion.from==='现场') points.reverse()
   }
   const path=track(points)
@@ -652,6 +734,7 @@ export function citizenMotion(w: World, t: Town, plan: Plan, p: Person, phase: n
     g.days.clear()
     g.trafficDays.clear()
     g.exits = undefined
+    g.posts = undefined
     g.tick = w.tick
     g.actions = w.actions.length
   }
@@ -732,7 +815,7 @@ export function citizenMotion(w: World, t: Town, plan: Plan, p: Person, phase: n
     }
   }
   if (!day) {
-    day = a ? outing(w, t, plan, g, p, home, a) : ordinary(t, plan, g, p, home, w.tick)
+    day = a ? outing(w, t, plan, g, p, home, a) : ordinary(w, t, plan, g, p, home, w.tick)
     g.days.set(p.id, day)
   }
   let first = 0
@@ -771,6 +854,7 @@ export function citizenMotion(w: World, t: Town, plan: Plan, p: Person, phase: n
       }
       pose.label = leg.label
       pose.work = !!leg.work
+      if(day.site===3 && leg.label==='市集 · 交接货物')pose.handover=true
       pose.site = day.site
       if (build) {
         pose.building = true

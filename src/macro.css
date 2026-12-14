@@ -1,0 +1,716 @@
+.map .macroSignal {
+  position: absolute;
+  z-index: 12;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 54%;
+  height: 31px;
+  padding: 3px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: #eff7f7;
+  background: #102534f2;
+}
+.map .macroSignal small {
+  color: #bcd6de;
+  font-size: 11px;
+}
+.map .macroSignal span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map .macroSignal:hover {
+  background: #234658;
+}
+.mxSelected {
+  margin: 0 0 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  align-items: center;
+  color: var(--mx);
+  padding: 6px 8px;
+  border-left: 3px solid;
+  background: #24404e;
+  border-radius: 3px;
+}
+.mxSelected b {
+  font-size: 13px;
+}
+.macroLens .mxSelected button {
+  margin-left: auto;
+  height: 25px;
+  padding: 0 5px;
+  color: var(--mx);
+}
+.macroLens button.mxRecall {
+  display: flex;
+  align-items: center;
+  margin-top: 7px;
+  color: var(--mx);
+  height: 28px;
+}
+header button.returnScene {
+  color: var(--mint);
+  font-size: 13px;
+  padding-inline: 9px;
+  white-space: nowrap;
+}
+@media (max-width: 550px) {
+  header button.returnScene {
+    font-size: 11px;
+    padding-inline: 4px;
+    height: 30px;
+  }
+}
+.mxReceipt {
+  border-bottom: 1px solid #ffffff23;
+  padding: 3px 0 5px;
+}
+.mxLane.mxPast .mxPair i:last-child {
+  background: #ffcd6b;
+}
+.mxLane.mxMain .mxLine span {
+  color: var(--mx);
+}
+@container (width < 1111px) {
+  .map .macroSignal {
+    right: 12px;
+    left: auto;
+    transform: none;
+    max-width: 45%;
+  }
+}
+@container (width < 740px) {
+  .map .macroSignal {
+    top: 94px;
+    right: 7px;
+    max-width: calc(100% - 14px);
+    height: 27px;
+  }
+}
+.macroLens strong {
+  font: inherit;
+  font-weight: 700;
+  color: inherit;
+  line-height: 1.5;
+}
+.macroLens .mxTopics strong {
+  font-size: 14px;
+}
+.map .streamMenu button.macroOpen {
+  color: #bbdeff;
+  border-color: #83a7c5;
+}
+@container (width < 900px) {
+  .streamMenu.withMacro button.signal:not(.pending) {
+    display: none;
+  }
+  .streamMenu.withMacro button {
+    padding-inline: 7px;
+    gap: 5px;
+    font-size: 13px;
+  }
+}
+@container (width < 600px) {
+  .map .streamMenu.withMacro {
+    right: 7px;
+    top: 52px;
+    gap: 4px;
+  }
+  .map .streamMenu.withMacro button {
+    padding-inline: 5px;
+    gap: 4px;
+    font-size: 12px;
+    height: 33px;
+  }
+}
+@container (width < 378px) {
+  .map .streamMenu.withMacro button {
+    padding-inline: 7px;
+  }
+  .map .streamMenu.withMacro .lucide {
+    display: none;
+  }
+}
+.map.panel.isMacro {
+  container-type: size;
+}
+.map.isMacro .tools.lens {
+  display: none;
+}
+.macroLens {
+  position: absolute;
+  inset: 0;
+  z-index: 16;
+  pointer-events: none;
+  font-size: 13px;
+  line-height: 1.55;
+  --dim: #abc1ca;
+  --glass: #102332f7;
+  --border: #ffffff20;
+  color: #f3f6ed;
+}
+.macroLens > div {
+  pointer-events: auto;
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--glass);
+  border: 1px solid #6a878d;
+  border-radius: 10px;
+  padding: 4px;
+  box-shadow:
+    0 4px 12px #0921344f,
+    inset 0 1px 0 #ffffff0c;
+}
+.macroLens small {
+  font-size: 12px;
+  color: var(--dim);
+  line-height: 1.45;
+}
+.macroLens p {
+  margin: 5px 0 7px;
+  color: #d3e2e6;
+  line-height: 1.6;
+  font-size: 13px;
+}
+.macroLens :is(button, select) {
+  box-sizing: border-box;
+  gap: 5px;
+  height: 32px;
+  font-size: 13px;
+  padding: 0 8px;
+  color: #e6eeee;
+  font-weight: 600;
+  border: 1px solid #41596a;
+  background: #203644;
+  min-width: 0;
+  border-radius: 6px;
+}
+.macroLens button {
+  cursor: pointer;
+}
+.macroLens :is(button, select):hover {
+  border-color: var(--mx);
+  background: #2d495b;
+}
+.macroLens :is(button, select):focus-visible {
+  outline: 2px solid var(--mx);
+  outline-offset: 1px;
+}
+.macroLens button:disabled {
+  opacity: 0.44;
+  cursor: default;
+}
+.macroLens .lucide {
+  width: 16px;
+  height: 16px;
+}
+.macroLens .mxNav {
+  top: 9px;
+  left: 10px;
+  gap: 1px;
+}
+.macroLens .mxTools {
+  top: 9px;
+  right: 10px;
+  gap: 2px;
+}
+.macroLens :is(.mxNav, .mxTools, .mxScenes) button {
+  background: transparent;
+  border-color: transparent;
+  height: 32px;
+}
+.macroLens :is(.mxNav, .mxTools, .mxScenes) button:hover {
+  background: #324950;
+}
+.macroLens .mxNav button[aria-pressed='true'],
+.macroLens .mxActions button:last-child {
+  background: var(--mx);
+  color: #0d242e;
+  border-color: transparent;
+  font-weight: 700;
+}
+.macroLens .mxActions button:last-child:hover {
+  filter: brightness(1.08);
+}
+.macroLens .mxNav button {
+  padding-inline: 11px;
+  font-size: 14px;
+}
+.macroLens .mxTools button:first-child {
+  color: #ffe1a6;
+}
+.macroLens .mxPanel {
+  right: 10px;
+  top: 59px;
+  bottom: 10px;
+  box-sizing: border-box;
+  width: clamp(292px, 25cqw, 342px);
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.mxPanel .mxTown,
+.mxPanel .mxActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 11px;
+  flex-shrink: 0;
+}
+.mxPanel .mxTown {
+  border-bottom: 1px solid var(--border);
+}
+.mxPanel .mxTown select {
+  font-size: 14px;
+  color: var(--mx);
+  flex: 1;
+  font-weight: 700;
+}
+.mxPanel .mxTown small {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.mxPanel .mxActions {
+  border-top: 1px solid var(--border);
+  background: #172a38;
+}
+.mxPanel .mxActions select {
+  flex: 1;
+  padding-inline: 4px;
+  font-size: 12px;
+}
+.mxPanel .mxActions button {
+  padding-inline: 8px;
+}
+.mxPanel .mxScroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #52707e transparent;
+  padding: 10px 13px;
+  flex: 1;
+}
+.mxPanel .mxScroll:focus-visible {
+  outline: 1px solid var(--mx);
+  outline-offset: -2px;
+}
+.macroLens :is(.mxHead, .mxLine, .mxSteps) {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+}
+.macroLens .mxHead {
+  margin: 0 0 7px;
+}
+.mxHead b {
+  color: var(--mx);
+  font-size: 18px;
+}
+.mxLine {
+  margin: 4px 0;
+}
+.mxLine strong {
+  color: #eef5f5;
+}
+.mxLine span {
+  color: #d9e7e8;
+}
+.macroLens .mxSub {
+  border-top: 1px solid var(--border);
+  margin: 9px 0 2px;
+  padding-top: 7px;
+}
+.mxTopics button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 0 9px;
+  height: 43px;
+  margin: 5px 0;
+  gap: 7px;
+}
+.mxTopics span {
+  margin-left: auto;
+  font-weight: 400;
+  font-size: 13px;
+  color: #d7e5eb;
+}
+.mxTopics .lucide:last-child {
+  width: 13px;
+  color: var(--dim);
+}
+.mxBar {
+  height: 6px;
+  background: #44535a;
+  border-radius: 3px;
+  margin: 9px 0;
+}
+.mxBar i,
+.mxGraph i,
+.mxPair i {
+  display: block;
+  height: 100%;
+  background: var(--mx);
+  border-radius: inherit;
+}
+.mxSteps {
+  font-size: 12px;
+  color: #8ca4b0;
+  margin: 3px 0 11px;
+}
+.mxSteps .lit {
+  color: var(--mx);
+  font-weight: 700;
+}
+.mxGraph {
+  display: flex;
+  align-items: stretch;
+  height: 48px;
+  gap: 4px;
+  margin: 6px 0 0;
+}
+.mxGraph > div {
+  flex: 1;
+  max-width: 42px;
+  display: flex;
+  align-items: end;
+  border-radius: 3px 3px 0 0;
+  background: #334856;
+}
+.mxGraph i {
+  width: 100%;
+  min-height: 2px;
+}
+.mxGraph > div:last-child i {
+  background: #ffe5be;
+}
+.mxPower {
+  background: #203946;
+  padding: 5px 8px;
+  border-radius: 4px;
+}
+.mxWarning,
+.mxRelief {
+  padding: 4px 0;
+  line-height: 1.5;
+  font-size: 13px;
+  color: #ffc592;
+}
+.mxRelief {
+  color: #81e1cb;
+}
+.macroLens .mxScroll details {
+  margin: 7px 0 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.macroLens .mxScroll summary {
+  cursor: pointer;
+  display: list-item;
+  list-style: disclosure-closed inside;
+  padding: 3px 0;
+  line-height: 1.6;
+  height: auto;
+  color: var(--mx);
+  font-size: 13px;
+}
+.macroLens .mxScroll details[open] > summary {
+  list-style-type: disclosure-open;
+}
+.macroLens .mxScroll summary:hover {
+  text-decoration: underline;
+}
+.macroLens .mxScroll details::before,
+.macroLens .mxScroll summary::after {
+  display: none;
+}
+.mxGenerators .mxRank small {
+  text-align: right;
+  white-space: normal;
+  flex: 1;
+}
+.macroLens button.mxFreight {
+  display: block;
+  height: auto;
+  width: 100%;
+  padding: 3px 6px;
+}
+.mxFreight .mxBar {
+  margin: 5px 0;
+}
+.mxPair {
+  display: grid;
+  gap: 2px;
+}
+.mxPair i {
+  height: 4px;
+  border-radius: 2px;
+}
+.mxPair i:first-child {
+  background: #6b8697;
+}
+.mxScroll :is(.mxEntry, .mxLane, .mxRelation, .mxRank) {
+  border-color: transparent;
+  width: 100%;
+  background: transparent;
+  height: auto;
+  min-height: 30px;
+  padding: 3px;
+  border-radius: 4px;
+  text-align: left;
+  font-weight: 400;
+  justify-content: space-between;
+}
+.mxScroll .mxEntry {
+  border-top-color: #ffffff12;
+}
+.mxScroll .mxEntry span {
+  flex: 1;
+  padding-left: 8px;
+}
+.mxScroll :is(.mxLane, .mxRelation) {
+  display: block;
+  white-space: normal;
+  padding-bottom: 6px;
+}
+.mxScroll .mxRelation {
+  border-bottom-color: var(--border);
+}
+.mxScroll .mxFollow {
+  margin: 5px 0;
+  width: 100%;
+  color: var(--mx);
+}
+.mxTimeline {
+  margin-top: 13px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+.mxEvent {
+  border-left: 3px solid var(--mx);
+  padding: 5px 9px 8px;
+  background: #223745;
+  margin: 7px 0;
+  border-radius: 3px;
+}
+.mxEvent .mxLine strong {
+  color: var(--mx);
+}
+.mxEvent p {
+  font-weight: 600;
+  color: #f5f7f3;
+  margin: 4px 0 2px;
+}
+.macroLens :is(.mxKey, .mxScenes) {
+  left: 10px;
+  bottom: 10px;
+  border-radius: 8px;
+}
+.macroLens .mxKey {
+  padding: 5px 12px;
+  font-size: 12px;
+  color: #e2efed;
+  pointer-events: none;
+}
+.macroLens .mxScenes {
+  padding: 2px;
+  gap: 3px;
+}
+.mxScenes button:last-child {
+  color: var(--mint);
+}
+.mxScenes span {
+  padding: 0 3px;
+}
+.macroLens .mxLive {
+  max-width: min(450px, calc(100% - 22px));
+}
+.macroLens .mxLive button {
+  color: #edf7f5;
+  padding-inline: 7px;
+}
+.macroLens .mxLive span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.macroLens .mxLive :is(b, svg) {
+  flex: none;
+}
+.macroGallery h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.macroGallery h3 small {
+  color: #b4ccda;
+  font-size: 11px;
+  font-weight: 500;
+  margin-left: auto;
+  letter-spacing: 1px;
+}
+.macroGallery h3 svg {
+  color: #ffdb86;
+}
+@container (width < 740px) {
+  .macroLens .mxPanel {
+    inset: auto 7px 6px;
+    width: auto;
+    height: clamp(156px, 42%, 280px);
+  }
+  .mxPanel .mxActions,
+  .mxPanel .mxTown {
+    padding: 5px 9px;
+  }
+  .macroLens :is(button, select) {
+    height: 30px;
+  }
+  .mxPanel .mxScroll {
+    padding: 6px 10px;
+  }
+  .mxTopics {
+    display: grid;
+    gap: 5px;
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .mxTopics p {
+    grid-column: 1/-1;
+  }
+  .mxTopics button {
+    height: 34px;
+    padding: 3px;
+    margin: 0;
+  }
+  .macroLens:has(.mxPanel) :is(.mxKey, .mxScenes) {
+    bottom: calc(clamp(156px, 42%, 280px) + 10px);
+  }
+}
+@container (width < 650px) {
+  .macroLens .mxNav {
+    left: 5px;
+    top: 6px;
+    padding: 2px;
+  }
+  .macroLens .mxTools {
+    right: 5px;
+    top: 6px;
+    padding: 2px;
+    gap: 0;
+  }
+  .macroLens .mxNav .lucide,
+  .macroLens .mxTools span,
+  .macroLens .mxKey {
+    display: none;
+  }
+  .macroLens .mxNav button {
+    font-size: 13px;
+    padding-inline: clamp(4px, 1.6cqw, 9px);
+  }
+  .macroLens .mxTools button {
+    padding-inline: 5px;
+  }
+  .macroLens .mxScenes {
+    left: 7px;
+    padding: 0 3px;
+    font-size: 12px;
+  }
+  .macroLens .mxScenes button {
+    height: 27px;
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+  .mxTopics {
+    grid-template-columns: 1fr;
+  }
+  .mxTopics button {
+    padding-inline: 10px;
+  }
+  .macroLens .mxGraph {
+    height: 28px;
+  }
+  .mxSelected {
+    padding: 4px 6px;
+    margin-bottom: 5px;
+  }
+  .mxPanel .mxTown,
+  .mxPanel .mxActions {
+    padding-inline: 6px;
+  }
+  .mxPanel .mxScroll {
+    overscroll-behavior-y: contain;
+    touch-action: pan-y;
+  }
+  .mxPanel .mxScroll p {
+    font-size: 12px;
+  }
+  .mxPanel .mxTown select {
+    flex: 1 1 104px;
+  }
+  .mxPanel .mxTown small {
+    font-size: 11px;
+  }
+}
+@container (740px <= width < 930px) {
+  .mxPanel .mxTown,
+  .mxPanel .mxActions {
+    padding: 6px 8px;
+  }
+  .mxPanel .mxScroll {
+    padding: 6px 9px;
+  }
+  .macroLens .mxKey {
+    max-width: calc(100% - 330px);
+    padding-inline: 8px;
+  }
+  .macroLens .mxGraph {
+    height: 35px;
+  }
+}
+@container (width < 350px) {
+  .macroLens .mxNav button {
+    font-size: 12px;
+    padding-inline: 3px;
+  }
+  .macroLens .mxPanel :is(button, select) {
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+}
+main.stream:has(.isMacro) > [role='status'] {
+  top: 16%;
+  bottom: auto;
+  max-width: min(540px, 92vw);
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  main.stream:has(.isMacro) {
+    height: 100dvh;
+    min-height: 0;
+  }
+  main.stream:has(.isMacro) > header {
+    display: none;
+  }
+  main.stream.quiet.cinema:has(.isMacro) .workspace {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    padding: 5px;
+    gap: 0;
+  }
+  main.stream.quiet.cinema:has(.isMacro) :is(.left, .stage, .map.isMacro) {
+    min-height: 0;
+    gap: 5px;
+  }
+  main.stream:has(.isMacro) footer.panel {
+    padding: 4px;
+    gap: 4px;
+  }
+}

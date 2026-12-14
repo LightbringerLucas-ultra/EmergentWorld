@@ -1,5 +1,6 @@
 import type { World } from './core'
 import { encode, type RecordFile } from './core/rules'
+import { localSnapshot, type LocalSnapshot } from './core/civic'
 export function summaryExtra(w: World) {
   const o = w.orbit
   const voyagers = o.flights.reduce((s, r) => s + r.people.length, 0)
@@ -58,7 +59,7 @@ export async function save(world: World, link?: Save['link'], beforeRewind = fal
       const req = s.add(record)
       req.onsuccess = () => {
         try {
-          cache(s).put(world, req.result)
+          cache(s).put(localSnapshot(world, record.world.digest), req.result)
         } catch (e) {
           synchronousError = e
           s.transaction.abort()
@@ -75,7 +76,7 @@ export async function save(world: World, link?: Save['link'], beforeRewind = fal
     throw error
   }
 }
-export const snapshot = (id: number) => access<World | undefined>('readonly', (s) => cache(s).get(id))
+export const snapshot = (id: number) => access<LocalSnapshot | undefined>('readonly', (s) => cache(s).get(id))
 export const list = () => access<Save[]>('readonly', (s) => s.getAll())
 export const remove = (id: number) =>
   access('readwrite', (s) => {

@@ -1,4 +1,5 @@
 import type { World, Town, Emit, Action } from './types'
+import { observeCivic } from './civic'
 import { fund, paid, baggage } from './lifeEvents'
 import { initEco, goods } from './economy'
 import { initPeople, resettle, live } from './people'
@@ -9,6 +10,8 @@ import { households } from './migration'
 import { assembly } from './council'
 import { hash } from './random'
 import type { Person } from './people'
+import { starOrder, customsCleared } from './provision'
+import { needsStarOre } from './provisionOrders'
 import type { Resource } from './economy'
 
 export const portId = 16
@@ -189,6 +192,7 @@ function caucus(w: World, t: Town, emit: Emit) {
   const best = c.seats.indexOf(Math.max(...c.seats))
   c.policy = programs[best]
   c.delegate = c.votes.find((v) => v[1] === best)![0]
+  observeCivic(w, t, { kind: '机器议会', policy: c.policy, tally: c.seats.slice(), delegate: c.delegate })
   c.note =
     '居民施政 ' + (citizen || '未定') + '，机体选择' + c.policy + '。各案 ' + c.seats.join(' / ') + ' 票。'
   if (c.anchor < 0)
@@ -334,7 +338,8 @@ function launch(w: World, port: Town, emit: Emit) {
       ore >= 4 &&
       o.customs[port.id] < 8 &&
       port.eco.cash >= 4 &&
-      (base.eco.cash < 6 || o.sold <= o.imports || s.机件 < 2)
+      (base.eco.cash < 6 || o.sold <= o.imports || s.机件 < 2 ||
+        (w.macro?.provision && ore >= 8 && base.eco.stock.机件 >= 2 && needsStarOre(w,port)))
     ) {
       f.purpose = '出口'
       f.from = portId
@@ -376,6 +381,8 @@ function launch(w: World, port: Town, emit: Emit) {
     w.catalysts[port.id],
   ])
   o.flights.push(f)
+  if (w.macro?.provision) starOrder(w,f,f.id)
+  observeCivic(w, port, { kind:'启航', flight:f.id, mode:o.mode, purpose:f.purpose, passengers:f.people.length, due:f.due })
   if (w.living) {
     const flight = fund(port, '飞船', f.id)
     if (f.purpose === '移民') baggage(w, port, flight, f.bank, f.cash, true, '星际携款')
@@ -520,11 +527,17 @@ function dock(w: World, f: Flight, emit: Emit) {
     port,
     f.purpose === '移民' ? '星殖' : '星贸',
     text,
-    '航班 #' + f.id + ' 历时 ' + (w.tick - f.departed) + ' 季，落地余粮 ' + f.food + '。',
+    '航班 #' + f.id + ' 历时 ' + (w.tick - f.departed) + ' 季，落地余粮 ' + f.food + '。' +
+      (w.macro?.provision && f.cargo.矿石 ? '星矿先入关仓，最早下季转入公仓。' : ''),
     true,
     [f.id],
   )
+  if (w.macro?.provision) starOrder(w,f,id,true)
   if (t.polity.founder < 0) t.polity.founder = id
+  observeCivic(w, port, {
+    kind:'到港', flight:f.id, depart:f.departed, passengers:f.people.length, incoming:f.from===portId,
+    result:text, food:f.food,
+  })
   o.last = id
   line(w, text + '。')
 }
@@ -675,10 +688,11 @@ export function orbit(w: World, emit: Emit) {
     const a = o.seat[t.id]
     caucus(w, t, emit)
     if (!a.outage && o.port < 0) buildPort(w, t, emit)
-    if (o.customs[t.id]) {
+    if (o.customs[t.id] && !(w.macro?.provision && t.eco.receivingPaused)) {
       const amount = Math.min(o.customs[t.id], 120 - t.eco.stock.矿石)
       t.eco.stock.矿石 += amount
       o.customs[t.id] -= amount
+      if (w.macro?.provision) customsCleared(w,t,amount,emit)
     }
   }
   const port = w.towns[o.port]
@@ -718,6 +732,7 @@ export function orbit(w: World, emit: Emit) {
       if (arc) s.灵晶--
       else s.能量 -= charge
       o.charge += charge
+      if (charge) observeCivic(w,port,{kind:'充能',prior:o.charge-charge,amount:charge,arc})
       o.routeNote =
         '本季' +
         (arc ? '用一份灵晶' : o.mode === '灵航' ? '缺灵晶，改用电网' : '电网供能') +

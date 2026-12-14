@@ -47,8 +47,12 @@ export interface Town extends Base {
 export type Job = '采集' | '生产' | '研究' | '贸易' | '守护'
 export type Labor = Record<Job, number> // effective worker counts
 export type Power =
+  | '启用粮矿演变'
+  | '启用全境演变'
   | '启用进程'
   | '启用城防与师徒采运'
+  | '启用街巷生长'
+  | '启用四季与舟运生产'
   | '启用战役与工艺转型'
   | '启用排队与补运'
   | '启用个人交货与建村'
@@ -106,8 +110,12 @@ export type Action = {
   species?: '人类' | '森灵'
 }
 export type Setup = {
+  provision?: boolean
+  macro?: boolean
   individual?: boolean
   community?: boolean
+  seasons?: boolean
+  urban?: boolean
   transitions?: boolean
   traffic?: boolean
   personal?: boolean
@@ -136,6 +144,7 @@ export interface Log {
   parents: number[]
 }
 export interface World {
+  macro?: import('./macro').MacroState
   flow?: import('./flow').FlowState
   living?: true
   landUse?: import('./landUse').LandUse[]

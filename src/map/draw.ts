@@ -80,7 +80,7 @@ export function tree(c: C, x: number, y: number, k: number, rand: Rand) {
 }
 
 // A ridge and its secondary gullies divide each peak into lit and shaded faces.
-export function peak(c: C, x: number, y: number, snow: boolean, rand: Rand, small = false) {
+export function peak(c: C, x: number, y: number, snow: boolean, rand: Rand, small = false, frost = false) {
   const h = (small ? 14 : snow ? 47 : 28) * (0.8 + 0.65 * rand())
   c.save()
   c.translate(x, y)
@@ -88,10 +88,10 @@ export function peak(c: C, x: number, y: number, snow: boolean, rand: Rand, smal
   const { p, o } = pen(c)
   const a = -11 + rand() * 18
   o('#1e41444f', 10, -4, 39, 9)
-  const shade = snow ? '#344660' : '#494450',
-    mid = snow ? '#63768c' : '#836b62'
-  const warm = snow ? '#9298a2' : '#b79570',
-    light = snow ? '#c2c1af' : '#dfbb82'
+  const shade = snow || frost ? '#344660' : '#494450',
+    mid = snow || frost ? '#63768c' : '#836b62'
+  const warm = snow || frost ? '#9298a2' : '#b79570',
+    light = snow || frost ? '#c2c1af' : '#dfbb82'
   p(
     shade,
     -41,
@@ -131,7 +131,7 @@ export function peak(c: C, x: number, y: number, snow: boolean, rand: Rand, smal
   p(warm, a + 14, -38, a + 13, -32, 12, -25)
   p(mid, a + 4, -32, 8, -21, 7, -18, 18, -4, 5, -14)
   p(mid, 22, -21, 35, -8, 25, -13)
-  if (snow) {
+  if (snow || frost) {
     p(
       '#98bbd1',
       a,
@@ -161,6 +161,12 @@ export function peak(c: C, x: number, y: number, snow: boolean, rand: Rand, smal
     p('#fffced', a, -51, a - 1, -39, -9, -30, -7, -36, -20, -24, a - 15, -31)
     p('#fffdec', a + 14, -38, a + 15, -34, 12, -30)
     p('#e5edf0', -3, -23, -6, -17, -13, -11)
+    if (frost) {
+      p('#c4dfe8', a - 15, -28, -18, -20, -37, -5, -22, -22)
+      p('#f0fbf5', a - 15, -28, -18, -22, -35, -7, -25, -21)
+      p('#a2c1d4', 10, -25, 17, -22, 24, -12, 11, -20)
+      p('#dfeced', -8, -20, -18, -7, -7, -13, -9, -9, -3, -18)
+    }
   }
   c.restore()
 }

@@ -27,7 +27,7 @@ export function atmosphere(w: World) {
       n: next() * 30,
     }))
   const glints = points(1200, 48).filter(({ i, j }) => !dry(i, j) && !dry(i + 1, j))
-  const boats = points(300, 0)
+  const boats = (w.flow?.seasons ? [] : points(300, 0))
     .filter(({ i, j }) => safe(i, j) && i > 8 && i < W - 8 && Math.abs(j - H / 2) * T < 346)
     .filter(({ i, j }, k, a) => !a.slice(0, k).some((b) => Math.hypot(b.i - i, b.j - j) * T < 210))
     .slice(0, 4)

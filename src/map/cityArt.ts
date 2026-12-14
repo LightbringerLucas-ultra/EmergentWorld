@@ -1,4 +1,6 @@
 import type { Town } from '../core/types'
+import { districtObject, paveTown, streetBuilding, streetCart, streetFixtures } from './urbanArt'
+import { riverside } from './riverfront'
 import { brokenSite } from './fieldArt'
 import type { WarSite } from '../core/warSites'
 import { details, detailStrength } from './cityCostume'
@@ -291,7 +293,7 @@ export function pitchCamp(c: C, t: Town, g: Plan, stage: number) {
   c.restore()
 }
 
-export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false, camp = false, damage?: WarSite[]) {
+export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false, camp = false, damage?: WarSite[], exchange = false) {
   const { R, terrain, paths, lots, paved } = g
   const density = hi ? 100 : 28
   const side = Math.ceil(R * density)
@@ -318,7 +320,7 @@ export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false, camp = f
         kind = terrain(u, v)
       if (u * u + v * v > (R + 0.3) ** 2) continue
       if (water(kind)) {
-        if (!paved(u, v)) continue
+        if (g.district || !paved(u, v)) continue
         deck.push({ x: u, y: v })
       }
       c.fillStyle = pavement(water(kind) ? 1 : t.eco.nature.water < 28 ? 10 : kind)
@@ -344,6 +346,7 @@ export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false, camp = f
           }
         }
       }
+  if (g.district) riverside(c,g,pavement(1))
   // Feather the transition into the underlying terrain. No opaque square backdrop.
   c.globalCompositeOperation = 'destination-in'
   const mask = c.createRadialGradient(0, 0, 100 * (R - 1), 0, 0, 100 * R)
@@ -379,6 +382,10 @@ export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false, camp = f
       }
     }
   }
+  if (g.district) {
+    paveTown(c,t,g)
+    streetFixtures(c,t,g)
+  } else {
   c.lineCap = 'round'
   for (const rim of [4, 1, 0])
     for (const path of paths) {
@@ -407,10 +414,13 @@ export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false, camp = f
       r(['#ffe089', '#b5ce5b', '#ff9e8a'][i % 3], x - 2, y - 7, 3, 2)
     }
   }
+  }
   const order = lots
     .slice()
     .sort((a, b) => Number(b.kind === '道路') - Number(a.kind === '道路') || a.y - b.y)
   for (const s of order) {
+    if (g.district && (s.pending || s.use==='生产')) continue
+    if (exchange && s.site===3 && !s.kind && !s.field) continue
     if (camp && campLot(s)) continue
     if (t.housing && campLot(s)) {
       // Pioneer workshops and market stalls begin as outdoor activity areas.
@@ -428,7 +438,13 @@ export function townArt(t: Town, g: Plan, hi: boolean, unpaved = false, camp = f
     c.save()
     c.translate(Math.round(100 * s.x), Math.round(100 * s.y))
     const scar = s.parcel === undefined ? undefined : damage?.find(site => site.tile === s.parcel && site.kind === s.kind && site.damage > 0)
-    if (!scar?.ruined) lotArt(c, t, s, s.parcel === undefined || !g.homes.length ? q : rng(t.name + s.parcel))
+    if (!scar?.ruined) {
+      if (g.district) {
+        const rand = rng(t.name + '/' + (s.parcel ?? s.x+','+s.y))
+        if (s.kind) streetBuilding(c,s,t,rand)
+        else if (!districtObject(c,t,g,s,rand)) lotArt(c,t,s,rand)
+      } else lotArt(c, t, s, s.parcel === undefined || !g.homes.length ? q : rng(t.name + s.parcel))
+    }
     if (scar) brokenSite(c, !!scar.ruined, scar.kind === '道路', scar.damage / scar.max)
     c.restore()
   }
@@ -444,11 +460,14 @@ export function animateTown(
   time: number,
   season: number,
   phase?: number,
+  managed = false,
 ) {
   c.save()
   c.scale(0.01, 0.01)
+  c.save()
   const { x, y } = p.hubs[5],
     { r, p: poly } = pen(c, 100 * x, 100 * y)
+  if (p.district) { c.translate(x*100,y*100);c.scale(.49,.5);c.translate(-x*100,-y*100) }
   if (t.era === 0) {
     const a = Math.sin(time * 8) * 3
     poly('#ff692c', -13, 9, -5, -10, 0, 0, 3, -18 + a, 12, 9)
@@ -459,11 +478,12 @@ export function animateTown(
   r('#583c42', -20, -48, 3, 52)
   r('#ffcd79', -19, -51, 1, 50)
   flag(c, 100 * x - 19, 100 * y - 48, colors[t.pop ? t.polity.nation : t.id], time)
+  c.restore()
   for (const a of herd(t, time)) {
     const hub = p.hubs[a.site]
     animal(c, { ...a, x: 100 * hub.x + a.x + 150, y: 100 * hub.y + a.y - (a.site === 7 ? 39 : 68) }, false)
   }
-  t.eco.units
+  if (!managed) t.eco.units
     .slice(0, 4)
     .forEach((u, i) =>
       machine(
@@ -483,7 +503,18 @@ export function animateTown(
         else {
           c.save()
           c.translate(a.x * 100, a.y * 100)
+          if(p.district && s.type==='道路') c.scale(.67,.68)
           layCourses(c, s, builtFraction(street, s, phase), build, t.era, () => {
+            if(p.district) {
+              if(s.type==='道路') {
+                const {o}=pen(c)
+                o('#c7a061',0,0,18,14);o('#e5c480',0,-1,16,12)
+              } else {
+                const lot = p.lots.find(l=>l.parcel===s.tile)
+                if(lot) streetBuilding(c,{...lot,builtEra:t.era},t,rng(t.name+'/'+s.tile))
+              }
+              return
+            }
             lotArt(c, t, { ...a, site: 0, kind: s.type, hx: 0, hy: 0 }, rng(t.name + s.tile))
           })
           c.restore()
@@ -494,7 +525,8 @@ export function animateTown(
       barrier(c, a.x * 100, a.y * 100 + 4)
     }
     const order = street.orders.at(-1)
-    if (order?.escrow) {
+    if (p.district) streetCart(c,street,t.era,phase??24)
+    else if (order?.escrow) {
       const a = parcelPos(order.cell)
       cart(c, a.x * 100, a.y * 100 + 11, t.era)
     }
@@ -512,8 +544,9 @@ export function animateTown(
       )
     }
   }
-  // Low leaves, flowers and snowflakes use a stable phase when motion is reduced.
-  for (let i = 0; i < 48; i++) {
+  // In continuous climates the shared, world-space weather layer supplies
+  // leaves, flowers and snow right across the edge of town.
+  if (season >= 0) for (let i = 0; i < 48; i++) {
     const a = 2.4 * i,
       d = Math.sqrt((i + 1) / 48) * (p.R - 0.3) * 100
     const z = pen(

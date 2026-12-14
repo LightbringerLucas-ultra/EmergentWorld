@@ -1,4 +1,5 @@
 import { travelPhase, walkingCursor, envoyPosition } from './travelMotion'
+import { crossingAt } from '../core/waterTravel'
 import type { World } from '../core/types'
 import type { Person } from '../core/people'
 import type { Campaign } from '../core/campaign'
@@ -93,10 +94,11 @@ export function units(w: World): Unit[] {
     const t = w.towns[m.from],
       p = t.people.alive.find((v) => v.id === m.envoy)
     if (!p) continue
+    const crossing = crossingAt(w, m)
     rows.push({
       target: { kind: 'envoy', id: m.id, town: t.id },
       hue: '#83ecca',
-      title: t.name + '使团 · ' + m.phase,
+      title: t.name + '使团 · ' + (crossing ? crossing.kind + ' · ' + crossing.stage : m.phase),
       info: p.name + ' · ' + w.towns[m.to].name + ' · ' + m.goal,
       members: [p],
       phase: m.phase,

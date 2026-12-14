@@ -1,4 +1,5 @@
 import type { Ancestor, Person } from './people'
+import { crossingAt } from './waterTravel'
 import { aspirations } from './social'
 import type { Job, World } from './types'
 
@@ -114,6 +115,11 @@ export function watch(w: World, id: number, family = false): WatchState {
     if (!p) continue
     const where = r.returning ? '返程' : r.to < 0 ? '开拓' : w.towns[r.to].name
     const sea = w.map.tiles[r.route[r.cursor]] < 2
+    if (w.flow?.seasons) {
+      const crossing = crossingAt(w, r)
+      const mode = crossing ? crossing.kind + ' · ' + crossing.stage : r.mode
+      return state(p, '旅队', '旅队 #' + r.id + '（' + where + '，' + mode + '）')
+    }
     return state(p, '旅队', '旅队 #' + r.id + '（' + where + '，' + (sea ? '渡海' : '陆行') + '）')
   }
   for (const f of w.orbit.flights) {

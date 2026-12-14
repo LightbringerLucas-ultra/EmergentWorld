@@ -5,10 +5,13 @@ import type { XY } from './travel'
 import { cityPlan, cityRadius, cityZoom, squared, parcelPos, type Plan } from './cityPlan'
 import { crowd, type Crowd, type Body } from './cityPeople'
 import { actor, animateTown, townArt, dots, campStage, pitchCamp } from './cityArt'
+import { showFreight } from './urbanArt'
 import { homesteads } from './homesteads'
+import { campOffset, drawCampTrail } from './muster'
 import { drawAlleys } from './alley'
 import { nextStop } from './nextStop'
 import { units } from './processData'
+import { cover, releaseSeason, seasonArt, type SeasonArt, type SeasonFrame } from './seasonArt'
 
 export { cityRadius, cityZoom }
 type Match = { town: number; focus: NonNullable<Focus>; parcel?: number }
@@ -19,8 +22,10 @@ type CityState = {
   paint: string
   warStamp?: string
   art?: HTMLCanvasElement
+  leaves?: SeasonArt
   camp?: boolean
   unpaved?: boolean
+  exchange?: boolean
   high: boolean
   points?: HTMLCanvasElement
   level: number
@@ -34,7 +39,7 @@ type Target = NonNullable<Focus>
 function locate({ people, plan }: CityState, focus: Target) {
   return 'person' in focus ? people.members.get(focus.person) : focus.court === undefined ? plan.hubs[focus.site] : plan.homes[focus.court]
 }
-const unit = (d: number) => Math.min(0.018, d * 0.055)
+const unit = (d: number, urban=false) => urban ? Math.min(.013,d*.115) : Math.min(0.018, d * 0.055)
 function ring(c: C, a: XY, rad: number, px: number, driver: boolean) {
   const width = Math.min(4, Math.max(1.5, px * 0.012)) / px
   c.beginPath()
@@ -49,7 +54,7 @@ function ring(c: C, a: XY, rad: number, px: number, driver: boolean) {
 function pick(v: Visible, p: XY, lotsOnly = false): Match | undefined {
   const { plan, people } = v.city,
     town = v.t.id
-  const limit = Math.max(unit(plan.d) * 10, 6 / v.px)
+  const limit = Math.max(unit(plan.d,!!plan.district) * 10, 6 / v.px)
   let index: Body | undefined,
     nearest = limit ** 2
   // Full distance testing on distant views is unnecessary. At walking scale a
@@ -71,8 +76,13 @@ function pick(v: Visible, p: XY, lotsOnly = false): Match | undefined {
     }
   if (index) return { town, focus: { person: index.person.id } }
   for (const r of plan.lots) {
+    if (r.use === '生产') continue
     if (Math.abs(r.x - p.x) > r.hx || Math.abs(r.y - p.y) > r.hy) continue
     if (v.city.driver !== undefined && r.kind === '道路') return
+    if (r.use==='院落' && !v.t.housing) {
+      const court=plan.homes.findIndex(a=>a.x===r.x && a.y===r.y)
+      return {town,focus:{site:6,court}}
+    }
     if (v.t.housing && r.site === 6 && !r.kind) {
       const court = plan.homes.findIndex((a) => a.x === r.x && a.y === r.y)
       if (!v.t.housing.lots.some((l) => l.plot === court)) continue
@@ -91,6 +101,7 @@ export function cityScene() {
   let visible: Visible[] = []
   let away = new Set<number>()
   function clear() {
+    for (const s of cities.values()) releaseSeason(s.leaves)
     cities.clear()
     visible = []
     world = undefined
@@ -131,6 +142,11 @@ export function cityScene() {
       t.pop > 2900,
       t.pop > 5000,
       b?.block,
+      b?.urban?.trunk.join('.'),
+      b?.urban?.rebuilt.length,
+      b?.urban?.rooms.length,
+      b?.urban && t.eco.lines?.map(l=>l.kind+':'+l.worklot?.x+','+l.worklot?.y).join('/'),
+      b?.urban && t.housing?.lots.length,
       b?.sites.map((s) => s.tile + s.type).join(':'),
       b?.project?.sites.map((s) => s.tile + s.type).join(':'),
       w.progressive,
@@ -152,6 +168,7 @@ export function cityScene() {
       s = { layout, paint, plan, people, level: 0, high: false, driver: s?.driver, rev: revision, roster: t.people.alive, absent: away }
       cities.set(t.id, s)
     } else {
+      if (b?.urban && s.plan.district) s.plan.district.rooms=b.urban.rooms
       if (s.paint !== paint) {
         s.art = undefined
         s.paint = paint
@@ -181,6 +198,8 @@ export function cityScene() {
     hidden?: Set<number>,
     unpaved = false,
     phase = w.flow?.phase ?? 0,
+    season?: SeasonFrame,
+    route = false,
   ) {
     sync(w)
     visible = []
@@ -188,7 +207,9 @@ export function cityScene() {
     for (const t of w.towns) {
       const origin = point(t.x, t.y),
         R = cityRadius(t),
-        extent = (R + 0.1) * px,
+        staging = !!(w.macro && t.pop && !unpaved && px >= 18 &&
+          (w.macro.camps[t.id]?.level || w.trips.some(r => r.from === t.id && r.musterThrough))),
+        extent = (staging ? Math.max(R + 0.1, 7.6) : R + 0.1) * px,
         controlled = t.id === selectedTown ? driver : undefined
       if (
         origin.x + extent < 0 ||
@@ -199,7 +220,11 @@ export function cityScene() {
         const previous = cities.get(t.id)
         if (previous) {
           previous.driver = undefined
-          if (previous.high) previous.art = undefined
+          if (previous.high) {
+            previous.art = undefined
+            releaseSeason(previous.leaves)
+            previous.leaves = undefined
+          }
         }
         continue
       }
@@ -216,12 +241,18 @@ export function cityScene() {
       const camp = stage < 1
       const damaged = w.industry?.cities[t.id]?.warSites
       const warStamp = damaged?.map(s => s.tile + '/' + s.damage + '/' + !!s.ruined).join(',')
-      if (!city.art || city.high !== high || city.unpaved !== unpaved || city.camp !== camp || city.warStamp !== warStamp) {
+      const ledger=w.macro
+      const exchange=!!(ledger && t.pop && !unpaved && px>=18 &&
+        (ledger.hub===t.id || ledger.markets[t.id]?.down || ledger.receipts.some(r=>r.to===t.id||r.from===t.id)))
+      if (!city.art || city.high !== high || city.unpaved !== unpaved || city.camp !== camp || city.exchange!==exchange || city.warStamp !== warStamp) {
+        city.exchange=exchange
         city.warStamp = warStamp
         city.camp = camp
         city.unpaved = unpaved
         city.high = high
-        city.art = townArt(t, plan, high, unpaved, camp, damaged)
+        city.art = townArt(t, plan, high, unpaved, camp, damaged, exchange)
+        releaseSeason(city.leaves)
+        city.leaves = undefined
       }
       c.save()
       c.translate(origin.x, origin.y)
@@ -230,8 +261,15 @@ export function cityScene() {
       c.save()
       c.globalAlpha *= Math.min(1, stage * 2.8)
       c.drawImage(city.art, -R, -R, 2 * R, 2 * R)
+      if (season) {
+        city.leaves ??= seasonArt(city.art)
+        const site = season.at(t.x, t.y, t)
+        cover(c, city.leaves, site, -R, -R, 2 * R, 2 * R)
+      }
       c.imageSmoothingEnabled = false
+      if (staging) drawCampTrail(c, plan, campOffset(w, t))
       if (camp) pitchCamp(c, t, plan, stage)
+      if (route && t.id===selectedTown && plan.district) showFreight(c,w.industry.cities[t.id])
       if (t.housing) homesteads(c, t, plan)
       if (!far && t.streetExits) drawAlleys(c, plan, t)
       if (!far)
@@ -241,8 +279,9 @@ export function cityScene() {
           plan,
           w.industry?.cities[t.id],
           time,
-          w.tick % 4,
+          season ? -1 : w.tick % 4,
           w.flow?.individual ? phase : undefined,
+          !!w.macro,
         )
       c.restore()
       if (own) {
@@ -260,7 +299,7 @@ export function cityScene() {
           r = (width - origin.x) / px + 0.23
         const top = -origin.y / px - 0.23,
           b = (height - origin.y) / px + 0.23
-        const k = unit(plan.d)
+        const k = unit(plan.d,!!plan.district)
         city.level = 0
         for (const p of people.members.values()) {
           if (hidden?.has(p.person.id) || (w.flow?.individual && p.person.id !== driver)) continue
@@ -279,10 +318,10 @@ export function cityScene() {
         if (focus && (!w.flow?.individual || !('person' in focus))) {
           const a = parcel !== undefined ? parcelPos(parcel) : locate(city, focus)
           if (a)
-            ring(c, a, parcel !== undefined ? 0.29 : 'site' in focus ? 0.53 : unit(plan.d) * 10, px, false)
+            ring(c, a, parcel !== undefined ? 0.29 : 'site' in focus ? 0.53 : unit(plan.d,!!plan.district) * 10, px, false)
         }
         const b = driver === undefined ? undefined : people.members.get(driver)
-        if (b) ring(c, b, unit(plan.d) * 10, px, true)
+        if (b) ring(c, b, unit(plan.d,!!plan.district) * 10, px, true)
       }
       c.restore()
       if (
@@ -300,7 +339,7 @@ export function cityScene() {
             c,
             project(resident),
             project(plan.hubs[resident.site]),
-            Math.max(7, unit(plan.d) * 10 * px),
+            Math.max(7, unit(plan.d,!!plan.district) * 10 * px),
             width,
             height,
           )

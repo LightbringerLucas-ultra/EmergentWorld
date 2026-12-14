@@ -5,9 +5,13 @@ import { conditions } from './map/environment'
 import { eras, type Town, type World, type Action, type Job } from './core/types'
 import { previewCareer } from './client'
 import { choices, jobs, type Career, type Person } from './core/people'
+import { mealOf, received } from './core/civic'
 import { places } from './map/grounds'
 import { avatar } from './map/resident'
 import { homeNumber } from './map/citizenMotion'
+import { StreetAtlas } from './StreetAtlas'
+import { dwelling } from './core/address'
+import { streetName, front } from './core/streetPlan'
 import { houseCost, type HomeWorker } from './core/housing'
 import { units } from './map/processData'
 import type { mount, StreetState } from './map'
@@ -114,6 +118,8 @@ export function Village({
     return waitingFor ? '等待' + waitingFor : '现场备工'
   }
   const chosenId = focus && 'person' in focus ? focus.person : undefined
+  const ration=chosenId===undefined?undefined:mealOf(w,t.id)
+  const fed=chosenId!==undefined&&ration?received(ration,chosenId):undefined
   const chosen =
     chosenId === undefined
       ? undefined
@@ -136,6 +142,26 @@ export function Village({
   }, [local.companions, w.tick])
   const state = places(t)
   const city = w.industry.cities[t.id]
+  const pier = city.urban && map.landing(t.id)
+  const boats = pier ? (w.landUse??[]).filter(a=>a.town===t.id && a.dock===pier.dock && a.tick===w.tick) : []
+  if (city.urban) {
+    state[3][0]='集市'
+    state[9]=['公仓装卸场','本季搬运 '+(city.urban.flow?.loads??0)+' 趟 · 工料 '+city.supplies+' 份',
+      t.eco.receivingPaused ? '仓门暂停收货' : '货车到仓后验收，居民依次卸货。']
+    if (pier || site===15) state[15]=pier ? [
+      pier.fishing ? '渔船码头' : w.map.tiles[pier.water]===8 ? '河岸码头' : '海岸码头',
+      '岸边 ('+(t.x+pier.x)+'，'+(t.y+pier.y)+') · 公仓工料 '+city.supplies+' 份',
+      boats.length ? boats.map(a=>a.kind+' '+a.amount+a.unit).join('、') : '本季暂无船只在这里装卸。',
+    ] : ['旧码头','岸线发生变化','请重新查看主街。']
+  }
+  const room = dwelling(city.urban?.rooms,chosenId??-1)
+  const unit = city.urban?.rooms.find(r=>r.tile===parcel)
+  const lot = city.sites.find(s=>s.tile===parcel)
+  const rebuild = city.urban?.rebuilt.filter(a=>a.tile===parcel).at(-1)
+  const residents = (ids:number[]) => <div className="streethomes">
+    {ids.map(id=>alive.find(p=>p.id===id)).map(p=>p &&
+      <button key={p.id} title={'跟随 '+p.name+' #'+p.id} onClick={()=>map.locate(p.id)}>{p.name}</button>)}
+  </div>
   const progress = city.project
   const future = progress?.sites.find((p) => p.tile === parcel)
   const env = conditions(t)
@@ -229,19 +255,20 @@ export function Village({
           </>
         )}
       </div>
+      {city.urban && <StreetAtlas key={t.id+'-'+(local.atlas??'')} city={city} town={t} local={local} map={map} dock={!!pier} ledger={industry}/>}
       {eco && !w.flow?.individual && (
         <button className="vweather" onClick={eco} title="查看生态详情" style={{ color: env.color }}>
           <Leaf />
           {t.site} · {env.label}
         </button>
       )}
-      {!w.flow?.individual && (
+      {!city.urban && !w.flow?.individual && (
         <button className="vstreet" onClick={() => streetMode(true)} title="查看实际建设与货车位置">
           主街实景
         </button>
       )}
       {(chosen || site >= 0 || parcel !== undefined) && (
-        <div className={'vpanel' + (local.moving ? ' following' + (!more ? ' short' : '') : '')}>
+        <div className={'vpanel' + (city.urban ? ' urbanInfo' : '') + (local.moving ? ' following' + (!more ? ' short' : '') : '')}>
           <button className="vclose" title="收起" onClick={() => select(null)}>
             <X />
           </button>
@@ -270,7 +297,7 @@ export function Village({
                     </select>
                   )}
                   <div className="followRow">
-                    <span>跟随中 · {remote ? '在外' : '家在 ' + (homeNumber(chosen) + 1) + ' 号院'}</span>
+                    <span>跟随中 · {remote ? '在外' : room ? '家在街宅 #'+room.tile : '家在 ' + (homeNumber(chosen) + 1) + ' 号院'}</span>
                     <button aria-expanded={more} onClick={() => details((v) => !v)}>
                       {more ? '简略' : '详情'}
                     </button>
@@ -292,6 +319,11 @@ export function Village({
                     </small>
                   )}
                   <small>最近经历 · {entry(chosen.memories.at(-1))}</small>
+                  {fed!==undefined && <small style={{color:fed?'#afecd1':'#ffc091'}}>
+                    第 {w.tick} 季 · {ration!.phase} 刻{fed?'领到口粮':'未领到口粮'}
+                  </small>}
+                  {!remote && room &&
+                    <button onClick={()=>map.enter(t.id,{site:6},room.tile)}>查看街宅 #{room.tile}</button>}
                   {!remote && t.housing && (
                     <button onClick={() => select({ site: 6, court: homeNumber(chosen) })}>
                       查看 {homeNumber(chosen) + 1} 号院
@@ -378,22 +410,35 @@ export function Village({
           {parcel !== undefined && (
             <>
               <b>
-                {future ? '在建' + future.type : (city.sites.find((p) => p.tile === parcel)?.type ?? '主街')}{' '}
+                {future ? (progress?.title==='翻修'?'翻修':'在建') + future.type : lot?.type==='道路' && city.urban ? streetName(city,parcel) : lot?.type ?? '主街'}{' '}
                 · #{parcel}
               </b>
               <span>地价 {city.value[parcel]} 铜</span>
+              {city.urban && lot && <small>
+                第 {lot.tick} 季建成{rebuild && ' · 第 '+rebuild.tick+' 季翻修'}
+                {lot.type!=='道路' && front(city,parcel)!==undefined && ' · 门前 #'+front(city,parcel)}
+                {lot.type==='道路' && city.block===parcel && ' · 已封路'}
+              </small>}
+              {unit && <><small>街宅住户 · {unit.occupants.filter(id=>alive.some(p=>p.id===id)).length} 人</small>
+                {residents(unit.occupants)}</>}
+              {lot?.type==='道路' && city.urban?.flow && <small>本季出门 {city.urban.flow.people} 人 · 搬运 {city.urban.flow.loads} 趟</small>}
               {future && progress && (
                 <small>
                   {progress.pause ? '停工 · ' + progress.pause : progress.stage} · 本格 {future.work}/
                   {future.need} 工 · 工程 {progress.done}/{progress.total} 工
                 </small>
               )}
+              {city.urban && driverId===undefined && <button onClick={()=>map.streets(t.id,'街景')}>返回主街</button>}
               <button onClick={industry}>街区账本</button>
             </>
           )}
           {site >= 0 && parcel === undefined && (
             <>
-              {site === 6 && t.housing ? (
+              {site === 6 && city.urban && court!==undefined && !t.housing ? <>
+                <b>{court+1} 号院</b>
+                <small>现居此院 · 点姓名跟随</small>
+                {residents(alive.filter(p=>homeNumber(p)===court && !dwelling(city.urban?.rooms,p.id)).map(p=>p.id))}
+              </> : site === 6 && t.housing ? (
                 house ? (
                   <>
                     <b>{house.plot + 1} 号院 · {houseStatus()}</b>
@@ -408,7 +453,7 @@ export function Village({
                       if (!p) return null
                       return <button key={p.id} onClick={() => map.locate(p.id)}>跟随 {p.name} · {workerStatus(a)}</button>
                     })}
-                    <small>住户 · {alive.filter((p) => homeNumber(p) === house.plot).map((p) => p.name).join('、') || '空置'}</small>
+                    <small>住户 · {alive.filter((p) => homeNumber(p) === house.plot && !dwelling(city.urban?.rooms,p.id)).map((p) => p.name).join('、') || '空置'}</small>
                   </>
                 ) : (
                   <>
@@ -425,6 +470,8 @@ export function Village({
                   <div>{state[site][2]}</div>
                 </>
               )}
+              {site===15 && !!boats.length && residents(boats.flatMap(a=>a.crew?.map(p=>p.person)??[]))}
+              {city.urban && driverId===undefined && <button onClick={()=>map.streets(t.id,'街景')}>返回主街</button>}
               {eco && (site === 0 || site === 7 || site >= 9) && (
                 <button onClick={eco}>
                   <Leaf />
@@ -451,7 +498,7 @@ export function Village({
           )}
         </div>
       )}
-      <div className="vstrip vbottom" hidden={!!local.moving}>
+      <div className="vstrip vbottom" hidden={!!local.moving || !!local.atlas}>
         {driver ? (
           <>
             <button onClick={() => select({ person: driver.id })}>

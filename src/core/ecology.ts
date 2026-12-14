@@ -1,3 +1,4 @@
+import { phenology } from './phenology'
 import type { World, Town, Emit, Labor } from './types'
 import { local } from './wild'
 
@@ -250,6 +251,7 @@ export function grow(w: World, t: Town, labor: Labor) {
   n.wolves -= f.lostWolves = Math.max(0, n.wolves - n.wolfMax)
   const climate = w.setup.climate === '严酷' ? 2 : 0
   const sky = t.weather
+  const flora = w.flow?.seasons ? phenology(w.map, t.x, t.y, w.tick + 0.5, w.setup.climate, sky) : undefined
   f.rain =
     (sky === '干旱'
       ? 0
@@ -258,6 +260,7 @@ export function grow(w: World, t: Town, labor: Labor) {
         : sky === '严寒'
           ? 4
           : [20, 24, 17, 11][season] + (sky === '风调雨顺' ? 4 : 0)) + (n.wet ? 12 : 0)
+  if (flora) f.rain = Math.max(0, Math.round(f.rain * (1 - flora.snow * 0.35) + flora.melt * 4))
   if (n.wet) n.wet--
   const region = local(w, t)
   if (region?.land) {
@@ -275,11 +278,11 @@ export function grow(w: World, t: Town, labor: Labor) {
   const cover = e.trees / e.forestMax
   f.treeGrowth = Math.min(
     e.forestMax - e.trees,
-    Math.ceil(e.forestMax * (0.014 + 0.035 * cover) * vigor * [1.2, 1.45, 0.88, 0.42][season]),
+    Math.ceil(e.forestMax * (0.014 + 0.035 * cover) * vigor * (flora ? 0.68 + 0.5 * flora.growth : 1) * [1.2, 1.45, 0.88, 0.42][season]),
   )
   f.grassGrowth = Math.min(
     n.grassMax - n.grass,
-    Math.ceil(e.herdMax * (0.6 + (0.46 * n.grass) / n.grassMax) * vigor * [1.35, 1.66, 1.06, 0.4][season]),
+    Math.ceil(e.herdMax * (0.6 + (0.46 * n.grass) / n.grassMax) * vigor * (flora ? 0.68 + 0.5 * flora.growth : 1) * [1.35, 1.66, 1.06, 0.4][season]),
   )
   e.trees += f.treeGrowth
   n.grass += f.grassGrowth

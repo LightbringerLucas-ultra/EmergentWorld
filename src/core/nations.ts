@@ -1,4 +1,6 @@
 import { activeCountry } from './social'
+import { localAid } from './provision'
+import { observeCivic } from './civic'
 import { plan, ongoing, conclude } from './plans'
 import { allied } from './campaign'
 import { independenceAt, minimumTenure, unionName } from './names'
@@ -149,7 +151,7 @@ export function succession(w: World, emit: Emit) {
 }
 
 // Keep two full seasons in donor stores. The poorest reserve ratio is served first.
-function relief(group: Town[], emit: Emit) {
+function relief(w: World, group: Town[], emit: Emit) {
   for (const t of group) t.polity.aid = 0
   const short = group.filter((t) => t.food < t.pop).sort((a, b) => a.food * b.pop - b.food * a.pop)
   for (const buyer of short) {
@@ -161,10 +163,11 @@ function relief(group: Town[], emit: Emit) {
       if (!n) break
       buyer.food += n
       seller.food -= n
+      observeCivic(w, buyer, { kind: '粮援', from: seller.id, amount: n, left:seller.food, stock:buyer.food })
       buyer.polity.aid += n
       seller.polity.aid -= n
       buyer.polity.aidTrust = Math.min(36, buyer.polity.aidTrust + Math.ceil((n * 36) / buyer.pop))
-      emit(
+      const id = emit(
         buyer,
         '粮援',
         seller.name + '援助' + buyer.name + ' ' + n + ' 份粮食',
@@ -178,6 +181,7 @@ function relief(group: Town[], emit: Emit) {
         false,
         [buyer.polity.union, buyer.polity.crisis],
       )
+      if (w.macro?.provision) localAid(w,buyer,id,n,seller.id)
     }
   }
 }
@@ -431,7 +435,7 @@ export function nations(w: World, emit: Emit) {
     const group = members(w, seat.id)
     seat.polity.loyaltyNote = group.length === 1 ? '独立城邦，自主外交。' : '首都负责国内粮援与边境协防。'
     for (const t of group) t.polity.aidTrust = Math.max(0, t.polity.aidTrust - 4)
-    relief(group, emit)
+    relief(w, group, emit)
     for (const t of group) loyalty(w, t, seat, group.length)
     if (group.length > 1) secede(w, seat, group, emit)
   }

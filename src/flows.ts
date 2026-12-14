@@ -96,7 +96,7 @@ export function flows(w: World): Flow[] {
     })
   }
   for (const r of w.trips) {
-    const stage = r.returning ? '返程' : r.survey !== undefined ? '落脚' : r.cursor ? '在途' : '启程'
+    const stage = r.returning ? '返程' : r.musterThrough ? '集结' : r.survey !== undefined ? '落脚' : r.cursor ? '在途' : '启程'
     rows.push({
       kind: '迁徙',
       key: 'm' + r.id,
@@ -107,7 +107,8 @@ export function flows(w: World): Flow[] {
       start: r.departed,
       done: false,
       stage,
-      stages: r.returning ? ['启程', '在途', '返程', '返抵'] : ['启程', '在途', '落脚', '定居'],
+      stages: r.returning ? ['启程', '在途', '返程', '返抵'] :
+        [...(r.musterThrough ? ['集结'] : []), '启程', '在途', '落脚', '定居'],
       notes: r.notes ?? [
         { tick: r.departed, text: r.reason },
         { tick: w.tick, text: r.note },

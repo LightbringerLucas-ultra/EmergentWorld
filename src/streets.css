@@ -1,0 +1,187 @@
+.village .streetEntry, .streetAtlas {
+  position:absolute;
+  left:8px;
+  top:57px;
+  pointer-events:auto;
+  background:#122535f5;
+  border:1px solid #537280;
+  box-shadow:0 3px 12px #0c1f3250;
+  color:#fff3d6;
+  border-radius:8px;
+  font-variant-numeric:tabular-nums;
+}
+.village .streetEntry {
+  padding:0 10px;
+  gap:7px;
+  height:33px;
+}
+.village .streetEntry svg,.streetEntry span {color:#8be3c6}
+.village .streetEntry:hover {background:#254c54}
+.streetAtlas {
+  width:228px;
+  padding:10px 12px 12px;
+  line-height:1.55;
+  max-height:calc(100% - 122px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  letter-spacing:.01em;
+  user-select:text;
+}
+.streetAtlas>div+div {margin-top:10px}
+.streetLine,.streetFacts,.streetActions,.streetPlaces {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:5px;
+}
+.streetLine>b {font-size:15px}
+.village .streetAtlas .atlasClose {min-width:24px;height:24px;padding:2px;border:none;background:none}
+.streetFacts {font-size:12px;color:#c6d6d9}
+.streetFacts b {font-size:16px;color:#f9e6ba;padding:0 2px;font-weight:bold}
+.streetDetail,.streetLoad {border-top:1px solid #a2bcbf40;padding-top:9px}
+.streetDetail>span {float:right;color:#e1d6b8}
+.streetDetail progress {display:block;height:7px;width:100%;margin:4px 0 0;accent-color:#75d9c4}
+.streetLoad {color:#e0ebe7;font-size:13px}
+.streetLoad strong,.streetMeter i {color:#78e3bc}
+.streetLoad .streetLine strong {font-size:14px;line-height:1.5}
+.streetAtlas .streetFacts b {padding:0 4px}
+.streetAtlas .streetDetail {font-size:13px}
+.streetMeter {border-radius:3px;overflow:hidden;margin:5px 0 4px;height:5px;background:#334756}
+.streetMeter i {display:block;height:100%;background:currentColor}
+.streetLoad .red {color:#ff9c76}
+.streetLoad .amber {color:#ffce75}
+.streetSub {color:#b9cace;font-size:12px}
+.streetLoad summary {color:#98ebd2;font-size:13px;margin-top:5px;cursor:pointer}
+.streetTruck {display:flex;gap:5px;align-items:center;margin-top:6px;color:#f6d593}
+.streetRoute {background:#0e1e2b;border-radius:5px;padding:6px 9px;color:#c0d7db;font-size:12px;overflow-wrap:anywhere}
+.streetRoute b {color:#89efd3}
+.streetPlaces {display:grid;grid-template-columns:repeat(2,1fr)}
+.streetActions button {flex:1}
+.village .streetPlaces button,.village .streetActions button {font-size:12px;padding:0 5px;min-width:0}
+.streetActions button[aria-pressed=true] {color:#10292c;background:#89ead1}
+.streethomes {display:flex;gap:4px;flex-wrap:wrap}
+.village .streethomes button {font-size:12px;padding:0 4px}
+@container (max-width: 720px) {
+  .village .streetEntry,.streetAtlas {top:54px}
+  .streetAtlas {width:204px;padding:8px}
+}
+@container (max-width: 570px) {
+  .map .aerial .urbanInfo:not(.following) {top:98px;max-height:calc(100% - 193px)}
+}
+@container (max-width: 560px) {
+  .streetAtlas {
+    top:auto;bottom:52px;left:7px;right:7px;width:auto;max-height:min(49%,255px);
+    display:grid;grid-template-columns:1fr 1fr;gap:6px 9px;line-height:1.4;
+  }
+  .streetAtlas>div {grid-column:1/-1}
+  .streetAtlas>div+div {margin:0}
+  .streetAtlas>.streetLine>b {font-size:14px}
+  .streetAtlas>.streetFacts {position:absolute;top:10px;right:40px;gap:9px}
+  .streetAtlas .streetFacts b {font-size:13px;padding:0 2px}
+  .streetAtlas>.streetDetail {grid-column:1}
+  .streetAtlas>.streetLoad,.streetAtlas>.streetDetail+.streetSub {grid-column:2}
+  .streetAtlas>.streetDetail,.streetAtlas>.streetLoad {
+    border-top:1px solid #a2bcbf40;padding-top:5px;font-size:12px;
+  }
+  .streetAtlas .streetMeter {margin:5px 0}
+  .streetAtlas .streetLoad .streetSub {display:none}
+  .streetAtlas .streetTruck {font-size:12px;gap:3px}
+  .streetAtlas .streetRoute {display:flex;align-items:center;gap:2px 5px;justify-content:space-between;padding:4px 6px;flex-wrap:wrap}
+  .streetRoute .routeSteps {order:3;flex:1 0 100%;font-size:11px}
+  .streetRoute .routeLeft {display:block}
+  .streetPlaces {display:grid;grid-template-columns:repeat(auto-fit,minmax(46px,1fr));gap:4px}
+  .village .streetPlaces button {padding:0 2px;gap:3px}
+  .streetPlaces:has(button:nth-child(6)) svg {display:none}
+  .streetAtlas .streetTruck {white-space:nowrap}
+  .streetFacts {white-space:nowrap}
+}
+@container (max-width: 344px) {
+  .streetAtlas {padding:6px;gap:4px 6px}
+  .streetAtlas>.streetFacts {gap:6px;right:34px;top:9px}
+  .streetAtlas>.streetLine>b {font-size:13px}
+  .streetAtlas>.streetDetail,.streetAtlas>.streetLoad {padding-top:3px}
+  .streetAtlas .streetTruck {margin-top:2px;font-size:11px}
+  .streetAtlas .streetPlaces {grid-template-columns:repeat(auto-fit,minmax(38px,1fr))}
+  .streetAtlas .streetTruck svg,.streetAtlas .streetPlaces button svg {display:none}
+}
+@container (min-width: 721px) {
+  .streetPlaces:has(button:nth-child(3)) {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .village .streetPlaces button {gap:4px}
+}
+@media (max-height:820px) {
+  @container (min-width:561px) {
+    .streetAtlas {padding:7px 10px 9px;line-height:1.35;max-height:calc(100% - 112px)}
+    .streetAtlas>div+div {margin-top:6px}
+    .streetAtlas>.streetLoad,.streetAtlas>.streetDetail {padding-top:5px}
+    .streetAtlas .streetRoute {padding:4px 6px}
+    .streetAtlas .streetFacts b {font-size:14px}
+    .streetAtlas .streetTruck {margin-top:4px}
+    .streetAtlas .streetMeter {margin:3px 0}
+  }
+}
+.village .streetActions button {white-space:nowrap;overflow:visible}
+.village .streetActions .deeds {flex:.58;padding:0 2px}
+.village .streetActions button svg {flex-shrink:0}
+.village .streetActions:has(.deeds) button[aria-pressed] {gap:3px}
+@container (min-width:561px) and (max-width:720px) {
+  .village .streetActions:has(.deeds) svg {display:none}
+}
+.deedPanel {
+  position:absolute;pointer-events:auto;top:50%;left:50%;transform:translate(-50%,-50%);
+  width:min(742px,calc(100% - 24px));max-height:calc(100% - 122px);overflow:auto;
+  border-radius:12px;border:1px solid #617f86;background:#0f222efc;color:#e3efe9;
+  box-shadow:0 16px 45px #04142060;overscroll-behavior:contain;line-height:1.5;
+  font-size:13px;letter-spacing:.01em;font-variant-numeric:tabular-nums;
+}
+.deedHead,.deedSeek,.deedBody {display:flex;gap:12px;align-items:center}
+.deedHead,.deedSeek {padding:10px 15px;justify-content:space-between}
+.deedHead {font-size:16px;color:#ffefd4;border-bottom:1px solid #53728080}
+.deedSeek {border-top:1px solid #53728080;background:#112936}
+.village .deedSeek button,.village .deedHead button {padding:0;width:30px;height:30px;min-width:30px}
+.village .deedHead button {background:none;border:none}
+.deedSeek span {flex-shrink:0;white-space:nowrap;color:#e5d9b9}
+.village .deedSeek input {flex:1;min-width:0;margin:0;cursor:pointer;accent-color:#74dabe}
+.deedBody {padding:16px;gap:18px}
+.village .deedBody canvas {width:63%;height:auto;aspect-ratio:23/18;display:block;image-rendering:pixelated;
+  border:1px solid #52707e;border-radius:6px}
+.deedAside {min-width:0;flex:1;display:grid;gap:11px}
+.deedDate {font-size:22px;font-weight:bold;color:#fff4da}
+.deedChange {color:#ffcc79;font-size:14px;min-height:42px;overflow-wrap:anywhere}
+.deedTotals {display:grid;gap:3px;color:#dce8e3}
+.deedTotals b {font-size:15px}
+.deedKey {display:flex;gap:8px;color:#c2d8dd;font-size:12px;flex-wrap:wrap}
+.deedKey span::before {display:inline-block;content:"";border-radius:2px;width:9px;height:9px;background:#83dbc3;margin-right:4px}
+.deedKey span:nth-child(2)::before {background:#7ca7ae}
+.deedKey span:nth-child(3)::before {background:#ffcd6f}
+.deedAside small {font-size:12px;color:#a6c0c8}
+@container (max-width:650px) {
+  .deedPanel {top:calc(50% + 20px);max-height:calc(100% - 162px);width:min(425px,calc(100% - 18px))}
+  .deedHead,.deedSeek {padding:6px 11px}
+  .deedSeek {position:sticky;bottom:0}
+  .deedHead {position:sticky;top:0;background:#0f222e}
+  .deedBody {flex-direction:column;align-items:stretch;padding:9px;gap:7px}
+  .village .deedBody canvas {width:100%;max-height:37cqh;object-fit:contain}
+  .deedAside {gap:5px;grid-template-columns:auto 1fr;align-items:center}
+  .deedChange {min-height:0;text-align:right;font-size:13px}
+  .deedDate {font-size:15px}
+  .deedTotals,.deedKey {display:flex;justify-content:space-between;grid-column:1/-1}
+  .deedTotals b {font-size:13px}
+  .deedAside small {display:none}
+}
+@media (max-height:720px) and (min-width:651px) {
+  .deedPanel {width:min(630px,calc(100% - 24px))}
+  .deedHead,.deedSeek {padding:5px 10px}
+  .deedBody {padding:9px;gap:12px}
+  .deedAside {gap:6px}
+  .deedDate {font-size:17px}
+  .deedChange {min-height:20px}
+  .village .deedBody canvas {width:58%;max-height:32vh;object-fit:contain}
+}
+
+@media (max-height:780px) and (max-width:650px) {
+  .deedBody {padding:6px;gap:4px}
+  .deedAside {gap:3px}
+  .village .deedBody canvas {max-height:clamp(106px,calc(100dvh - 500px),250px)}
+  .deedSeek,.deedHead {padding:4px 8px}
+}

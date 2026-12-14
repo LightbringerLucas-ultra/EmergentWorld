@@ -39,7 +39,9 @@ import { Locator } from './Locator'
 import { Search, Maximize, Minimize } from 'lucide-react'
 import './lens.css'
 import { eras, maxTowns, type World, type Action } from './core/types'
-import { defaults, maxTick } from './core/rules'
+import { defaults, maxTick, encode, recipe } from './core/rules'
+import { localSnapshot, type LocalSnapshot } from './core/civic'
+import type { Milestone } from './core/macro'
 import { sections, type Section, SetupPanel, Archive, Lab, Miracles } from './Observatory'
 import { EcologyPanel } from './EcologyPanel'
 import { HouseholdPanel } from './HouseholdPanel'
@@ -88,7 +90,7 @@ const errorText = (e: unknown) => {
 const randomSeed = () =>
   crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0').toUpperCase()
 import historySamples from './samples.json'
-import { liveExamples, communityExamples, communitySceneNumbers } from './liveExamples'
+import { urbanExamples, urbanView, seasonExamples, liveExamples, communityExamples, communitySceneNumbers } from './liveExamples'
 import { size } from './core/wild'
 import { IndustryPanel } from './IndustryPanel'
 import { SocietyPanel } from './SocietyPanel'
@@ -99,7 +101,7 @@ import { offworld } from './core/orbit'
 import { Factory, Network, Orbit } from 'lucide-react'
 const domains = { industry: '城市与企业', wild: '原野与流域', society: '社会与外交', orbit: '星际与机器议会' }
 type Domain = keyof typeof domains
-type Modal = 'find' | Domain | 'new' | 'files' | 'help' | Exclude<Section, 'village'> | null
+type Modal = 'find' | Domain | 'new' | 'files' | 'help' | 'civic' | 'macro' | Exclude<Section, 'village'> | null
 const classic = new URLSearchParams(location.search).get('classic') === '1'
 const liveMode = !classic && !new URLSearchParams(location.search).has('progress')
 const flowMode = liveMode && !new URLSearchParams(location.search).has('living')
@@ -108,16 +110,29 @@ const personalMode = flowMode && !query.has('flow') && !query.has('individual')
 const trafficMode = personalMode && !query.has('personal')
 const transitionsMode = trafficMode && !query.has('traffic')
 const communityMode = transitionsMode && !query.has('transitions')
-const samples = { ...(communityMode ? communityExamples : {}), ...(transitionsMode ? liveExamples : {}), ...historySamples }
-const upgradePower = communityMode ? '启用城防与师徒采运' : transitionsMode ? '启用战役与工艺转型' : trafficMode ? '启用排队与补运' : personalMode ? '启用个人交货与建村' : flowMode ? '启用居民行动' : liveMode ? '启用现场' : '启用进程'
+const seasonsMode = communityMode && !query.has('community')
+const urbanMode = seasonsMode && !query.has('seasons')
+const macroMode = urbanMode && !query.has('urban')
+const provisionMode = macroMode && !query.has('macro')
+const samples = { ...(urbanMode ? urbanExamples : {}), ...(seasonsMode ? seasonExamples : {}), ...(communityMode ? communityExamples : {}), ...(transitionsMode ? liveExamples : {}), ...historySamples }
+const upgradePower = urbanMode ? '启用街巷生长' : seasonsMode ? '启用四季与舟运生产' : communityMode ? '启用城防与师徒采运' : transitionsMode ? '启用战役与工艺转型' : trafficMode ? '启用排队与补运' : personalMode ? '启用个人交货与建村' : flowMode ? '启用居民行动' : liveMode ? '启用现场' : '启用进程'
 import { StreamMap } from './StreamMap'
+import { CivicLens } from './CivicLens'
+import { MacroLens } from './MacroLens'
+import { MacroGallery, sceneData } from './MacroGallery'
+import { sampleView } from './macroSamples'
+import { allScenes as macroCases } from './supplySamples'
+import { atNote, horizon, nextMacro, type MacroChoice, type MacroWatch } from './macroView'
+import { CivicGallery } from './CivicGallery'
+import { civicView } from './civicSamples'
+import { allCities, civicHorizon, nextCivic, resolveCivicStep, type CivicChoice, type CivicStep } from './civicEvents'
 const standard = classic
   ? defaults
   : {
       ...defaults,
       progressive: true,
       ...(liveMode ? { living: true } : {}),
-      ...(flowMode ? { flow: true, individual: !new URLSearchParams(location.search).has('flow'), personal: personalMode, traffic: trafficMode, transitions: transitionsMode, community: communityMode } : {}),
+      ...(flowMode ? { flow: true, individual: !new URLSearchParams(location.search).has('flow'), personal: personalMode, traffic: trafficMode, transitions: transitionsMode, community: communityMode, seasons: seasonsMode, urban: urbanMode, ...(macroMode ? {macro:true} : {}), ...(provisionMode ? {provision:true} : {}) } : {}),
     }
 import { episodes, type Episode } from './episodes'
 import { LiveMap } from './LiveMap'
@@ -134,6 +149,14 @@ function App() {
   const [episodeKey, setEpisodeKey] = useState<string>()
   const sceneClick = useRef<(key: string) => void>(() => {})
   const feedback = useRef<(t: ProcessTarget) => void>(() => {})
+  const civicClick = useRef<(c?: CivicChoice) => void>(() => {})
+  const [publicView, setPublicView] = useState<CivicChoice>()
+  const macroClick = useRef<(c?:MacroChoice) => void>(() => {})
+  const [macro, setMacro] = useState<MacroChoice>()
+  const [returnMacro,setReturnMacro]=useState<MacroChoice>()
+  const [sceneIndex, setSceneIndex] = useState<number>()
+  const [sceneRoll, rollScenes] = useState(false)
+  const observedParty = useRef<number | undefined>(undefined)
   const tools = useRef<HTMLDivElement>(null)
   const [guide, guiding] = useState(false)
   const [lessons, learn] = useState(new Set<Lesson>())
@@ -147,6 +170,9 @@ function App() {
   const [pollId, setPollId] = useState<number>()
   const [spaceTarget, setSpaceTarget] = useState<number>()
   const [near, street] = useState<StreetState | null>(null)
+  // Two branches may have the same town, seed and tick. Reset the local
+  // inspector only after a successful load, never on an ordinary step.
+  const [worldRevision, replaceView] = useState(0)
   const [mini, showMini] = useState(false)
   const radar = useRef<SVGSVGElement>(null)
   const zoomSlide = useRef<HTMLInputElement>(null)
@@ -177,6 +203,13 @@ function App() {
   const host = useRef<HTMLDivElement>(null)
   const [sourceId, viewLog] = useState<number>()
   const branch = useRef<db.Save['link']>(undefined)
+  const sceneOrigin = useRef<{
+    file: ReturnType<typeof encode>
+    snapshot: LocalSnapshot
+    link: db.Save['link']
+    choice?: CivicChoice
+    macro?: MacroChoice
+  } | undefined>(undefined)
   const dialog = useRef<HTMLDialogElement>(null)
   const view = useRef<ReturnType<typeof mount> | null>(null)
   const locked = useRef(false)
@@ -227,6 +260,8 @@ function App() {
     setTile(null)
   }
   function track(id: number) {
+    if (macro) macroClick.current()
+    if (publicView) civicClick.current()
     setProcess('m' + id)
     pick(null)
     setLayer('migration')
@@ -235,7 +270,7 @@ function App() {
   }
   async function replace(command: Command, link?: db.Save['link']) {
     let w: World
-    if (command.type === 'rewind' || command.type === 'restore') {
+    if (command.type === 'rewind' || command.type === 'restore' || command.type === 'recall') {
       const controller = new AbortController()
       setRebuilding(controller)
       setProgress(0)
@@ -251,6 +286,14 @@ function App() {
         setRebuilding(undefined)
       }
     } else w = await run(command)
+    observedParty.current = undefined
+    replaceView(n => n + 1)
+    sceneOrigin.current = undefined
+    setPublicView(undefined)
+    setMacro(undefined)
+    setReturnMacro(undefined)
+    setSceneIndex(undefined)
+    rollScenes(false)
     setEpisodeKey(undefined)
     setSubject('')
     setBrowsing(false)
@@ -299,6 +342,10 @@ function App() {
         traffic: standard.traffic,
         transitions: standard.transitions,
         community: standard.community,
+        seasons: standard.seasons,
+        urban: standard.urban,
+        macro: standard.macro,
+        provision: standard.provision,
       })
     }
     if (m === 'history') {
@@ -335,6 +382,8 @@ function App() {
         },
         episode: (k) => sceneClick.current(k),
         process: (t) => feedback.current(t),
+        civic: (choice) => civicClick.current(choice),
+        macro: (choice) => macroClick.current(choice),
         radar: () => radar.current,
         inspect: (id) => see.current(id),
         zoom: (level, scale, px) => {
@@ -366,6 +415,19 @@ function App() {
       view.current?.track(tracked)
     }
   }, [world, selected, tile, layer, tracked])
+  useEffect(() => {
+    const previous = observedParty.current
+    observedParty.current = undefined
+    if (!world?.macro || macro?.topic !== '拓殖' || macro.town === undefined) return
+    const party = world.trips.find(r => r.tag === '开拓' && r.from === macro.town)
+    observedParty.current = party?.id
+    if (previous === undefined || party) return
+    // Keep following this particular group after the travelling roster is
+    // removed. A different town's founding must never pull the camera away.
+    const village = world.macro.notes.find(e => e.stage === '建村' &&
+      e.subject === previous && e.other === macro.town && e.tick === world.tick)
+    if (village) macroClick.current({ ...macro, town: village.town, key: village.id })
+  }, [world, macro])
   useEffect(() => {
     if (modal) dialog.current?.showModal()
   }, [modal])
@@ -446,6 +508,14 @@ function App() {
         void advance(1)
       }
       if (e.code === 'Escape') {
+        if (macro) {
+          macroClick.current()
+          return
+        }
+        if (publicView) {
+          civicClick.current()
+          return
+        }
         if (big) {
           expand(false)
           return
@@ -464,7 +534,7 @@ function App() {
       window.removeEventListener('keydown', key)
       document.removeEventListener('visibilitychange', hide)
     }
-  }, [modal, world, near, big])
+  }, [modal, world, near, big, publicView, macro])
   useEffect(() => {
     if (selected !== null) learned('land')
     if (village) learned('village')
@@ -525,6 +595,8 @@ function App() {
     view.current?.focus(id, move)
   }
   function focusResident(w: World, id: number) {
+    if (macro) macroClick.current()
+    if (publicView) civicClick.current()
     if (
       w.orbit.flights.some((f) => f.people.some((p) => p.id === id)) ||
       w.orbit.colony?.people.alive.some((p) => p.id === id)
@@ -659,6 +731,8 @@ function App() {
   }
   see.current = inspect
   const chooseEpisode = (e?: Episode, w = world) => {
+    if (e && macro) macroClick.current()
+    if (e && publicView) civicClick.current()
     setEpisodeKey(e?.key)
     if (e) {
       if (!w.flow) play(false)
@@ -672,6 +746,125 @@ function App() {
     view.current?.replayEpisode(e)
   }
   sceneClick.current = (k) => chooseEpisode(episodes(world).find((e) => e.key === k))
+  function seeCivic(choice?: CivicChoice, w = world!) {
+    if (choice) {
+      if (!w.flow) return
+      if (macro) macroClick.current()
+      setEpisodeKey(undefined)
+      setProcess(undefined)
+      setSubject('')
+      setBrowsing(false)
+      pick(null)
+      setLayer('terrain')
+      view.current?.update(w, null)
+      view.current?.track(null)
+      view.current?.layers('terrain')
+    }
+    setPublicView(choice)
+    view.current?.civic(choice)
+  }
+  civicClick.current = (choice) => seeCivic(choice)
+  const rememberOrigin = () => {
+    if (sceneOrigin.current) return sceneOrigin.current
+    const file = encode(world)
+    return { file, snapshot: localSnapshot(world, file.digest), link: branch.current, choice: publicView, macro }
+  }
+  const visitCivic = (title:string, data:unknown) => void act(async () => {
+    const origin = rememberOrigin()
+    const w = await replace({type:'restore',data})
+    sceneOrigin.current = origin
+    const choice = civicView(title,w)
+    seeCivic(choice ?? allCities, w)
+  })
+  const leaveCivicSample = () => void act(async () => {
+    const previous = sceneOrigin.current
+    if (!previous) return
+    const w = await replace({type:'restore',data:previous.file,snapshot:previous.snapshot},previous.link)
+    if (previous.macro) seeMacro(previous.macro, w)
+    else if (previous.choice) seeCivic(previous.choice, w)
+    else if (w.flow?.individual) {
+      view.current?.update(w,null)
+      view.current?.neighborhood()
+    }
+    tell('已返回原世界 · ' + date(w.tick))
+  })
+  function seeMacro(choice?:MacroChoice, w = world!) {
+    rollScenes(false)
+    if (choice) {
+      if (!w.macro) return
+      setReturnMacro(undefined)
+      if (publicView) civicClick.current()
+      setEpisodeKey(undefined)
+      setProcess(undefined)
+      setSubject('')
+      setBrowsing(false)
+      pick(null)
+      setLayer('terrain')
+      view.current?.update(w, null)
+      view.current?.track(null)
+      view.current?.layers('terrain')
+    }
+    setMacro(choice)
+    view.current?.macro(choice)
+  }
+  macroClick.current = c => seeMacro(c)
+  const visitMacro = (i:number,continuous=false) => void act(async () => {
+    rollScenes(false)
+    const scene = macroCases[i], data = sceneData(i)
+    if (!scene || !data) throw Error('找不到这个实景存档')
+    const origin = rememberOrigin()
+    const w = await replace({type:'restore', data, sample:true})
+    sceneOrigin.current = origin
+    setSceneIndex(i)
+    seeMacro(sampleView(scene, w), w)
+    rollScenes(continuous)
+  })
+  const recallMacro = (event: Milestone) => void act(async () => {
+    if (!macro || !world.macro?.notes.includes(event)) return
+    play(false)
+    const origin = rememberOrigin()
+    const w = await replace({ type: 'recall', data: recipe(world), event })
+    sceneOrigin.current = origin
+    const choice = atNote(macro, event, true)
+    choice.close = ['工业','拓殖','粮情','矿源'].includes(event.topic) || event.stage.startsWith('旧市')
+    seeMacro(choice, w)
+  })
+  const reviewSupply = (supply: import('./macroRecall').SupplyMoment) => void act(async () => {
+    if (!macro || !world.macro?.provision || (macro.topic !== '粮情' && macro.topic !== '矿源')) return
+    rollScenes(false)
+    play(false)
+    const origin = rememberOrigin()
+    const w = await replace({ type: 'recall', data: recipe(world), supply })
+    sceneOrigin.current = origin
+    seeMacro({ topic:macro.topic, town:supply.town, close:true, tracking:true },w)
+  })
+  const jumpMacro = (watch?:MacroWatch) => void act(async () => {
+    if (!macro || !world.macro || !world.flow) return
+    play(false)
+    message('')
+    const count = Math.min(watch ? horizon : 1, maxTick - elapsedTick)
+    const w = await run(watch ? {type:'advance',count,until:'macro',macro:watch} : {type:'advance',count})
+    setWorld(w)
+    const e = watch && nextMacro(w,watch,tick,world.flow.phase)
+    if (e) seeMacro(atNote(macro,e,watch.town !== undefined), w)
+    else {
+      seeMacro({...macro, key:undefined}, w)
+      if (watch) tell('已推进 ' + (w.tick - elapsedTick) + ' 季，未遇到所选变化。')
+    }
+  })
+  const jumpCivic = (town?: number, next?:CivicStep) => void act(async () => {
+    if (!publicView || !world.flow) return
+    play(false)
+    message('')
+    const topic = publicView.topic
+    const count = Math.min(next?Math.max(1,next.tick-elapsedTick):civicHorizon, maxTick - tick)
+    const w = await run(next?{type:'advance',count}:{ type: 'advance', count, until: 'civic', civicTopic: topic })
+    setWorld(w)
+    const e = next ? resolveCivicStep(w,next) : nextCivic(w, topic, tick, world.flow.phase, town)
+    if (e) seeCivic({topic, town:e.other === town ? town ?? e.town : e.town, key:e.key, level:publicView.level}, w)
+    else tell('已推进 ' + (w.tick - elapsedTick) + ' 季，未遇到符合条件的公事。')
+    if (next?.kind==='口粮' && e?.kind==='口粮') tell('本季结算完毕，未发生开仓或粮援。')
+  })
   const waitScene = (kind: 'birth' | 'elder' | 'ocean' | 'step') =>
     void act(async () => {
       play(false)
@@ -693,6 +886,8 @@ function App() {
       if (!e) tell('已推进 ' + (w.tick - tick) + ' 季，暂未遇到，可以继续等待。')
     })
   function chooseFlow(f?: Flow, w = world!, target?: ProcessTarget) {
+    if (f && macro) macroClick.current()
+    if (f && publicView) civicClick.current()
     if (episodeKey) chooseEpisode()
     if (f && !(w.flow?.transitions && (f.kind === '工艺' || f.kind === '战事'))) play(false)
     side.current?.scrollTo(0, 0)
@@ -748,7 +943,8 @@ function App() {
     play(false)
     void act(async () => {
       if (
-        action.power === '启用城防与师徒采运' ||
+        action.power === '启用粮矿演变' || action.power === '启用全境演变' ||
+        action.power === '启用街巷生长' || action.power === '启用四季与舟运生产' || action.power === '启用城防与师徒采运' ||
         action.power === '启用战役与工艺转型' ||
         action.power === '启用排队与补运' ||
         action.power === '启用个人交货与建村' ||
@@ -762,7 +958,10 @@ function App() {
         branch.current = { parent, fork: world.tick }
         setWorld(w)
         tell(
-          action.power === '启用城防与师徒采运'
+          action.power === '启用粮矿演变' ? '已备份原进度。下一季起启用粮情与矿源，公仓存货照旧。' :
+          action.power === '启用全境演变' ? '已备份原进度。下一季开始全境演变，商路从实际交货起算。' :
+          action.power === '启用街巷生长' ? '已备份原进度。下季起保留老街，在空地上扩建。' :
+          action.power === '启用四季与舟运生产' ? '已备份。下一季起启用四季、舟运和生产改造。' : action.power === '启用城防与师徒采运'
             ? '已备份。下一季起启用城防、家庭学艺和实名采运。'
             : action.power === '启用战役与工艺转型'
             ? '已备份。下一季起，新出征与工艺改造会显示在地图上。'
@@ -803,6 +1002,8 @@ function App() {
     })
   }
   const enter = () => {
+    if (macro) macroClick.current()
+    if (publicView) civicClick.current()
     pick(current.id)
     view.current?.enter(current.id)
   }
@@ -905,6 +1106,11 @@ function App() {
           <b>文明涌现</b>
           <small>EMERGENT WORLD</small>
         </div>
+        {sceneOrigin.current && !macro && !publicView ? (
+          <button className="returnScene" disabled={busy} onClick={leaveCivicSample} title="正在查看临时副本">
+            返回原世界
+          </button>
+        ) : (
         <button
           className="seed"
           title="复制世界种子"
@@ -919,6 +1125,7 @@ function App() {
           <code>{world.seed}</code>
           <Copy />
         </button>
+        )}
         <div className="spacer" />
         {simple && (
           <button className="tool-menu" popoverTarget="world-tools">
@@ -1078,10 +1285,47 @@ function App() {
                 )
               })}
             </nav>
-            <div className="map panel">
+            <div className={'map panel' + (publicView ? ' isCivic' : macro ? ' isMacro' : '')}>
               <div ref={host} className="canvas" />
-              {world.flow && (
+              {world.flow && publicView && (
+                <CivicLens
+                  w={world} choice={publicView} choose={c => seeCivic(c)}
+                  samples={() => open('civic')}
+                  busy={busy || tick >= maxTick} playing={playing} jump={jumpCivic}
+                  replay={fraction => {
+                    play(false)
+                    view.current?.playCivic(fraction)
+                  }}
+                />
+              )}
+              {world.flow && world.macro && macro && (
+                <MacroLens
+                  w={world} choice={macro} choose={c => seeMacro(c)}
+                  samples={() => open('macro')} scene={sceneIndex} visit={visitMacro}
+                  rolling={sceneRoll} roll={rollScenes} blocked={!!modal}
+                  review={reviewSupply} pause={() => {rollScenes(false); play(false)}}
+                  recall={recallMacro} decelerate={() => setRate(n => Math.min(n, 1))}
+                  back={sceneOrigin.current ? leaveCivicSample : undefined}
+                  busy={busy} limit={elapsedTick >= maxTick} playing={playing} jump={jumpMacro}
+                  follow={key => {
+                    const flow=items.find(f=>f.key===key)
+                    if(!flow)return
+                    setReturnMacro(macro)
+                    chooseFlow(flow)
+                  }}
+                  cargo={id=>{
+                    const load=episodes(world).find(e=>e.kind==='作业'&&e.data.id==='freight'+id)
+                    if(!load)return
+                    setReturnMacro(macro)
+                    chooseEpisode(load)
+                  }}
+                />
+              )}
+              {world.flow && !publicView && !macro && (
                 <StreamMap
+                  civic={() => seeCivic(allCities)}
+                  macro={c => seeMacro(c)}
+                  returnMacro={returnMacro}
                   apply={apply}
                   w={world}
                   map={view.current}
@@ -1116,7 +1360,7 @@ function App() {
                 />
               )}
 
-              {village && near && view.current ? (
+              {publicView || macro ? null : village && near && view.current ? (
                 <Village
                   wait={waitPerson}
                   family={family}
@@ -1132,7 +1376,7 @@ function App() {
                     pick(near.town)
                     open('ecology')
                   }}
-                  key={near.town}
+                  key={worldRevision + '-' + near.town}
                   w={world}
                   t={towns[near.town]}
                   inspect={inspect}
@@ -1190,7 +1434,7 @@ function App() {
                   <Sparkles />
                 </button>
               )}
-              {mini && (
+              {mini && !publicView && !macro && (
                 <svg
                   className="radar"
                   role="img"
@@ -1498,6 +1742,7 @@ function App() {
               item={item}
               w={world}
               choose={chooseFlow}
+              supply={(topic,id)=>seeMacro({topic,town:id,close:true,point:topic==='粮情'?'田地':'炭炉'})}
               town={town}
               busy={busy || tick === maxTick}
               seek={() => seek('trip')}
@@ -1516,6 +1761,8 @@ function App() {
               personalMode={personalMode}
               family={id => inspect(id, true)}
               communityMode={communityMode}
+            seasonsMode={seasonsMode}
+            urbanMode={urbanMode}
               transitionsMode={transitionsMode}
               trafficMode={trafficMode}
               enable={() =>
@@ -1793,6 +2040,8 @@ function App() {
             {
               {
                 ...domains,
+                civic: '城镇公事 · 实例',
+                macro: '全境演变 · 实景选段',
                 find: '定位居民',
                 economy: sections.economy.title,
                 ecology: sections.ecology.title,
@@ -1913,6 +2162,8 @@ function App() {
             <Locator
               world={world}
               locate={(id) => {
+                if (macro) macroClick.current()
+                if (publicView) civicClick.current()
                 show(null)
                 view.current?.locate(id)
               }}
@@ -1929,6 +2180,8 @@ function App() {
           {modal === 'people' && (
             <PeoplePanel
               locate={(id) => {
+                if (macro) macroClick.current()
+                if (publicView) civicClick.current()
                 show(null)
                 view.current?.locate(id)
               }}
@@ -1986,11 +2239,19 @@ function App() {
               save={saveNow}
             />
           )}
+          {modal === 'macro' && (
+            <MacroGallery select={visitMacro} back={sceneOrigin.current ? leaveCivicSample : undefined} save={saveNow} busy={busy}/>
+          )}
+          {modal === 'civic' && (
+            <CivicGallery select={visitCivic} back={sceneOrigin.current?leaveCivicSample:undefined} save={saveNow} busy={busy}/>
+          )}
           {modal === 'new' && (
             <form
               onSubmit={(e) => {
                 e.preventDefault()
-                if (seed.trim()) void act(() => replace({ type: 'create', seed: seed.trim(), setup }))
+                if (seed.trim()) void act(() => replace({
+                  type: 'create', seed: seed.trim(), setup: { ...setup, urban: !!setup.flow && !!setup.urban, macro: !!setup.flow && !!setup.urban && !!setup.macro, provision: !!setup.flow && !!setup.urban && !!setup.macro && !!setup.provision },
+                }))
               }}
             >
               <label htmlFor="seed">世界种子</label>
@@ -2001,6 +2262,8 @@ function App() {
                   随机
                 </button>
               </div>
+              {macroMode && <button type="button" className="civicGalleryEntry" onClick={()=>open('macro')}>全境演变实景</button>}
+              {urbanMode && <button type="button" className="civicGalleryEntry" onClick={()=>open('civic')}>城镇公事实例</button>}
               <details className="samples">
                 <summary>从历史场景开始 · {Object.keys(samples).length} 个</summary>
                 <p>将替换当前世界。请先保存。场景使用各自的规则和种子，可继续演化。</p>
@@ -2017,7 +2280,19 @@ function App() {
                         act(async () => {
                           const w = await replace({ type: 'restore', data })
                           learn(new Set())
-                          if (label in communityExamples) {
+                          const street = urbanView(label)
+                          if (street) {
+                            pick(street.town)
+                            setProcess(undefined)
+                            setLayer('terrain')
+                            view.current?.track(null)
+                            view.current?.update(w, street.town)
+                            view.current?.streets(street.town, street.mode)
+                          } else if (label in seasonExamples) {
+                            const spot = flows(w).find(f => !f.done && f.town === 0 &&
+                              (label === '使者备筏渡河' ? f.kind === '外交' : f.kind === '工艺' && f.title.includes('梯田')))
+                            if (spot) chooseFlow(spot, w)
+                          } else if (label in communityExamples) {
                             const number = communitySceneNumbers[label]
                             if (number === 5 || number === 6) {
                               const kind = number === 5 ? '采药' : '割麻'
@@ -2116,6 +2391,30 @@ function App() {
                     连续世界（关闭后采用 2.4 回放规则）
                   </label>
                 )}
+                {urbanMode && setup.flow && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!!setup.urban}
+                      onChange={(e) => setSetup({ ...setup, urban: e.target.checked })}
+                    />
+                    街巷生长与货车绕行（关闭后采用 2.11 规则）
+                  </label>
+                )}
+                {macroMode && setup.flow && setup.urban && (
+                  <label>
+                    <input type="checkbox" checked={!!setup.macro}
+                      onChange={e => setSetup({ ...setup, macro:e.target.checked })} />
+                    全境演变（工业、拓殖、贸易与邦交，关闭后沿用 2.13 规则）
+                  </label>
+                )}
+                {provisionMode && setup.flow && setup.urban && setup.macro && (
+                  <label>
+                    <input type="checkbox" checked={!!setup.provision}
+                      onChange={e => setSetup({ ...setup, provision:e.target.checked })} />
+                    粮矿演变（备荒、济粮与供矿接力，关闭后沿用 2.14 规则）
+                  </label>
+                )}
                 <SetupPanel value={setup} change={setSetup} />
               </details>
               <p>相同种子和规则会重现同一世界。生成后，当前未保存的进度将丢失。</p>
@@ -2133,10 +2432,34 @@ function App() {
             <>
               <p>
                 存档保存在当前浏览器。读取或导入会替换当前进度，建议先保存，并定期导出备份。可导入 1.1–1.3 和
-                2.0–2.10 的 JSON。可备份旧世界，从下一季启用新规则。1.x
+                2.0–2.15 的 JSON。可备份旧世界，从下一季启用新规则。1.x
                 接续后，未来的迁徙和分裂时间可能改变。
               </p>
-              {flowMode && (communityMode ? !world.flow?.community && !world.flow?.nextCommunity : transitionsMode ? !world.flow?.transitions && !world.flow?.nextTransitions : trafficMode ? !world.flow?.traffic && !world.flow?.nextTraffic : personalMode ? !world.flow?.personal && !world.flow?.nextPersonal : !world.flow?.individual && !world.flow?.nextIndividual) && (
+              {provisionMode && !world.macro?.provision && !world.flow?.nextProvision && !world.flow?.nextMacro && (
+                <div className="line">
+                  <button disabled={busy} className="accent" onClick={()=>{show(null);apply({power:'启用粮矿演变',town:0})}}>
+                    备份并启用粮矿演变
+                  </button>
+                  <small>含全境演变。下季起城市提前备粮、运送救济，并按炉况调矿。</small>
+                </div>
+              )}
+              {world.flow?.nextProvision && <p>已备份，下季开始粮矿演变。</p>}
+              {macroMode && !world.macro && !world.flow?.nextMacro && (
+                <div className="line">
+                  <button disabled={busy} className="accent" onClick={()=>{show(null);apply({power:'启用全境演变',town:0})}}>
+                    备份并启用全境演变
+                  </button>
+                  <small>包含此前的连续世界与街巷规则。只统计启用后的交货。</small>
+                </div>
+              )}
+              {world.flow?.nextMacro && !world.flow.nextProvision && <p>已备份，下季开始全境演变。</p>}
+              {urbanMode && !world.flow?.urban && !world.flow?.nextUrban && !world.flow?.seasons && !world.flow?.nextSeasons &&
+                <div className="line"><small>只升级到 2.11</small>
+                  <button disabled={busy} onClick={()=>{show(null);apply({power:'启用四季与舟运生产',town:0})}}>
+                    备份并启用四季与舟运生产
+                  </button>
+                </div>}
+              {flowMode && (urbanMode ? !world.flow?.urban && !world.flow?.nextUrban : seasonsMode ? !world.flow?.seasons && !world.flow?.nextSeasons : communityMode ? !world.flow?.community && !world.flow?.nextCommunity : transitionsMode ? !world.flow?.transitions && !world.flow?.nextTransitions : trafficMode ? !world.flow?.traffic && !world.flow?.nextTraffic : personalMode ? !world.flow?.personal && !world.flow?.nextPersonal : !world.flow?.individual && !world.flow?.nextIndividual) && (
                 <button
                   disabled={busy}
                   onClick={() => {
@@ -2239,6 +2562,27 @@ function App() {
           )}
           {modal === 'help' && (
             <>
+              {macroMode && <section className="civicHelp">
+                <div><b>全境演变</b>
+                  <button type="button" disabled={busy} onClick={() => open('macro')}>打开实景选段</button>
+                </div>
+                <p>点城名看当地近况，再点「看现场」。可切换粮情、矿源、工业、拓殖、商路与邦交。「下一次变化」会实际推进世界，最多 400 季。旧世界可在存档页先备份再启用粮矿演变。</p>
+                <p>「粮情」同时看田地水分、仓中余粮与上次配给。粮仓里的五只碗按实发比例装饭，补粮后等下次配给才更新。「矿源」可点回矿点、关仓、公仓和炭炉。星矿过关才可用，成交与投炉分别计数。</p>
+                <p>选「跟拍」后播放，镜头跟着本城运粮、避旱或运矿冶炼切换。点一个地点可固定镜头。「实景选段」里点「连看」可依次观看本组关键时刻。用「返回原世界」恢复原来的进度。</p>
+              </section>}
+              {world.flow && (
+                <section className="civicHelp">
+                  <div>
+                    <b>城镇公事</b>
+                    <button type="button" disabled={busy} onClick={() => open('civic')}>查看公事实例</button>
+                  </div>
+                  <p>点城名旁的活动提示进入现场，或在地图上方选「城镇公事」查看各城近四季的变化。</p>
+                  <p>
+                    试试「青岚配给不足」。先看多少人没领到粮，点「快进至本季结算」看义仓开仓，再点「快进至下次配给」核对人数。
+                  </p>
+                  <small>快进会推进整个世界，重看动作会暂停时间。看完实例可点「实例 → 返回原世界」。</small>
+                </section>
+              )}
               <p>
                 点顶栏「引导」可按十六个步骤试玩。「下次出发」与「下次渡海」会快进并跟踪队伍。「下次公投」会推演到下一场并打开投票记录。
                 点「下一聚落」可观察建村，旁边下拉可改为「下次分裂」等。城址最多 16
@@ -2265,7 +2609,7 @@ function App() {
                 刻。暂停时可以移动镜头，查看当前库存、账户和在途货款。选「自动跟看」会在目标出现时定位并减速。打开「世界」查看建筑、外交与迁徙等进程。旧版世界可在右栏备份并升级。
               </p>
               <small>
-                居民行动 · v2.8　支持导入 1.1–1.3 和 2.0–2.8 的 JSON，更早的存档请用原版游戏打开。
+              文明涌现 · v2.15　支持导入 1.1–1.3 和 2.0–2.15 的 JSON，更早的存档请用原版游戏打开。
               </small>
             </>
           )}

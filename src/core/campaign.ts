@@ -3,7 +3,10 @@ import type { Town, World } from './types'
 import type { Person } from './people'
 
 type Notes = { tick: number; text: string }[]
-export type Army = { cursor: number; enlisted?: number[]; ids: number[]; morale: number; supplies: number }
+export type Army = {
+  cursor: number; enlisted?: number[]; ids: number[]; morale: number; supplies: number
+  boat?: import('./waterTravel').Vessel
+}
 export type Campaign = {
   field?: import('./fieldCampaign').FieldCampaign
   phase: '交涉' | '集结' | '行军' | '交锋' | '重建' | '结束'
@@ -16,6 +19,8 @@ export type Campaign = {
   notes: Notes
 }
 export type Mission = {
+  boat?: import('./waterTravel').Vessel
+  waitingForBoat?: number
   gathering?: boolean
   leaving?: number
   leg?: import('./travelLeg').TravelLeg

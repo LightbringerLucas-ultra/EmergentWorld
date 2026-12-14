@@ -2,10 +2,40 @@ import { useState } from 'react'
 import type { Action, Town, World } from './core/types'
 import { materials, type Building, type City, type Order } from './core/industry'
 import { costs } from './core/rules'
+import { adjacent, front, streetName, streetEra } from './core/streetPlan'
+import { interrupted } from './core/urban'
+import { StreetLoad } from './StreetAtlas'
 import './industry.css'
 
 const date = (tick: number) => '第' + (1 + Math.floor(tick / 4)) + '年' + '春夏秋冬'[tick % 4]
 const landscape = ['深海', '浅海', '沙地', '草地', '林地', '丘陵', '山地', '雪峰', '沿河']
+const reserved = (c:City,i:number) => c.urban?.yard===i ? '装卸场' : c.urban?.square===i ? '街心广场' : undefined
+function Links({c,i,type}:{c:City;i:number;type?:Building}) {
+  const u=c.urban!
+  const main=u.trunk.includes(i)
+  const conn = type==='道路' ? adjacent(i).filter(j=>c.road.includes(j) ||
+    (c.sites.some(s=>s.tile===j) && front(c,j)===i) || !!reserved(c,j))
+    : reserved(c,i) ? adjacent(i).filter(j=>c.road.includes(j)) : [front(c,i)]
+  return <>
+    {conn.map(j=>{
+      if(j===undefined) return null
+      const road=type==='道路' && c.road.includes(j)
+      const end=j===i-9?'16 0':j===i+9?'16 32':j===i+1?'32 16':'0 16'
+      const width=road && main && u.trunk.includes(j)?13:road?9:6
+      return <g key={j} fill="none" strokeLinecap="round">
+        <path stroke="#745940" strokeWidth={width+2} d={'M16 16L'+end}/>
+        <path stroke={width===13?'#e9d498':width===9?'#c9b291':'#d9b97b'} strokeWidth={width} d={'M16 16L'+end}/>
+      </g>
+    })}
+    {type==='道路' && <circle cx="16" cy="16" r={main?6.5:4.5} fill={main?'#e9d498':'#c9b291'}/>}
+    {reserved(c,i) && <rect x="4" y="4" width="24" height="24" rx="4" fill="#d6bb84"/>}
+    {u.yard===i && <path d="M6 6h9v8H6zM17 13h9v9h-9zM7 16h8v9H7z" stroke="#835335" fill="#ec9c4c"/>}
+    {u.square===i && <><circle cx="16" cy="16" r="9" fill="#706357"/><circle cx="16" cy="16" r="7" fill="#59b7be"/>
+      <path d="M13 15h6v4h-6zM15 9h2v8h-2z" fill="#f9e6a8"/></>}
+    {c.block===i && <><path stroke="#4e301f" strokeWidth="6" d="M6 6L26 26M26 6L6 26"/>
+      <path stroke="#ff7656" strokeWidth="3" d="M6 6L26 26M26 6L6 26"/></>}
+  </>
+}
 const paints = ['#c59655', '#b66045', '#554d80', '#496172', '#247d83']
 function Tile({
   c,
@@ -38,6 +68,10 @@ function Tile({
   ][g]
   const door = c.road.includes(i - 9)
   const work = c.project?.sites.find((s) => s.tile === i)
+  if (c.urban) {
+    const s = c.sites.find(s=>s.tile===i)
+    if(s) era=streetEra(c,s,era)
+  }
   const roof = type === '仓库' ? '#398b8a' : type === '住宅' ? paints[era] : '#974c3a'
   return (
     <svg viewBox="0 0 32 32" aria-hidden>
@@ -48,6 +82,7 @@ function Tile({
         transform={'translate(' + (i % 4) + ' 0)'}
         d="M2 6h5v1H2zM14 13h2v2h-2zM21 26h5v1h-5zM12 30h2v1h-2z"
       />
+      {c.urban && (type || reserved(c,i)) && <Links c={c} i={i} type={type}/>}
       {work ? (
         <g>
           <path fill="#83624c" stroke="#ffd66b" strokeDasharray="3 2" d="M3 9H29V24H3Z" />
@@ -67,7 +102,7 @@ function Tile({
           <rect x="4" y="26" width="24" height="3" fill="#344248" />
           <rect x="4" y="26" width={(24 * work.work) / work.need} height="3" fill="#5cf0ba" />
         </g>
-      ) : type === '道路' ? (
+      ) : c.urban && (type==='道路' || reserved(c,i)) ? null : type === '道路' ? (
         <>
           <path fill="#977c52" d="M0 8H32V25H0Z" />
           <path fill={era < 3 ? '#dec487' : '#707377'} d="M0 9H32V23H0Z" />
@@ -91,7 +126,7 @@ function Tile({
         </>
       ) : type ? (
         <g>
-          <path fill="#d5ba81" d={door ? 'M12 0h8v11h-8z' : 'M12 22h8v10h-8z'} />
+          {!c.urban && <path fill="#d5ba81" d={door ? 'M12 0h8v11h-8z' : 'M12 22h8v10h-8z'} />}
           <path fill="#354238" opacity=".55" d="M5 13h24v14H5z" />
           <path fill={era === 4 ? '#99dbcd' : '#f3dea0'} stroke="#453642" d="M5 12h22v14H5z" />
           <path fill={roof} stroke="#473345" d={era < 3 ? 'M2 16L7 6H25L30 16Z' : 'M3 7H29V16H3Z'} />
@@ -115,6 +150,8 @@ function Tile({
               <path fill={era >= 3 ? '#85dfea' : '#fcaf4d'} d="M9 19h2v3H9zM21 19h2v3h-2z" />
             </>
           )}
+          {type==='铺面' && <><path fill="#fbefbd" d="M4 14H28V20H4z"/><path fill="#d95e48" d="M4 14h4v6H4zM12 14h4v6h-4zM20 14h4v6h-4z"/></>}
+          {type==='货栈' && <path stroke="#96522f" fill="#f9b963" d="M7 18h8v8H7zM16 18h8v8h-8z"/>}
           {era === 4 && <path fill="#80fdfe" d="M6 13h19v2H6z" />}
         </g>
       ) : water ? (
@@ -163,7 +200,11 @@ function Street({ w, t, apply, busy, inspect }: Props) {
       : tile
   const site = c.sites.find((s) => s.tile === selected)
   const planned = c.project?.sites.find((s) => s.tile === selected)
+  const renovation = c.urban?.rebuilt.filter(a=>a.tile===selected).at(-1)
+  const room=c.urban?.rooms.find(r=>r.tile===selected)
   const project =
+    (planned ? c.project : undefined) ??
+    (renovation ? c.projects?.find(p=>p.id===renovation.project) : undefined) ??
     (site?.project !== undefined ? c.projects?.find((p) => p.id === site.project) : undefined) ??
     c.project ??
     c.projects?.at(-1)
@@ -213,7 +254,8 @@ function Street({ w, t, apply, busy, inspect }: Props) {
     <section className="ip">
       <header>
         <b>{t.name}主街</b>
-        <span>{c.status}</span>
+        <span>{c.urban && o?.escrow && c.block<0 && c.urban.flow?.cart===o.id
+          ? c.urban.flow.stop ?? (o.cell===c.urban.trunk.at(-1)?'货车已到仓门，等待验收':'工料运往公仓') : c.status}</span>
         {c.project && (
           <button onClick={() => pick(-1)}>
             {c.project.title} · {c.project.pause ? '停工' : c.project.stage} {c.project.done}/
@@ -232,7 +274,7 @@ function Street({ w, t, apply, busy, inspect }: Props) {
                 '地块 ' +
                 i +
                 ' · ' +
-                (c.block === i ? '阻断' : (type ?? (build ? '在建' + build.type : '空地'))) +
+                (c.block === i ? '阻断' : (type ?? (build ? '在建' + build.type : reserved(c,i) ?? '空地'))) +
                 (cart ? ' · 货车' : '')
               return (
                 <button
@@ -267,11 +309,13 @@ function Street({ w, t, apply, busy, inspect }: Props) {
             {w.progressive && <span>黄旗工地</span>}
           </div>
           <h3>
-            地块 {selected} · {site?.type ?? (planned ? '在建' + planned.type : '空地')}
+            地块 {selected} · {site?.type==='道路' && c.urban ? streetName(c,selected)+' · 道路' : site?.type ?? (planned ? '在建' + planned.type : reserved(c,selected) ?? '空地')}
           </h3>
           <p>
             原貌 {landscape[c.ground[selected]]} · 地价 {c.value[selected]} 铜
             {site ? ' · ' + date(site.tick) + ' 建成' : ''}
+            {renovation && ' · '+date(renovation.tick)+' 翻修'}
+            {room && ' · '+room.occupants.filter(id=>t.people.alive.some(p=>p.id===id)).length+' 人居住'}
           </p>
           {planned && (
             <p>
@@ -312,7 +356,8 @@ function Street({ w, t, apply, busy, inspect }: Props) {
               公有 · 建造者 {person(site.builder)} 已收 {site.cost} 铜
             </p>
           )}
-          {site?.type === '住宅' ? (
+          {c.urban ? <p>{c.urban.trunk.length} 段主街{c.warehouse<0?'规划连接':'连通'}工坊和仓库。新路依出门人数、商路方向和货运需求扩建。街宅验收后，下季起分配住户，每栋最多 6 人。</p>
+          : site?.type === '住宅' ? (
             <p>一栋按 20 人的居住需求筹建。每年优先选择沿街地价最低的空地。</p>
           ) : (
             <p>主街选线比较地价总和与路程，工坊临林、仓库近河各减 5 分，选预算内最低分。</p>
@@ -342,13 +387,15 @@ function Street({ w, t, apply, busy, inspect }: Props) {
           </div>
           <p>
             {c.block < 0
-              ? '选择道路可阻断运输。若货车已驶过该处，仍可入库。'
+              ? (c.urban ? '选中已建路段可以封路。若有其他通路，货车会绕行。' : '选择道路可阻断运输。若货车已驶过该处，仍可入库。')
               : '第 ' +
                 (w.tick - c.broken + 1) +
-                ' 季封路，城际交易暂停。满 28 季后，议会可用石料 2 和 4 铜修复。'}
+                (interrupted(c) ? ' 季封路，城际交易暂停。' : ' 季局部封路，货车仍可通行。') +
+                '满 28 季后，议会可用石料 2 和 4 铜修复。'}
           </p>
         </section>
         <section className="ip-card">
+          {c.urban && <><h3>街区通行</h3><StreetLoad city={c} details/></>}
           <h3>{f ? '社员工坊 #' + f.id : '公有厂址'}</h3>
           <p>
             居民需有 8 铜储蓄，创造、合群和储蓄（最多计 24）合计达到 84

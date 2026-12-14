@@ -1,4 +1,8 @@
 import { fund, paid } from './lifeEvents'
+import { localAid } from './provision'
+import { observeCivic } from './civic'
+import { endFair } from './competition'
+import { mirror } from './macro'
 import type { World, Town, Emit, Action } from './types'
 import { jobs, remember, civilLoss, type Person } from './people'
 import { support, changeFlag } from './nations'
@@ -37,6 +41,7 @@ type Camp = {
 }
 type Stage = '交涉' | '战事' | '重建' | '结束'
 export type Dispute = {
+  mediation?: { town: number; nation: number; count: number; id: number }
   campaign?: Campaign
   sides: [Camp, Camp]
   stage: Stage
@@ -159,6 +164,7 @@ export function vows(w: World, t: Town, kin: Map<number, Person>) {
     count = Array<number>(groups.length).fill(0)
   for (const p of t.people.alive) if (p.creed >= 0) count[p.creed]++
   const local = count.indexOf(Math.max(...count))
+  const changes:[number,number,number][]=[]
   for (const p of t.people.alive) {
     if (p.age < 64) continue
     const review = p.vowed < 0 || w.tick - p.vowed >= 48 || (p.progress === 6 && w.tick - p.vowed >= 24)
@@ -195,9 +201,17 @@ export function vows(w: World, t: Town, kin: Map<number, Person>) {
           aspirations[choice],
       )
     }
-    if (review || (w.tick / 4 + Math.floor(p.id / 32)) % 4 === 0)
+    if (review || (w.tick / 4 + Math.floor(p.id / 32)) % 4 === 0) {
+      const before=p.creed
       community(w, t, p, kin, count[local] ? local : -1)
+      if (w.flow && p.creed!==before) {
+        const row=changes.find(([from,to])=>from===before && to===p.creed)
+        if (row) row[2]++
+        else changes.push([before,p.creed,1])
+      }
+    }
   }
+  if (changes.length) observeCivic(w,t,{kind:'社员变动',moves:changes})
 }
 function assembly(w: World, t: Town, emit: Emit) {
   const groups = w.society.guilds,
@@ -224,6 +238,7 @@ function assembly(w: World, t: Town, emit: Emit) {
       g.left++
       branch.joined++
       groups.push(branch)
+      observeCivic(w, t, { kind: '结社', name: branch.name, founder: founder.name, custom: customs[rite] })
       remember(w, founder, '结社 · 创立' + branch.name)
       emit(
         t,
@@ -248,9 +263,15 @@ function assembly(w: World, t: Town, emit: Emit) {
     const relief = Math.max(0, Math.min(t.pop - t.food, reserve))
     o.stores[t.id] += donated - relief
     t.food += relief - donated
+    if (donated || relief) observeCivic(w, t, {
+      kind: '义仓', guild: o.name, prior: reserve, change: donated - relief, stock:t.food,
+    })
     o.given += donated
     o.relief += relief
-    if (relief) emit(t, '义仓', o.name + '开仓 ' + relief + ' 份', '村粮不足一季，义仓转入公仓，供下季使用。')
+    if (relief) {
+      const id = emit(t, '义仓', o.name + '开仓 ' + relief + ' 份', '村粮不足一季，义仓转入公仓，供下季使用。')
+      if (w.macro?.provision) localAid(w,t,id,relief)
+    }
   }
 }
 const staffed = (c: Dispute) => c.stage !== '结束'
@@ -276,6 +297,7 @@ function camp(t: Town): Camp {
   return { town: t.id, nation: t.polity.nation, food: 0, short: 0, score: 0, lost: [], hurt: [], wood: 0 }
 }
 export function dispute(w: World, a: Town, b: Town, id: number) {
+  if (w.macro) endFair(w, a, b)
   if (w.progressive) prepareDiplomacy(w)
   const cases = w.society.cases
   if (cases.length >= 24)
@@ -435,6 +457,7 @@ export function cease(w: World, c: Dispute, emit: Emit, why: string, settle: boo
     true,
     c.campaign ? [c.id, c.log, c.campaign.last] : [c.id, c.log],
   )
+  if (w.macro) mirror(w, c.log, '邦交', fought ? '停战重建' : c.peace ? '达成和解' : '争端中止', { other: b.id, subject: c.id })
   const field = c.campaign?.field
   if (won && (field ? field.occupied : Math.max(x.score, y.score) * 4 >= Math.min(x.score, y.score) * 5)) {
     c.flag = changeFlag(w, win, lose, emit, c.log, !!field)
@@ -484,6 +507,7 @@ function advance(w: World, c: Dispute, emit: Emit) {
         true,
         [c.id, c.log, c.flag],
       )
+      if (w.macro) mirror(w, c.log, '邦交', '重建完成', { other: b.id, subject: c.id })
     }
     return
   }

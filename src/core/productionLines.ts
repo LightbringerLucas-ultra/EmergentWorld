@@ -1,8 +1,11 @@
 import { assemble, unitLimit, unitCost, type Good } from './economy'
 import { remember } from './people'
+import { plantSurvey, placePlant } from './outskirts'
 import { transfer } from './household'
 import { fund, paid } from './lifeEvents'
 import { addStock } from './freight'
+import { collectFurnaceFuel, current, furnaceFed, metalGoal, metalLanded, mined, missFurnacePower,
+  switchFurnaceFuel, waitForOre } from './provision'
 import { grounds, trace } from './landUse'
 import { deployed } from './campaign'
 import { busyCarriers, orderTime } from './traffic'
@@ -10,7 +13,9 @@ import { stockAt, withdraw } from './resources'
 import type { Emit, Job, Town, World } from './types'
 import { disabledSite } from './warSites'
 import { ongoing } from './plans'
-import { activeSchool, prepareSchool, teachBeat, schoolHands, schoolReceipt, trainedShift, type School } from './apprenticeship'
+import { activeSchool, handDown, prepareSchool, teachBeat, schoolHands, schoolReceipt, trainedShift, type School } from './apprenticeship'
+import { adjustedCost, availableDrive, equipment, machineStep, upgradeFor, type Equipment, type Retrofit } from './equipment'
+import { drawWater, fieldJob, fieldOperations, growCrop, reap, sow, type Crop, type FieldJob } from './terraces'
 
 type Manifest = Partial<Record<Good, number>>
 export type LineKind =
@@ -20,9 +25,17 @@ type Stage =
   '待工' | '候料' | '去公仓' | '运料' | '踏勘' | '搭建' | '试作' | '加工' | '送仓' | '候卸' | '卸货' | '回家'
 export interface ProductionLine {
   school?: School
+  alumni?: School[]
+  crop?: Crop
+  lastCrop?: Crop
+  fieldJob?: FieldJob
+  drive?: Equipment
+  fitting?: Retrofit
+  upgrades?: Retrofit[]
   kind: LineKind
   tech: string
   tile: number
+  worklot?: { x: number; y: number }
   route: number[]
   opened: number
   person?: number
@@ -219,6 +232,8 @@ function findSite(w: World, t: Town, d: Design, used: Set<number>) {
         ? o.forest.map((x) => x.tile)
         : o.parent.keys()
   let best: number[] | undefined
+  const plot = w.flow?.urban ? plantSurvey(w,t,d.kind) : undefined
+  let cost = Infinity
   for (const tile of cells) {
     if (used.has(tile) || tile === origin) continue
     const terrain = w.map.tiles[tile]
@@ -229,8 +244,10 @@ function findSite(w: World, t: Town, d: Design, used: Set<number>) {
     if (d.kind === '灵圃' && !stockAt(w, tile, '林木')?.after) continue
     const r = trace(o.parent, tile)
     if (r.length > 22) continue
-    if (!best || r.length < best.length) best = r
-    if (best.length <= 4) break
+    const value = r.length*2 + (plot?.(tile) ?? 0)
+    if (value < cost) { cost=value; best=r }
+    if (!plot && best && best.length <= 4) break
+    if (plot && cost <= 8) break
   }
   if (
     !best &&
@@ -264,25 +281,35 @@ function isWorkshop(d: Design) {
 }
 function supplies(w: World, t: Town, l: ProductionLine, d: Design): Manifest {
   if (!l.built) return d.cost
+  if (l.fitting) return equipment[l.fitting.model].cost
+  if (l.fieldJob === '夏灌') return l.drive === '灌溉泵' ? { 能量: 1 } : {}
+  if (l.fieldJob === '秋收') return {}
   if (d.kind === '机体装配线') return unitCost
-  if (d.kind === '炭炉' && (!t.eco.ore || !stockAt(w, l.tile, '矿石')?.after)) return { ...d.fuel, 矿石: 4 }
+  const fuel = adjustedCost(l.drive, d.fuel)
+  if (d.kind === '炭炉' && (!t.eco.ore || !stockAt(w, l.tile, '矿石')?.after)) return { ...fuel, 矿石: 4 }
   if (d.kind === '蒸汽工场' && (!t.eco.coal || !stockAt(w, l.tile, '煤炭')?.after))
-    return { ...d.fuel, 煤炭: 2 }
-  return d.fuel
+    return adjustedCost(l.drive, { ...fuel, 煤炭: 2 })
+  return fuel
 }
 export function lineRequirements(w: World, t: Town, line: ProductionLine) {
+  if (line.crop && !line.fieldJob) return {}
   return supplies(w, t, line, design(line))
 }
-function blocked(w: World, t: Town, l: ProductionLine, d: Design) {
+function blocked(w: World, t: Town, l: ProductionLine, d: Design, retrofit = false) {
   if (isWorkshop(d) && disabledSite(w.industry.cities[t.id], '工坊')) return '本城工坊受损，等待修复'
   if (l.wage && l.wage.paid < l.wage.due) return '前班工钱未清'
-  if (!l.built) return ''
+  if (!l.built || retrofit || (l.crop && l.fieldJob)) return ''
+  if (l.crop) return '在田生长，等待农时'
+  if (w.flow?.seasons && d.kind === '梯田' && !l.fieldJob) return '休耕保墒，待春播种'
   if (d.kind === '机体装配线') {
     if (t.machines >= unitLimit) return '机体名册已满'
     if (t.machines && !t.eco.units.some((u) => u.task === '制造')) return '现有机体未下达制造任务'
     return ''
   }
   if (d.kind === '循环工场' && (scrap(t)?.residues ?? 0) < 2) return '等待炭炉的两份弃渣'
+  // Do not report stoppage when a well-supplied furnace has no work.
+  if (w.macro?.provision && d.kind === '炭炉' && l.delivered && qty(t,d.demand) >= metalGoal(w,t,l))
+    return qty(t,d.demand) >= d.target ? '公仓储备充足' : '金属够用，留矿待需'
   if (
     d.kind === '炭炉' &&
     Math.min(t.eco.ore, stockAt(w, l.tile, '矿石')?.after ?? 0) < 1 &&
@@ -292,7 +319,7 @@ function blocked(w: World, t: Town, l: ProductionLine, d: Design) {
   if (
     d.kind === '蒸汽工场' &&
     Math.min(t.eco.coal, stockAt(w, l.tile, '煤炭')?.after ?? 0) < 1 &&
-    t.eco.stock.煤炭 < 2
+    t.eco.stock.煤炭 < (l.drive === '热交换器' ? 1 : 2)
   )
     return '煤层已耗尽，等待送来煤炭'
   if (d.kind === '灵圃' && (!t.eco.spring || !stockAt(w, l.tile, '林木')?.after || !t.eco.trees))
@@ -354,6 +381,7 @@ export function planLines(w: World) {
           residues: 0,
           reservedResidues: 0,
         }
+        if (w.flow.urban) placePlant(w,t,l)
         lines.push(l)
       }
       if (l.person !== undefined) {
@@ -361,14 +389,29 @@ export function planLines(w: World) {
         l.shiftPerson = l.person
         continue
       }
+      if (w.flow.seasons) handDown(w, t, l, () => reserved(w,t))
       if (w.flow.community && (!l.school || l.school.stage !== '已归')) {
         prepareSchool(w,t,l,d.job,reserved(w,t))
         continue
       }
       if (!known || l.stage !== '待工') continue
-      l.reason = blocked(w, t, l, d)
+      // Never refit a working line or plough through a standing crop. Old
+      // snapshots may also have a 2.10 batch in flight; let it finish first.
+      const upgrade = w.flow.seasons && !(l.kind === '梯田' && w.tick % 4 === 0)
+        ? upgradeFor(t, l) : undefined
+      let woodShift=false
+      if (w.flow.seasons && l.built) {
+        const job = !upgrade && l.kind === '梯田' ? fieldJob(w.tick, l) : undefined
+        if (job) l.fieldJob = job
+        else delete l.fieldJob
+        const drive = !upgrade ? availableDrive(t, l) : undefined
+        woodShift=!!w.macro?.provision && drive==='鼓风箱' && switchFurnaceFuel(w,t)
+        if (drive && !woodShift) l.drive = drive
+        else delete l.drive
+      }
+      l.reason = blocked(w, t, l, d, !!upgrade)
       if (l.reason) continue
-      const recipe = supplies(w, t, l, d)
+      const recipe = upgrade?.kit.cost ?? supplies(w, t, l, d)
       const short = entries(recipe).filter(([g, n]) => qty(t, g) < n)
       if (short.length && !(w.flow.community && short.every(([g]) => g === '草药' || g === '纤维'))) {
         l.reason = '公仓缺少' + short.map(([g, n]) => g + ' ' + (n - qty(t, g))).join('、')
@@ -376,9 +419,10 @@ export function planLines(w: World) {
       }
       const absent = reserved(w, t)
       const graduate = l.school?.graduate
+      const job = upgrade?.kit.job ?? (l.drive === '灌溉泵' ? '生产' : d.job)
       const candidate =
-        (graduate !== undefined ? t.people.alive.find(p=>p.id===graduate && p.job===d.job && !absent.has(p.id)) : undefined) ??
-        t.people.alive.find((p) => p.age >= 64 && p.job === d.job && !absent.has(p.id)) ??
+        (graduate !== undefined ? t.people.alive.find(p=>p.id===graduate && p.job===job && !absent.has(p.id)) : undefined) ??
+        t.people.alive.find((p) => p.age >= 64 && p.job === job && !absent.has(p.id)) ??
         t.people.alive.find((p) => p.age >= 64 && p.job !== '采集' && !absent.has(p.id))
       if (!candidate) {
         l.reason = '等待空闲成年人'
@@ -387,14 +431,24 @@ export function planLines(w: World) {
       l.person = candidate.id
       l.shiftPerson = candidate.id
       l.shiftTick = w.tick
+      if(woodShift) current(w,t)!.woodShift=true
       l.work = 0
       l.need = l.built ? d.steps.length : 3
-      set(l, '去公仓', now, 2, '家', '公仓', '前去领取' + (l.built ? '原料' : '建材'))
+      if (upgrade) {
+        l.fitting = { model: upgrade.model, tech: upgrade.tech, installer: candidate.id, ordered: now }
+        l.need = upgrade.kit.parts.length
+        set(l, '去公仓', now, 2, '家', '公仓', '领取' + upgrade.model + '构件')
+      } else if (l.fieldJob && !entries(recipe).length) {
+        set(l, '运料', now, transit(l) + 2, '家', '现场', '前往梯田' + l.fieldJob)
+      } else {
+        set(l, '去公仓', now, 2, '家', '公仓', '前去领取' +
+          (l.fieldJob === '春播' ? '种粮' : l.drive === '灌溉泵' ? '泵灌储能' : l.built ? '原料' : '建材'))
+      }
     }
   }
 }
 
-function plotInput(w: World, t: Town, l: ProductionLine) {
+function plotInput(w: World, t: Town, l: ProductionLine, emit: Emit) {
   if ((l.kind === '炭炉' && l.cargo.矿石) || (l.kind === '蒸汽工场' && l.cargo.煤炭)) return true
   let deposit: '矿石' | '煤炭' | '地力' | '林木'
   let wanted: number
@@ -405,15 +459,20 @@ function plotInput(w: World, t: Town, l: ProductionLine) {
       break
     case '蒸汽工场':
       deposit = '煤炭'
-      wanted = Math.min(trainedShift(l) ? 1 : 2, t.eco.coal)
+      wanted = Math.min(trainedShift(l) || l.drive === '热交换器' ? 1 : 2, t.eco.coal)
       break
     case '灵圃':
+      if (l.drive === '育苗架') {
+        if (!drawWater(t)) return false
+        l.natural = { kind: '水分', tile: l.tile, amount: 1, left: t.eco.nature.water }
+        return true
+      }
       deposit = '林木'
       wanted = Math.min(1, t.eco.trees)
       break
     case '梯田':
       deposit = '地力'
-      wanted = trainedShift(l) ? 2 : 3
+      wanted = (trainedShift(l) ? 2 : 3) - Number(l.drive === '铁犁')
       break
     case '循环工场': {
       const source = scrap(t)
@@ -432,6 +491,7 @@ function plotInput(w: World, t: Town, l: ProductionLine) {
   if (deposit === '矿石') {
     t.eco.ore -= n
     t.eco.nature.flow.extraction += n
+    if (w.macro?.provision) mined(w,t,l.tile,n,emit)
   }
   if (deposit === '煤炭') {
     t.eco.coal -= n
@@ -445,7 +505,16 @@ function plotInput(w: World, t: Town, l: ProductionLine) {
 }
 // Trained operators can perform the final check in one beat. A substitute needs both beats.
 function operationTime(l: ProductionLine, step: number, total: number) {
+  if (machineStep(l.drive, step)) return 1
   return trainedShift(l) && step === total - 1 && l.kind !== '梯田' ? 1 : 2
+}
+
+function startOperation(l: ProductionLine, d: Design, now: number) {
+  const field = fieldOperations(l)?.[l.work]
+  const drain = l.fieldJob === '夏灌' && l.work === 1 && (l.crop?.moisture ?? 0) >= 76
+  const task = drain ? '疏沟排涝' : field?.[0] ?? machineStep(l.drive, l.work) ?? d.steps[l.work]
+  const beats = field?.[1] ?? operationTime(l, l.work, l.need)
+  set(l, '加工', now, beats, '现场', '现场', task)
 }
 
 function output(w: World, t: Town, l: ProductionLine): Manifest {
@@ -467,11 +536,12 @@ function output(w: World, t: Town, l: ProductionLine): Manifest {
       return { 草药: 2 + n, 灵晶: Math.min(5, t.eco.spring * 2 + n) }
     case '蒸汽工场':
       t.eco.nature.pollution = Math.min(100, t.eco.nature.pollution + n)
+      if (l.drive === '热交换器') return { 机件: 2, 能量: n * (trainedShift(l) ? 20 : 16) }
       return { 机件: 2, 能量: n * (trainedShift(l) && l.natural?.kind === '煤炭' ? 16 : 8) }
     case '灵能工场':
       return { 机件: 2, 能量: 16 }
     case '风场':
-      return { 能量: [18, 12, 24, 10][w.tick % 4] }
+      return { 能量: Math.floor([18, 12, 24, 10][w.tick % 4] * (l.drive === '变桨器' ? 1.25 : 1)) }
     case '芯片工坊':
       return { 芯片: 2 }
     case '机体装配线':
@@ -563,21 +633,21 @@ function settleWage(w: World, t: Town, l: ProductionLine, now: number) {
   claim.recipient = dst.person.id
   if (claim.paid === claim.due) claim.settled = now
 }
-function finishShift(w: World, t: Town, l: ProductionLine, now: number) {
+function finishShift(w: World, t: Town, l: ProductionLine, now: number, service?: { name: string; job: Job; pay: number }) {
   const worker = t.people.alive.find((p) => p.id === l.person)!
   const before = worker.skill,
-    job = design(l).job
+    job = service?.job ?? design(l).job
   // A specialist practices their current occupation. Do not attribute a
   // grower's experience to a substitute's unrelated occupational skill.
   if (worker.job === job) worker.skill = Math.min(48, before + 2)
   l.practice = { person: worker.id, job: worker.job, before, after: worker.skill }
-  const due = l.kind === '机体装配线' ? 6 : l.kind === '梯田' || l.kind === '灵圃' ? 3 : 4
+  const due = service?.pay ?? (l.kind === '机体装配线' ? 6 : l.kind === '梯田' || l.kind === '灵圃' ? 3 : 4)
   l.wage = { person: worker.id, clan: worker.clan, due, paid: 0, at: now }
   settleWage(w, t, l, now)
   remember(
     w,
     worker,
-    l.kind + '交付，应得 ' + due + ' 铜，实收 ' + l.wage.paid + ' 铜，熟练 ' + before + '→' + worker.skill,
+    (service?.name ?? l.kind + '交付') + '，应得 ' + due + ' 铜，实收 ' + l.wage.paid + ' 铜，熟练 ' + before + '→' + worker.skill,
   )
 }
 // Called before a worker pulse. The client needs the real roster and purse
@@ -589,6 +659,8 @@ export function linePeopleTowns(w: World, phase: number) {
   for (const t of w.towns)
     for (const l of t.eco.lines ?? []) {
       if (l.stage === '卸货' && l.until <= now) towns.add(t.id)
+      if (l.until <= now && ((l.fitting && l.stage === '试作') ||
+          (l.fieldJob && l.stage === '加工' && l.work + 1 === l.need))) towns.add(t.id)
       if(l.school?.stage==='独立复做' && l.school.practice>=2) towns.add(t.id)
       if (phase === 2 && l.wage && l.wage.paid < l.wage.due && t.people.bank > 0) {
         towns.add(t.id)
@@ -604,6 +676,9 @@ function change(w: World, t: Town, l: ProductionLine, phase: number, emit: Emit)
   const d = design(l)
   if (!t.people.alive.some((p) => p.id === l.person)) {
     if (entries(l.cargo).length) l.lost = { ...l.cargo }
+    if (l.fitting?.started !== undefined) l.lost = { ...equipment[l.fitting.model].cost }
+    delete l.fitting
+    delete l.fieldJob
     if (l.chassis) {
       l.lostChassis = now
       delete l.chassis
@@ -619,52 +694,114 @@ function change(w: World, t: Town, l: ProductionLine, phase: number, emit: Emit)
     set(l, '待工', now, 0, '家', '家', '等待重新派工')
     return
   }
+  if (l.fitting && ['踏勘','搭建','试作'].includes(l.stage) && disabledSite(w.industry.cities[t.id], '工坊')) {
+    l.reason = '工坊受损，保留改装进度'
+    l.until = now + 1
+    return
+  }
   switch (l.stage) {
     case '去公仓':
     case '候料': {
       const m = supplies(w, t, l, d)
+      if (l.fieldJob && l.fieldJob !== fieldJob(w.tick, l)) {
+        l.reason = '缺料误农时，本次收工'
+        sendHome(l, now, '公仓')
+        return
+      }
+      if (w.flow?.seasons && disabledSite(w.industry.cities[t.id], '仓库')) {
+        l.reason = '仓库待修，暂不能领料'
+        set(l, '候料', now, 1, '公仓', '公仓', l.reason)
+        return
+      }
       if (!spend(t, m)) {
         const missing = entries(m).filter(([g, n]) => qty(t, g) < n)
+        if (w.macro?.provision && l.kind==='炭炉' && l.built && !l.fitting && l.drive==='鼓风箱' &&
+          missing.length===1 && missing[0][0]==='能量') missFurnacePower(w,t,emit)
+        if (w.macro?.provision && l.kind === '炭炉' && l.built && !l.fitting && missing.some(([g])=>g==='矿石'))
+          waitForOre(w,t,emit)
         if (w.flow?.community && missing.length && missing.every(([g]) => g === '纤维' || g === '草药')) {
           l.reason = '公仓待收' + missing.map(([g, n]) => g + ' ' + (n - qty(t, g))).join('、')
           set(l, '候料', now, 1, '公仓', '公仓', l.reason)
           return
         }
         l.reason = '领料时库存不足'
+        delete l.fitting
         sendHome(l, now, '公仓')
         return
       }
       if (w.flow?.community) l.reason = ''
       l.cargo = { ...m }
-      set(l, '运料', now, transit(l), '公仓', '现场', l.built ? '运料进场' : '运建材去选址')
+      if(w.macro?.provision && l.kind==='炭炉' && l.built) collectFurnaceFuel(w,t,l,emit)
+      if (l.fitting) l.fitting.issued = now
+      set(l, '运料', now, transit(l), '公仓', '现场',
+        l.fitting ? '运送' + l.fitting.model + '构件' :
+          l.fieldJob === '春播' ? '携种下田' : l.built ? '运料进场' : '运建材去选址')
       return
     }
     case '运料': {
+      if (l.fitting) {
+        set(l, '踏勘', now, 2, '现场', '现场', '测量' + l.fitting.model + '安装位置')
+        return
+      }
       if (!l.built) {
         set(l, '踏勘', now, 2, '现场', '现场', '实地放线')
         return
       }
       // Only an installed, staffed site can start consuming the batch.
-      delete l.natural
-      if ((isWorkshop(d) && disabledSite(w.industry.cities[t.id], '工坊')) || !plotInput(w, t, l)) {
+      const revisit = l.fieldJob === '夏灌' || l.fieldJob === '秋收'
+      if (!revisit) delete l.natural
+      if ((l.fieldJob && l.fieldJob !== fieldJob(w.tick, l)) ||
+          (isWorkshop(d) && disabledSite(w.industry.cities[t.id], '工坊')) ||
+          (revisit ? !l.crop : !plotInput(w, t, l, emit))) {
         l.reason = '工地或原料不可用'
         if (entries(l.cargo).length) sendToStore(l, now)
         else sendHome(l, now, '现场')
         return
       }
-      l.lastInput = { ...l.cargo }
+      if (!revisit) l.lastInput = { ...l.cargo }
+      else if (l.cargo.能量) l.lastInput.能量 = l.cargo.能量
+      if (w.macro?.provision && l.kind === '炭炉') furnaceFed(w,t,l,emit)
       l.cargo = {}
       l.work = 0
-      set(l, '加工', now, 2, '现场', '现场', d.steps[0])
+      if (l.fieldJob === '秋收' && l.crop?.mature === undefined) {
+        set(l, '踏勘', now, 1, '现场', '现场', '察看谷穗成熟度')
+        return
+      }
+      startOperation(l, d, now)
       return
     }
     case '踏勘':
+      if (l.fieldJob === '秋收') {
+        if (l.crop?.mature !== undefined) startOperation(l, d, now)
+        else if (w.tick % 4 === 3) {
+          l.reason = '入冬前未成熟，本季失收'
+          sendHome(l, now, '现场')
+        } else l.until = now + 1
+        return
+      }
+      if (l.fitting) {
+        l.reason = ''
+        l.fitting.started = now
+        l.cargo = {}
+        set(l, '搭建', now, 2, '现场', '现场', equipment[l.fitting.model].parts[0])
+        return
+      }
       l.surveyed = true
       l.lastInput = { ...l.cargo }
       l.cargo = {}
       set(l, '搭建', now, 1, '现场', '现场', '搭设' + l.kind)
       return
     case '搭建':
+      if (l.fitting) {
+        l.reason = ''
+        if (++l.work < l.need) {
+          set(l, '搭建', now, 2, '现场', '现场', equipment[l.fitting.model].parts[l.work])
+        } else {
+          l.fitting.testing = now
+          set(l, '试作', now, 3, '现场', '现场', '带载校准' + l.fitting.model)
+        }
+        return
+      }
       if (++l.work < l.need) {
         l.until = now + 1
         return
@@ -672,6 +809,18 @@ function change(w: World, t: Town, l: ProductionLine, phase: number, emit: Emit)
       set(l, '试作', now, 2, '现场', '现场', '空载试运')
       return
     case '试作':
+      if (l.fitting) {
+        const fit = l.fitting, kit = equipment[fit.model]
+        l.reason = ''
+        fit.accepted = now
+        ;(l.upgrades ??= []).push(fit)
+        delete l.fitting
+        finishShift(w, t, l, now, { name: '安装' + fit.model, job: kit.job, pay: 3 })
+        emit(t, '生产', t.name + l.kind + '装妥' + fit.model,
+          '居民 #' + fit.installer + ' 运料、装配和校准。' + kit.effect + '。', false, [t.eco.tech[fit.tech]!])
+        sendHome(l, now, '现场')
+        return
+      }
       l.built = true
       l.commissioned = now
       emit(
@@ -692,10 +841,21 @@ function change(w: World, t: Town, l: ProductionLine, phase: number, emit: Emit)
       }
       l.reason = ''
       if (++l.work < l.need) {
-        set(l, '加工', now, operationTime(l,l.work,l.need), '现场', '现场', d.steps[l.work])
+        startOperation(l, d, now)
         return
       }
-      l.cargo = output(w, t, l)
+      if (l.fieldJob === '春播' || l.fieldJob === '夏灌') {
+        if (l.fieldJob === '春播') sow(t, l, now)
+        else {
+          l.crop!.watered = now
+          l.crop!.tender = l.person
+          l.crop!.pump = l.drive === '灌溉泵'
+        }
+        finishShift(w, t, l, now, { name: '梯田' + l.fieldJob, job: l.drive === '灌溉泵' ? '生产' : '采集', pay: 1 })
+        sendHome(l, now, '现场')
+        return
+      }
+      l.cargo = l.fieldJob === '秋收' ? reap(l, now) : output(w, t, l)
       l.lastOutput = { ...l.cargo }
       l.cycles++
       sendToStore(l, now)
@@ -724,7 +884,8 @@ function change(w: World, t: Town, l: ProductionLine, phase: number, emit: Emit)
       }
       const batch = entries(l.cargo)
       for (const [g, n] of batch) {
-        addStock(w, t, g, n)
+        const held = addStock(w, t, g, n)
+        if (w.macro?.provision && l.kind==='炭炉' && !l.reason && g === '金属') metalLanded(w,t,l,n,held,emit)
         if (!l.reason && g === '粮食') t.harvest += n
         if (!l.reason && g === '能量') t.eco.generated = Math.min(120, t.eco.generated + n)
       }
@@ -771,13 +932,15 @@ function change(w: World, t: Town, l: ProductionLine, phase: number, emit: Emit)
     }
     case '回家':
       delete l.person
-      set(l, '待工', now, 0, '家', '家', l.built ? '等待下一班' : '等待备料')
+      delete l.fieldJob
+      set(l, '待工', now, 0, '家', '家', l.crop ? '在田生长' : l.built ? '等待下一班' : '等待备料')
   }
 }
 export function advanceLines(w: World, phase: number, emit: Emit) {
   if (!w.flow?.transitions) return
   for (const t of w.towns)
     for (const l of t.eco.lines ?? []) {
+      if (l.crop) growCrop(w, t, l, absolute(w, phase))
       if (phase === 2 && l.wage && l.wage.paid < l.wage.due) settleWage(w, t, l, absolute(w, phase))
       if (l.school && activeSchool(l.school)) teachBeat(w,t,l,phase,emit)
       change(w, t, l, phase, emit)

@@ -14,13 +14,14 @@ import {
 } from 'lucide-react'
 import type { World } from './core/types'
 import { costs } from './core/rules'
+import { crossingAt } from './core/waterTravel'
 import { date } from './Observatory'
 import type { Focus } from './Frontier'
 import { avatar } from './map/resident'
 import { destination, location, tripColor, type Trip } from './map/travel'
 import './travel.css'
 
-const icons = { 陆行: Footprints, 渡海: Ship, 补给: Package, 扎营: Tent }
+const icons = { 陆行: Footprints, 渡海: Ship, 渡河: Ship, 补给: Package, 扎营: Tent }
 export function TripTitle({ w, trip }: { w: World; trip: Trip }) {
   const Icon = icons[trip.mode]
   return (
@@ -102,6 +103,7 @@ export function TripPanel({
     )
   }
   const { x, y } = location(trip.route[trip.cursor], w.map.width)
+  const crossing = crossingAt(w, trip)
   const target = trip.blocked ? w.towns[trip.from] : location(trip.route.at(-1)!, w.map.width)
   const price = w.setup.faith ? costs.援粮 : 0,
     short = w.devotion < price
@@ -180,9 +182,11 @@ export function TripPanel({
                   </div>
                 )}
               </div>
+              {crossing && <p>{crossing.hulls} 艘{crossing.kind} · {crossing.stage} · {crossing.river ? '河面' : '海面'}</p>}
               <p>{trip.note}</p>
               <small>
                 带队 {trip.leaderName} · 行进 {w.tick - trip.departed} 季 · 渡海 {trip.seaSteps} 格
+                {!!trip.riverSteps && <> · 渡河 {trip.riverSteps} 格</>}
               </small>
               <details>
                 <summary>出发记录与累计收支</summary>

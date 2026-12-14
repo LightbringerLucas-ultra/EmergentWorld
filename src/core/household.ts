@@ -1,5 +1,6 @@
 import { fund, paid, personal } from './lifeEvents'
-import type { Job, Town, World } from './types'
+import { generators, record } from './macro'
+import type { Job, Town, World, Emit } from './types'
 import type { People, Person } from './people'
 
 // Copper is a closed, integer currency, unrelated to the towns' gold balance.
@@ -120,7 +121,42 @@ export function bequest(w: World, t: Town, p: Person, locals: Map<number, Person
   transfer(w, t, p, heir ?? null, p.wealth, 3)
 }
 
-export function annualBudget(w: World, t: Town, kin: Map<number, Person>) {
+// Arrears on a stalled grid can lock the town out of local generation.
+// During a prolonged shutdown, clear a small part from the existing levy
+// before general payroll, subject to an annual ceiling. Pay only claimants
+// still here. The usual process handles migrants, heirs and any remainder.
+function restartPayroll(w:World,t:Town,dues:number,emit?:Emit) {
+  const q=w.macro?.grids[t.id]
+  if(!emit || !q?.disrupted || q.outage || t.food<t.pop || q.steps.slice(-8).filter(x=>x<100).length<4)return 0
+  const cap=Math.min(12,Math.floor(dues/50),t.people.bank)
+  if(cap<=0)return 0
+  const now=(w.tick-1)*24+w.flow!.phase
+  const {lines}=generators(t)
+  let cost=0
+  const paidLines:string[]=[]
+  for(const line of lines.sort((a,b)=>(a.wage?.at??0)-(b.wage?.at??0))){
+    const wage=line.wage
+    if(!wage||wage.paid>=wage.due || wage.at>now-24)continue
+    const worker=t.people.alive.find(p=>p.id===wage.person)
+    if(!worker)continue
+    const amount=Math.min(wage.due-wage.paid,cap-cost)
+    transfer(w,t,null,worker,amount,17)
+    cost+=amount
+    wage.paid+=amount
+    wage.recipient=worker.id
+    if(wage.paid===wage.due)wage.settled=now
+    paidLines.push(line.kind+' '+worker.name+' '+amount+' 铜')
+    if(cost===cap)break
+  }
+  if(cost){
+    q.wages={tick:w.tick,amount:cost}
+    q.last=record(w,emit,t,'工业','补付工钱',t.name+'补付供能班组工钱 '+cost+' 铜',
+      '近八季至少四季停机，从公共分摊 '+dues+' 铜中优先支付，当次补付最多 2% 且不超 12 铜。'+paidLines.join('、')+'。能否复工还要看排班、原料和实际交付。',
+      {},[q.last])
+  }
+  return cost
+}
+export function annualBudget(w: World, t: Town, kin: Map<number, Person>, emit?:Emit) {
   const pool = t.people,
     all = pool.alive,
     b = (pool.budget = blankBudget()),
@@ -159,7 +195,17 @@ export function annualBudget(w: World, t: Town, kin: Map<number, Person>) {
       if (w.living) paid(w, fund(donor, '公账'), fund(t, '公账'), b.grant, '铜', '国内民生拨款')
     }
   }
-  const available = Math.min(pool.bank, b.due)
+  const paidPower=w.macro?restartPayroll(w,t,b.dues,emit):0
+  // Keep a modest operating balance for the next shifts. This is ordinary
+  // public cash, available to relief and other claimants. No escrow or
+  // extra tax is created. Stop after two years even if output stays weak.
+  const grid=w.macro?.grids[t.id]
+  const continueAid=grid?.wages && grid.wages.tick>=w.tick-8 && grid.disrupted &&
+    !grid.outage && t.food>=t.pop && generators(t).owed>0
+  const buffer=paidPower||continueAid
+    ? Math.max(0,Math.min(Math.floor(b.dues/25),48,pool.bank)-paidPower):0
+  const available = Math.min(pool.bank-buffer, b.due)
+  if(grid&&buffer)grid.retained={tick:w.tick,amount:buffer}
   const year = Math.floor(w.tick / 4),
     start = year % Math.max(1, n)
   let due = 0
@@ -171,6 +217,10 @@ export function annualBudget(w: World, t: Town, kin: Map<number, Person>) {
     if (amount) transfer(w, t, null, p, amount, 5)
     b.paid += amount
     p.claim = 0
+  }
+  if(paidPower){
+    b.due+=paidPower
+    b.paid+=paidPower
   }
   // Private transfers precede care. Rotate access to scarce herbs and lessons.
   const used: Partial<Record<Job, number>> = {}

@@ -5,6 +5,7 @@ import type { Career } from './core/people'
 import type { Preview, Command, Reply } from './protocol'
 import type { World } from './core'
 import { worldFromReply } from './worldFromReply'
+import { civicLog, withCivicLog } from './core/civic'
 import type { Poll } from './core/referendum'
 import { recipe, maxTick } from './core/rules'
 
@@ -38,7 +39,7 @@ bind()
 // never sends a message to the live simulation. Saving a rewind checkpoint
 // must succeed before the candidate can become the live thread.
 export function replaceTimeline(
-  command: Extract<Command, { type: 'restore' | 'rewind' }>,
+  command: Extract<Command, { type: 'restore' | 'rewind' | 'recall' }>,
   signal: AbortSignal,
   ready: () => Promise<void>,
 ) {
@@ -93,7 +94,7 @@ export function replaceTimeline(
         worker.terminate()
         worker = candidate
         failed = false
-        latest = data.world
+        latest = withCivicLog(data.world, data.civic)
         bind()
         resolve(latest)
       } catch (e) {
@@ -101,9 +102,14 @@ export function replaceTimeline(
       }
     }
     try {
+      // Built-in scenes may continue the displayed simulation in the
+      // candidate Worker. User imports always take the full reader path.
+      const start = command.type === 'restore' && command.sample && latest?.macro &&
+        !latest.actions.length && latest.seed === (command.data as {seed?:string})?.seed ? latest : undefined
       candidate.postMessage({
         id: ++seq,
         command: command.type === 'rewind' ? { ...command, data: recipe(latest) } : command,
+        ...(start ? {displayed:start, displayedNotes:civicLog(start)} : {}),
       })
     } catch (e) {
       stop(e)
@@ -168,7 +174,7 @@ function request(command: Command, displayed?: World) {
     const id = ++seq
     waiting.set(id, { resolve, reject })
     try {
-      worker.postMessage({ id, command, seasonDelta: true, displayed })
+      worker.postMessage({ id, command, seasonDelta: true, displayed, displayedNotes: displayed && civicLog(displayed) })
     } catch (err) {
       waiting.delete(id)
       reject(err)
