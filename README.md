@@ -1,8 +1,8 @@
 # 文明涌现 · Emergent World
 
-[![文明涌现宣传片：从一粒种子到光帆星港，2 分 21 秒实机画面](docs/trailer/poster.jpg)](docs/trailer/emergent-world-trailer.mp4)
+[![文明涌现宣传片：从一粒种子到光帆星港，2 分 21 秒实机画面](docs/trailer/poster.jpg)](https://lightbringerlucas-ultra.github.io/EmergentWorld/trailer/)
 
-**[▶ 观看宣传片（1080p）](docs/trailer/emergent-world-trailer.mp4)**　2 分 21 秒，全部为实机画面。一百个居民从帐篷和篝火起步，种田、捕鱼、筑街，同一条街走过一百年。有人渡海建村，商埠兴衰，城邦合并。两城也会交兵，旱灾、疫病和空城之后，邻城的粮船才到。炭炉重新点火，机器开始装配，最后机器议会选择远航，光帆星港送出第一批移民。配乐由 [score.py](trailer/score.py) 从零合成，拍摄与剪辑方法见 [trailer](trailer/README.md)。
+**[▶ 在线观看宣传片](https://lightbringerlucas-ultra.github.io/EmergentWorld/trailer/)**（[下载 1080p](https://github.com/LightbringerLucas-ultra/EmergentWorld/raw/main/docs/trailer/emergent-world-trailer.mp4)）　2 分 21 秒，全部为实机画面。一百个居民从帐篷和篝火起步，种田、捕鱼、筑街，同一条街走过一百年。有人渡海建村，商埠兴衰，城邦合并。两城也会交兵，旱灾、疫病和空城之后，邻城的粮船才到。炭炉重新点火，机器开始装配，最后机器议会选择远航，光帆星港送出第一批移民。配乐由 [score.py](trailer/score.py) 从零合成，拍摄与剪辑方法见 [trailer](trailer/README.md)。
 
 ## 本地试玩 2.15 · 粮情与矿源
 

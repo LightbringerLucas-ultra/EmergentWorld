@@ -1,6 +1,6 @@
 # 宣传片制作
 
-成片见 [docs/trailer](../docs/trailer)，总长 2 分 21 秒，1920×1080，30 帧。
+成片见 [docs/trailer](../docs/trailer)，总长 2 分 21 秒，1920×1080，30 帧。发布到 GitHub Pages 时，工作流会把这个目录复制到站点的 [trailer](https://lightbringerlucas-ultra.github.io/EmergentWorld/trailer/) 页面，浏览器可以直接播放。
 
 画面全部来自游戏实录。拍摄时让真实的模拟线程运行，不修改任何规则或存档内容，只决定从哪段存档开始、镜头放在哪里、何时推近。后期只做剪辑、调色、加遮幅和文字。配乐由 `score.py` 用 numpy/scipy 从零合成，没有使用任何采样或第三方录音。
 
